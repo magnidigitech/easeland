@@ -1,0 +1,370 @@
+/**
+ * Stalwart Mail Server JMAP helper for transactional 2FA OTP delivery.
+ * Resolves account/mailbox/identity metadata dynamically via JMAP Session
+ * and sends multipart (text/plain + text/html) messages with strict error checks.
+ */
+
+const JMAP_USING = [
+  'urn:ietf:params:jmap:core',
+  'urn:ietf:params:jmap:mail',
+  'urn:ietf:params:jmap:submission'
+];
+
+const DEFAULT_JMAP_URL = 'https://mail.easeland.in/jmap/';
+const DEFAULT_FROM_EMAIL = 'admin@easeland.in';
+const DEFAULT_FROM_NAME = 'EaseLand';
+const DEFAULT_REPLY_TO = 'support@easeland.in';
+const REQUEST_TIMEOUT_MS = 15000;
+
+let cachedContext = null;
+
+/**
+ * Escapes HTML special characters to prevent markup injection inside email templates.
+ */
+export function escapeHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+/**
+ * Validates and normalizes an email address string.
+ */
+export function normalizeEmailAddress(email) {
+  const normalized = String(email || '').trim().toLowerCase();
+  const isValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized);
+  return isValid ? normalized : '';
+}
+
+/**
+ * Reads Stalwart configuration from environment variables with safe defaults.
+ */
+export function getStalwartConfig(env = process.env) {
+  const jmapUrl = String(env.STALWART_JMAP_URL || DEFAULT_JMAP_URL).trim();
+  const user = String(env.STALWART_USER || env.STALWART_FROM_EMAIL || DEFAULT_FROM_EMAIL).trim();
+  const pass = String(env.STALWART_PASS || '').trim();
+  const fromEmail = String(env.STALWART_FROM_EMAIL || user || DEFAULT_FROM_EMAIL).trim();
+  const fromName = String(env.STALWART_FROM_NAME || DEFAULT_FROM_NAME).trim();
+  const replyTo = String(env.STALWART_REPLY_TO || DEFAULT_REPLY_TO).trim();
+
+  return {
+    jmapUrl,
+    user,
+    pass,
+    fromEmail,
+    fromName,
+    replyTo
+  };
+}
+
+/**
+ * Builds the Basic Auth header value for Stalwart JMAP requests.
+ */
+export function buildBasicAuthHeader(user, pass) {
+  return 'Basic ' + Buffer.from(`${user}:${pass}`).toString('base64');
+}
+
+/**
+ * Resolves the JMAP session URL from a JMAP API URL.
+ */
+export function resolveSessionUrl(jmapUrl) {
+  const parsed = new URL(jmapUrl);
+  return new URL('/jmap/session', parsed.origin).toString();
+}
+
+/**
+ * Builds a clean, multipart (text/plain + text/html) 2FA OTP JMAP request payload.
+ * Avoids spam-trigger patterns (no OTP in subject, includes plain-text part and Reply-To).
+ */
+export function build2FAOtpEmailPayload({
+  accountId,
+  draftsMailboxId,
+  identityId,
+  fromEmail,
+  fromName,
+  replyTo,
+  toEmail,
+  otpCode
+}) {
+  const safeOtp = String(otpCode ?? '').trim();
+  const htmlOtp = escapeHtml(safeOtp);
+  const safeReplyTo = normalizeEmailAddress(replyTo) || DEFAULT_REPLY_TO;
+
+  const plainTextBody = [
+    'Hello,',
+    '',
+    'Use the verification code below to finish signing in to your EaseLand account:',
+    '',
+    `Verification code: ${safeOtp}`,
+    '',
+    'This code expires in 5 minutes. For your security, never share this code with anyone.',
+    '',
+    `If you did not request this code, you can safely ignore this email or contact ${safeReplyTo}.`,
+    '',
+    'EaseLand',
+    'https://easeland.in'
+  ].join('\n');
+
+  const htmlBody = `<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"></head>
+<body style="margin:0;padding:24px;background-color:#f8fafc;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;color:#0f172a;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:520px;margin:0 auto;background-color:#ffffff;border:1px solid #e2e8f0;border-radius:10px;">
+    <tr>
+      <td style="padding:28px 32px;">
+        <p style="margin:0 0 16px 0;font-size:18px;font-weight:700;color:#0f172a;">EaseLand</p>
+        <p style="margin:0 0 12px 0;font-size:15px;line-height:1.5;color:#334155;">Hello,</p>
+        <p style="margin:0 0 20px 0;font-size:15px;line-height:1.5;color:#334155;">Use the verification code below to finish signing in to your EaseLand account:</p>
+        <div style="margin:0 0 20px 0;padding:14px 20px;background-color:#f1f5f9;border:1px solid #cbd5e1;border-radius:8px;display:inline-block;font-size:28px;font-weight:700;letter-spacing:6px;color:#0f172a;">${htmlOtp}</div>
+        <p style="margin:0 0 12px 0;font-size:13px;line-height:1.5;color:#64748b;">This code expires in 5 minutes. For your security, never share this code with anyone.</p>
+        <p style="margin:0 0 20px 0;font-size:13px;line-height:1.5;color:#64748b;">If you did not request this sign-in code, you can safely ignore this email or reach us at <a href="mailto:${escapeHtml(safeReplyTo)}" style="color:#0f172a;">${escapeHtml(safeReplyTo)}</a>.</p>
+        <hr style="border:none;border-top:1px solid #e2e8f0;margin:20px 0;">
+        <p style="margin:0;font-size:12px;color:#94a3b8;">EaseLand &middot; <a href="https://easeland.in" style="color:#64748b;text-decoration:none;">easeland.in</a></p>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`;
+
+  return {
+    using: JMAP_USING,
+    methodCalls: [
+      [
+        'Email/set',
+        {
+          accountId,
+          create: {
+            m1: {
+              mailboxIds: { [draftsMailboxId]: true },
+              from: [{ name: fromName || DEFAULT_FROM_NAME, email: fromEmail }],
+              replyTo: [{ name: 'EaseLand Support', email: safeReplyTo }],
+              to: [{ email: toEmail }],
+              subject: 'Your EaseLand verification code',
+              'header:Auto-Submitted': 'auto-generated',
+              'header:X-Auto-Response-Suppress': 'All',
+              bodyValues: {
+                bText: { value: plainTextBody, isEncodingProblem: false },
+                bHtml: { value: htmlBody, isEncodingProblem: false }
+              },
+              textBody: [{ partId: 'bText', type: 'text/plain' }],
+              htmlBody: [{ partId: 'bHtml', type: 'text/html' }]
+            }
+          }
+        },
+        'c1'
+      ],
+      [
+        'EmailSubmission/set',
+        {
+          accountId,
+          create: {
+            s1: { emailId: '#m1', identityId }
+          }
+        },
+        'c2'
+      ]
+    ]
+  };
+}
+
+/**
+ * Inspects a JMAP response payload and returns a descriptive error string if any
+ * method failed, or null when Email/set and EmailSubmission/set succeeded.
+ */
+export function extractJmapSubmissionError(data) {
+  if (!data || !Array.isArray(data.methodResponses)) {
+    return 'Invalid JMAP response from mail server.';
+  }
+
+  for (const [name, payload] of data.methodResponses) {
+    if (name === 'error') {
+      const desc = payload?.description || payload?.type || 'Unknown JMAP error';
+      return `JMAP error: ${desc}`;
+    }
+    if (payload?.notCreated && Object.keys(payload.notCreated).length > 0) {
+      const firstKey = Object.keys(payload.notCreated)[0];
+      const errObj = payload.notCreated[firstKey];
+      const desc = errObj?.description || errObj?.type || 'Creation rejected';
+      return `${name} rejected (${firstKey}): ${desc}`;
+    }
+  }
+
+  const hasSubmission = data.methodResponses.some(
+    ([name, payload]) => name === 'EmailSubmission/set' && payload?.created?.s1
+  );
+  if (!hasSubmission) {
+    return 'EmailSubmission/set did not confirm submission.';
+  }
+
+  return null;
+}
+
+/**
+ * Clears the cached JMAP session/mailbox/identity context (primarily for retry & tests).
+ */
+export function clearJmapContextCache() {
+  cachedContext = null;
+}
+
+/**
+ * Resolves and caches JMAP apiUrl, accountId, drafts mailboxId, and sender identityId.
+ */
+export async function resolveJmapContext(config, fetchImpl = fetch) {
+  const cacheKey = `${config.jmapUrl}|${config.user}|${config.fromEmail}`;
+  if (cachedContext && cachedContext.cacheKey === cacheKey) {
+    return cachedContext;
+  }
+
+  const authHeader = buildBasicAuthHeader(config.user, config.pass);
+  const sessionUrl = resolveSessionUrl(config.jmapUrl);
+
+  const sessionRes = await fetchImpl(sessionUrl, {
+    method: 'GET',
+    headers: { Authorization: authHeader },
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+  });
+  if (!sessionRes.ok) {
+    throw new Error(`JMAP session lookup failed with HTTP ${sessionRes.status}`);
+  }
+
+  const session = await sessionRes.json();
+  const apiUrl = session.apiUrl || config.jmapUrl;
+  const primaryAccountId =
+    session.primaryAccounts?.['urn:ietf:params:jmap:mail'] ||
+    Object.keys(session.accounts || {})[0];
+
+  if (!primaryAccountId) {
+    throw new Error('JMAP session did not return any mail accountId.');
+  }
+
+  const lookupRes = await fetchImpl(apiUrl, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: authHeader
+    },
+    body: JSON.stringify({
+      using: JMAP_USING,
+      methodCalls: [
+        ['Mailbox/get', { accountId: primaryAccountId, properties: ['id', 'role', 'name'] }, 'mb'],
+        ['Identity/get', { accountId: primaryAccountId }, 'id']
+      ]
+    }),
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+  });
+
+  if (!lookupRes.ok) {
+    throw new Error(`JMAP mailbox/identity lookup failed with HTTP ${lookupRes.status}`);
+  }
+
+  const lookupData = await lookupRes.json();
+  const mailboxes = lookupData.methodResponses?.find(([n]) => n === 'Mailbox/get')?.[1]?.list || [];
+  const identities = lookupData.methodResponses?.find(([n]) => n === 'Identity/get')?.[1]?.list || [];
+
+  const draftsMailbox =
+    mailboxes.find((m) => m.role === 'drafts') ||
+    mailboxes.find((m) => m.role === 'sent') ||
+    mailboxes[0];
+
+  if (!draftsMailbox?.id) {
+    throw new Error('No usable mailbox found on Stalwart account.');
+  }
+
+  const targetFrom = config.fromEmail.toLowerCase();
+  const matchedIdentity =
+    identities.find((i) => String(i.email || '').toLowerCase() === targetFrom) || identities[0];
+
+  if (!matchedIdentity?.id) {
+    throw new Error('No sender identity found on Stalwart account.');
+  }
+
+  cachedContext = {
+    cacheKey,
+    apiUrl,
+    accountId: primaryAccountId,
+    draftsMailboxId: draftsMailbox.id,
+    identityId: matchedIdentity.id
+  };
+
+  return cachedContext;
+}
+
+/**
+ * Dispatches a 2FA OTP email through Stalwart JMAP, retrying once if cached IDs went stale.
+ */
+export async function sendStalwart2FAOtp({ email, otpCode, env = process.env, fetchImpl = fetch }) {
+  const toEmail = normalizeEmailAddress(email);
+  if (!toEmail) {
+    return { ok: false, status: 400, error: 'A valid recipient email address is required.' };
+  }
+
+  const safeOtp = String(otpCode ?? '').trim();
+  if (!safeOtp) {
+    return { ok: false, status: 400, error: 'otpCode is required.' };
+  }
+
+  const config = getStalwartConfig(env);
+  if (!config.pass) {
+    return {
+      ok: false,
+      status: 503,
+      error: 'Mail server credentials (STALWART_PASS) are not configured.'
+    };
+  }
+
+  const authHeader = buildBasicAuthHeader(config.user, config.pass);
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const ctx = await resolveJmapContext(config, fetchImpl);
+    const payload = build2FAOtpEmailPayload({
+      accountId: ctx.accountId,
+      draftsMailboxId: ctx.draftsMailboxId,
+      identityId: ctx.identityId,
+      fromEmail: config.fromEmail,
+      fromName: config.fromName,
+      replyTo: config.replyTo,
+      toEmail,
+      otpCode: safeOtp
+    });
+
+    const mailRes = await fetchImpl(ctx.apiUrl, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: authHeader
+      },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+    });
+
+    if (!mailRes.ok) {
+      const errBody = await mailRes.text().catch(() => '');
+      if (attempt === 0 && (mailRes.status === 404 || mailRes.status === 400)) {
+        clearJmapContextCache();
+        continue;
+      }
+      return {
+        ok: false,
+        status: 502,
+        error: `Stalwart JMAP HTTP ${mailRes.status}: ${errBody || 'Request failed'}`
+      };
+    }
+
+    const data = await mailRes.json();
+    const jmapError = extractJmapSubmissionError(data);
+    if (jmapError) {
+      if (attempt === 0) {
+        clearJmapContextCache();
+        continue;
+      }
+      return { ok: false, status: 502, error: jmapError, data };
+    }
+
+    return { ok: true, status: 200, data };
+  }
+
+  return { ok: false, status: 502, error: 'Failed to dispatch OTP via Stalwart JMAP.' };
+}
