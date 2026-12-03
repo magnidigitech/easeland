@@ -9,3 +9,5 @@ serviceAccountKey.json
 *serviceAccount*.json
 uploads/
 scripts/
+*.local.md
+MAIL_CREDENTIALS.local.md
