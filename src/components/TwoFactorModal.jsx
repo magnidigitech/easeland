@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { ShieldCheck, Lock, RefreshCw, X, AlertCircle, CheckCircle2, ArrowRight, Mail, Smartphone } from 'lucide-react';
+import { ShieldCheck, Lock, RefreshCw, X, AlertCircle, CheckCircle2, ArrowRight, Mail, Smartphone, ClipboardPaste } from 'lucide-react';
 import { verify2FAOtp, generate2FAOtp, send2FAEmailOtp } from '../firebase/securityService.js';
+import { extractSixDigitOtp, readOtpFromClipboard } from '../utils/twoFactorConfig.js';
 
 export default function TwoFactorModal({
   isOpen,
@@ -98,6 +99,14 @@ export default function TwoFactorModal({
   if (!isOpen) return null;
 
   const handleDigitChange = (index, value) => {
+    const extracted = extractSixDigitOtp(value);
+    if (extracted.length === 6) {
+      setDigits(extracted.split(''));
+      setError(null);
+      inputRefs[5]?.current?.focus();
+      return;
+    }
+
     if (!/^\d*$/.test(value)) return;
     
     const newDigits = [...digits];
@@ -119,12 +128,23 @@ export default function TwoFactorModal({
 
   const handlePaste = (e) => {
     e.preventDefault();
-    const pasted = e.clipboardData.getData('text').trim();
-    if (/^\d{6}$/.test(pasted)) {
-      const pasteDigits = pasted.split('');
-      setDigits(pasteDigits);
+    const pasted = extractSixDigitOtp(e.clipboardData.getData('text'));
+    if (pasted.length === 6) {
+      setDigits(pasted.split(''));
+      setError(null);
       inputRefs[5]?.current?.focus();
     }
+  };
+
+  const handlePasteFromClipboard = async () => {
+    const res = await readOtpFromClipboard();
+    if (!res.success) {
+      setError(res.error);
+      return;
+    }
+    setDigits(res.code.split(''));
+    setError(null);
+    inputRefs[5]?.current?.focus();
   };
 
   const handleResendOtp = async () => {
@@ -250,7 +270,9 @@ export default function TwoFactorModal({
                   key={idx}
                   ref={inputRefs[idx]}
                   type="text"
-                  maxLength={1}
+                  inputMode="numeric"
+                  autoComplete={idx === 0 ? 'one-time-code' : 'off'}
+                  maxLength={idx === 0 ? 6 : 1}
                   value={digit}
                   onChange={(e) => handleDigitChange(idx, e.target.value)}
                   onKeyDown={(e) => handleKeyDown(idx, e)}
@@ -262,6 +284,17 @@ export default function TwoFactorModal({
                   }
                 />
               ))}
+            </div>
+
+            <div className="flex justify-center">
+              <button
+                type="button"
+                onClick={handlePasteFromClipboard}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-[11px] font-bold transition-colors cursor-pointer"
+              >
+                <ClipboardPaste className="w-3.5 h-3.5 text-amber-600" />
+                <span>Paste 6-Digit Code</span>
+              </button>
             </div>
 
             {error && (

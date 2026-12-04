@@ -5,7 +5,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   resolveTwoFactorConfig,
-  buildPendingTwoFactorSession
+  buildPendingTwoFactorSession,
+  extractSixDigitOtp
 } from '../utils/twoFactorConfig.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -111,5 +112,19 @@ test('Hooks Rules: no React hooks appear after early return null in ProfileSetti
     const hookMatch = afterGuard.match(/\b(?:React\.)?use(?:State|Effect|LayoutEffect|Memo|Callback|Ref|Context|Reducer)\s*\(/);
     assert.equal(hookMatch, null, `${file} must not call hook after early return: ${hookMatch?.[0]}`);
   }
+});
+
+test('extractSixDigitOtp and UI paste/autofill wiring handle spaced and prefixed codes', () => {
+  assert.equal(extractSixDigitOtp('873791'), '873791');
+  assert.equal(extractSixDigitOtp('8 7 3 7 9 1'), '873791');
+  assert.equal(extractSixDigitOtp('Your EaseLand verification code: 873791'), '873791');
+  assert.equal(extractSixDigitOtp('abc 123'), '');
+
+  const modal = readSrc('components/TwoFactorModal.jsx');
+  const settings = readSrc('components/ProfileSettingsModal.jsx');
+  assert.match(modal, /readOtpFromClipboard/);
+  assert.match(modal, /one-time-code/);
+  assert.match(settings, /readOtpFromClipboard/);
+  assert.match(settings, /one-time-code/);
 });
 

@@ -44,7 +44,7 @@ describe('Stalwart JMAP Mail Service', () => {
     assert.strictEqual(badOtp.status, 400);
   });
 
-  it('builds multipart text/plain + text/html OTP payload with clean subject and escaped OTP', () => {
+  it('builds multipart text/plain + text/html OTP payload with OTP in subject, select-all code box, and escaped body', () => {
     const payload = build2FAOtpEmailPayload({
       accountId: 'acc1',
       draftsMailboxId: 'mb-drafts',
@@ -57,13 +57,14 @@ describe('Stalwart JMAP Mail Service', () => {
     });
 
     const emailCreate = payload.methodCalls[0][1].create.m1;
-    assert.strictEqual(emailCreate.subject, 'Your EaseLand verification code');
-    assert.ok(!emailCreate.subject.includes('654321'));
+    assert.strictEqual(emailCreate.subject, 'Your EaseLand verification code: 654321');
+    assert.ok(!emailCreate.subject.includes('<script>'));
     assert.deepStrictEqual(emailCreate.replyTo, [{ name: 'EaseLand Support', email: 'support@easeland.in' }]);
     assert.strictEqual(emailCreate.textBody[0].type, 'text/plain');
     assert.strictEqual(emailCreate.htmlBody[0].type, 'text/html');
     assert.ok(emailCreate.bodyValues.bText.value.includes('654321'));
     assert.ok(emailCreate.bodyValues.bHtml.value.includes('654321&lt;script&gt;'));
+    assert.ok(emailCreate.bodyValues.bHtml.value.includes('user-select:all'));
     assert.ok(emailCreate.bodyValues.bHtml.value.includes('https://easeland.in/easeland_logo.png'));
     assert.ok(emailCreate.bodyValues.bHtml.value.includes('#071026'));
   });

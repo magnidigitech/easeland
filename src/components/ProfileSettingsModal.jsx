@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import {
   X, User, Mail, Phone, MapPin, Lock, ShieldCheck, Check, AlertCircle, Eye, EyeOff,
-  Key, Bell, Save, Trash2, Smartphone, QrCode, Copy, CheckCircle2, Laptop, ShieldAlert, RefreshCw
+  Key, Bell, Save, Trash2, Smartphone, QrCode, Copy, CheckCircle2, Laptop, ShieldAlert, RefreshCw, ClipboardPaste
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import {
@@ -19,7 +19,7 @@ import {
   send2FAEmailOtp,
   verify2FAOtp
 } from '../firebase/securityService.js';
-import { resolveTwoFactorConfig } from '../utils/twoFactorConfig.js';
+import { resolveTwoFactorConfig, extractSixDigitOtp, readOtpFromClipboard } from '../utils/twoFactorConfig.js';
 import {
   validateMpinSafety,
   isAccountTrustedOnDevice,
@@ -1594,10 +1594,29 @@ export default function ProfileSettingsModal({ isOpen, onClose, onUserUpdated, i
               )}
 
               <div className="space-y-2">
-                <label className="block text-xs font-black text-slate-900">Enter 6-Digit Email Code</label>
+                <div className="flex items-center justify-between gap-2">
+                  <label className="block text-xs font-black text-slate-900">Enter 6-Digit Email Code</label>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const clipRes = await readOtpFromClipboard();
+                      if (!clipRes.success) {
+                        setEmailSetupError(clipRes.error);
+                        return;
+                      }
+                      setEmailSetupCode(clipRes.code);
+                      setEmailSetupError(null);
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-[11px] font-bold transition-colors cursor-pointer"
+                  >
+                    <ClipboardPaste className="w-3.5 h-3.5 text-amber-600" />
+                    <span>Paste Code</span>
+                  </button>
+                </div>
                 <input
                   type="text"
                   inputMode="numeric"
+                  autoComplete="one-time-code"
                   maxLength={6}
                   placeholder="000000"
                   value={emailSetupCode}
@@ -1605,6 +1624,14 @@ export default function ProfileSettingsModal({ isOpen, onClose, onUserUpdated, i
                     const val = e.target.value.replace(/\D/g, '').slice(0, 6);
                     setEmailSetupCode(val);
                     setEmailSetupError(null);
+                  }}
+                  onPaste={(e) => {
+                    const extracted = extractSixDigitOtp(e.clipboardData.getData('text'));
+                    if (extracted.length === 6) {
+                      e.preventDefault();
+                      setEmailSetupCode(extracted);
+                      setEmailSetupError(null);
+                    }
                   }}
                   className="w-full text-center font-mono text-2xl font-black tracking-widest py-2.5 bg-slate-50 border-2 border-slate-200 rounded-xl focus:border-amber-400 focus:bg-white focus:outline-none"
                 />

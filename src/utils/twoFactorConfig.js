@@ -50,3 +50,34 @@ export function buildPendingTwoFactorSession({ user, profile, email, phone } = {
   };
 }
 
+export function extractSixDigitOtp(raw) {
+  const compact = String(raw || '').replace(/\s+/g, '');
+  const match = compact.match(/\d{6}/);
+  return match ? match[0] : '';
+}
+
+export async function readOtpFromClipboard() {
+  if (typeof navigator === 'undefined' || !navigator.clipboard || typeof navigator.clipboard.readText !== 'function') {
+    return {
+      success: false,
+      error: 'Clipboard access unavailable in this browser. Click the input box and press Ctrl+V (or Cmd+V).'
+    };
+  }
+  try {
+    const text = await navigator.clipboard.readText();
+    const code = extractSixDigitOtp(text);
+    if (!code) {
+      return {
+        success: false,
+        error: 'No 6-digit verification code found in clipboard.'
+      };
+    }
+    return { success: true, code };
+  } catch (err) {
+    return {
+      success: false,
+      error: 'Clipboard permission denied. Click the input box and press Ctrl+V (or Cmd+V).'
+    };
+  }
+}
+

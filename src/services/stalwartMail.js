@@ -221,6 +221,13 @@ export function build2FAOtpEmailPayload({
 }) {
   const safeOtp = String(otpCode ?? '').trim();
   const htmlOtp = escapeHtml(safeOtp);
+  const otpDigitsMatch = safeOtp.match(/\d{4,10}/);
+  const cleanSubjectOtp = otpDigitsMatch
+    ? otpDigitsMatch[0]
+    : safeOtp.replace(/[^0-9A-Za-z-]/g, '').slice(0, 12);
+  const subject = cleanSubjectOtp
+    ? `Your EaseLand verification code: ${cleanSubjectOtp}`
+    : 'Your EaseLand verification code';
   const safeReplyTo = normalizeEmailAddress(replyTo) || DEFAULT_REPLY_TO;
 
   const plainTextBody = [
@@ -240,8 +247,9 @@ export function build2FAOtpEmailPayload({
 
   const primaryBlockHtml = `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:0 0 22px 0;">
           <tr>
-            <td align="center" style="padding:18px 24px;background-color:#071026;border:2px solid #f59e0b;border-radius:10px;">
-              <span style="font-family:'SFMono-Regular',Consolas,'Liberation Mono',Menlo,monospace;font-size:32px;font-weight:800;letter-spacing:8px;color:#ffffff;">${htmlOtp}</span>
+            <td align="center" style="padding:18px 24px 16px 24px;background-color:#071026;border:2px solid #f59e0b;border-radius:10px;">
+              <code style="display:inline-block;padding-left:8px;font-family:'SFMono-Regular',Consolas,'Liberation Mono',Menlo,monospace;font-size:32px;font-weight:800;letter-spacing:8px;color:#ffffff;user-select:all;-webkit-user-select:all;-moz-user-select:all;cursor:text;">${htmlOtp}</code>
+              <div style="margin-top:8px;font-size:11px;font-weight:600;letter-spacing:0.3px;color:#cbd5e1;">Click or tap code to select all digits, then copy</div>
             </td>
           </tr>
         </table>`;
@@ -263,7 +271,7 @@ export function build2FAOtpEmailPayload({
     fromName,
     replyTo: safeReplyTo,
     toEmail,
-    subject: 'Your EaseLand verification code',
+    subject,
     plainTextBody,
     htmlBody
   });
