@@ -111,18 +111,45 @@ export function build2FAOtpEmailPayload({
   const htmlBody = `<!DOCTYPE html>
 <html lang="en">
 <head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"></head>
-<body style="margin:0;padding:24px;background-color:#f8fafc;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;color:#0f172a;">
-  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:520px;margin:0 auto;background-color:#ffffff;border:1px solid #e2e8f0;border-radius:10px;">
+<body style="margin:0;padding:28px 16px;background-color:#f1f5f9;font-family:'Plus Jakarta Sans',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;color:#0b172a;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;margin:0 auto;background-color:#ffffff;border:1px solid #e2e8f0;border-radius:14px;overflow:hidden;">
     <tr>
-      <td style="padding:28px 32px;">
-        <p style="margin:0 0 16px 0;font-size:18px;font-weight:700;color:#0f172a;">EaseLand</p>
-        <p style="margin:0 0 12px 0;font-size:15px;line-height:1.5;color:#334155;">Hello,</p>
-        <p style="margin:0 0 20px 0;font-size:15px;line-height:1.5;color:#334155;">Use the verification code below to finish signing in to your EaseLand account:</p>
-        <div style="margin:0 0 20px 0;padding:14px 20px;background-color:#f1f5f9;border:1px solid #cbd5e1;border-radius:8px;display:inline-block;font-size:28px;font-weight:700;letter-spacing:6px;color:#0f172a;">${htmlOtp}</div>
-        <p style="margin:0 0 12px 0;font-size:13px;line-height:1.5;color:#64748b;">This code expires in 5 minutes. For your security, never share this code with anyone.</p>
-        <p style="margin:0 0 20px 0;font-size:13px;line-height:1.5;color:#64748b;">If you did not request this sign-in code, you can safely ignore this email or reach us at <a href="mailto:${escapeHtml(safeReplyTo)}" style="color:#0f172a;">${escapeHtml(safeReplyTo)}</a>.</p>
-        <hr style="border:none;border-top:1px solid #e2e8f0;margin:20px 0;">
-        <p style="margin:0;font-size:12px;color:#94a3b8;">EaseLand &middot; <a href="https://easeland.in" style="color:#64748b;text-decoration:none;">easeland.in</a></p>
+      <td style="height:5px;background:linear-gradient(90deg,#071026 0%,#0b2545 55%,#f59e0b 100%);background-color:#f59e0b;font-size:0;line-height:0;">&nbsp;</td>
+    </tr>
+    <tr>
+      <td style="padding:26px 32px 18px 32px;text-align:center;background-color:#ffffff;border-bottom:1px solid #f1f5f9;">
+        <a href="https://easeland.in" style="text-decoration:none;display:inline-block;">
+          <img src="https://easeland.in/easeland_logo.png" alt="EaseLand — Direct Property Platform" width="180" style="display:block;margin:0 auto;max-width:180px;height:auto;border:0;" />
+        </a>
+      </td>
+    </tr>
+    <tr>
+      <td style="padding:28px 32px 24px 32px;">
+        <p style="margin:0 0 10px 0;font-size:11px;font-weight:700;letter-spacing:1.4px;text-transform:uppercase;color:#b45309;">Account Security Verification</p>
+        <h1 style="margin:0 0 14px 0;font-size:22px;line-height:1.3;font-weight:700;color:#071026;">Verify your sign-in</h1>
+        <p style="margin:0 0 12px 0;font-size:15px;line-height:1.6;color:#334155;">Hello,</p>
+        <p style="margin:0 0 22px 0;font-size:15px;line-height:1.6;color:#334155;">Use the one-time verification code below to finish signing in to your EaseLand account:</p>
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:0 0 22px 0;">
+          <tr>
+            <td align="center" style="padding:18px 24px;background-color:#071026;border:2px solid #f59e0b;border-radius:10px;">
+              <span style="font-family:'SFMono-Regular',Consolas,'Liberation Mono',Menlo,monospace;font-size:32px;font-weight:800;letter-spacing:8px;color:#ffffff;">${htmlOtp}</span>
+            </td>
+          </tr>
+        </table>
+        <p style="margin:0 0 10px 0;font-size:13px;line-height:1.6;color:#475569;">This code expires in <strong>5 minutes</strong>. For your security, never share this code with anyone — EaseLand staff will never ask for it.</p>
+        <p style="margin:0;font-size:13px;line-height:1.6;color:#64748b;">Didn't request this code? You can safely ignore this email or reach us at <a href="mailto:${escapeHtml(safeReplyTo)}" style="color:#0b2545;font-weight:600;text-decoration:underline;">${escapeHtml(safeReplyTo)}</a>.</p>
+      </td>
+    </tr>
+    <tr>
+      <td style="padding:18px 32px;background-color:#071026;text-align:center;">
+        <p style="margin:0 0 6px 0;font-size:12px;font-weight:600;color:#f59e0b;">EaseLand — Verified Property Discovery &amp; Direct Deal Facilitation</p>
+        <p style="margin:0;font-size:11px;line-height:1.5;color:#94a3b8;">
+          <a href="https://easeland.in" style="color:#cbd5e1;text-decoration:none;">easeland.in</a>
+          &nbsp;&middot;&nbsp;
+          <a href="mailto:${escapeHtml(safeReplyTo)}" style="color:#cbd5e1;text-decoration:none;">${escapeHtml(safeReplyTo)}</a>
+          &nbsp;&middot;&nbsp;
+          Guntur, Andhra Pradesh, India
+        </p>
       </td>
     </tr>
   </table>

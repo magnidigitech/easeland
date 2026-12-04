@@ -61,6 +61,8 @@ describe('Stalwart JMAP Mail Service', () => {
     assert.strictEqual(emailCreate.htmlBody[0].type, 'text/html');
     assert.ok(emailCreate.bodyValues.bText.value.includes('654321'));
     assert.ok(emailCreate.bodyValues.bHtml.value.includes('654321&lt;script&gt;'));
+    assert.ok(emailCreate.bodyValues.bHtml.value.includes('https://easeland.in/easeland_logo.png'));
+    assert.ok(emailCreate.bodyValues.bHtml.value.includes('#071026'));
   });
 
   it('detects JMAP notCreated and method errors cleanly', () => {
