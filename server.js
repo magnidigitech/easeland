@@ -10,7 +10,12 @@ import { initializeApp, getApps, cert } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { getFirestore } from 'firebase-admin/firestore';
 import { fileURLToPath } from 'url';
-import { sendStalwart2FAOtp } from './src/services/stalwartMail.js';
+import {
+  normalizeEmailAddress,
+  sendStalwart2FAOtp,
+  sendStalwartEmailVerification,
+  sendStalwartPasswordReset
+} from './src/services/stalwartMail.js';
 let PAN_INDIA_ADMINISTRATIVE_HIERARCHY = {};
 let getIndiaStates = () => Object.keys(PAN_INDIA_ADMINISTRATIVE_HIERARCHY);
 let getIndiaDistricts = (stateName) => PAN_INDIA_ADMINISTRATIVE_HIERARCHY[stateName] || [];
@@ -47,7 +52,14 @@ try {
     } else if (process.env.FIREBASE_SERVICE_ACCOUNT_KEY) {
       try {
         const raw = process.env.FIREBASE_SERVICE_ACCOUNT_KEY.trim();
-        const parsedKey = raw.startsWith('{') ? JSON.parse(raw) : JSON.parse(fs.readFileSync(raw, 'utf8'));
+        let parsedKey;
+        if (raw.startsWith('{')) {
+          parsedKey = JSON.parse(raw);
+        } else if (fs.existsSync(raw)) {
+          parsedKey = JSON.parse(fs.readFileSync(raw, 'utf8'));
+        } else {
+          parsedKey = JSON.parse(Buffer.from(raw, 'base64').toString('utf8'));
+        }
         credential = cert(parsedKey);
         hasAdminCredential = true;
         console.log('Firebase Admin initialized with FIREBASE_SERVICE_ACCOUNT_KEY env var');
@@ -3447,6 +3459,129 @@ app.post('/api/send-2fa-otp', async (req, res) => {
     });
   } catch (err) {
     console.error('[EaseLand Server 2FA] Error sending email via Stalwart:', err.message);
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// Helper: Resolve safe continueUrl for Firebase Auth action links
+function resolveAuthActionContinueUrl() {
+  return process.env.PUBLIC_APP_URL || 'https://easeland.in/';
+}
+
+// API Endpoint: Send Branded Password Reset Email via Firebase Admin Link + Stalwart MailServer
+app.post('/api/send-password-reset', async (req, res) => {
+  try {
+    const targetEmail = normalizeEmailAddress(req.body?.email);
+    if (!targetEmail) {
+      return res.status(400).json({ success: false, error: 'A valid email address is required.' });
+    }
+
+    if (!hasAdminCredential) {
+      return res.status(503).json({
+        success: false,
+        error: 'Firebase Admin credentials (FIREBASE_SERVICE_ACCOUNT_KEY) are not configured on the server.'
+      });
+    }
+
+    const auth = getAuth();
+    let resetLink;
+    try {
+      resetLink = await auth.generatePasswordResetLink(targetEmail, {
+        url: resolveAuthActionContinueUrl()
+      });
+    } catch (fbErr) {
+      const code = fbErr?.code || '';
+      if (code === 'auth/user-not-found') {
+        return res.status(404).json({
+          success: false,
+          error: 'No account found with this email address.'
+        });
+      }
+      if (code === 'auth/invalid-email') {
+        return res.status(400).json({
+          success: false,
+          error: 'Invalid email address format.'
+        });
+      }
+      throw fbErr;
+    }
+
+    const result = await sendStalwartPasswordReset({ email: targetEmail, resetLink });
+    if (!result.ok) {
+      console.error('[EaseLand Auth Mail] Stalwart password reset dispatch failed:', result.error);
+      return res.status(result.status || 502).json({
+        success: false,
+        error: result.error || 'Failed to dispatch password reset email via EaseLand MailServer.'
+      });
+    }
+
+    console.log('[EaseLand Auth Mail] Branded password reset email dispatched to', targetEmail);
+    return res.json({ success: true, message: 'Password reset email dispatched via EaseLand MailServer.' });
+  } catch (err) {
+    console.error('[EaseLand Auth Mail] Password reset error:', err.message);
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// API Endpoint: Send Branded Email Verification via Firebase Admin Link + Stalwart MailServer
+app.post('/api/send-email-verification', async (req, res) => {
+  try {
+    if (!hasAdminCredential) {
+      return res.status(503).json({
+        success: false,
+        error: 'Firebase Admin credentials (FIREBASE_SERVICE_ACCOUNT_KEY) are not configured on the server.'
+      });
+    }
+
+    const authHeader = String(req.headers.authorization || '');
+    const idToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    if (!idToken) {
+      return res.status(401).json({
+        success: false,
+        error: 'Authentication token required to send verification email.'
+      });
+    }
+
+    const auth = getAuth();
+    let decoded;
+    try {
+      decoded = await auth.verifyIdToken(idToken);
+    } catch {
+      return res.status(401).json({
+        success: false,
+        error: 'Invalid or expired authentication session.'
+      });
+    }
+
+    const targetEmail = normalizeEmailAddress(decoded?.email);
+    if (!targetEmail) {
+      return res.status(400).json({
+        success: false,
+        error: 'Authenticated user does not have a valid email address.'
+      });
+    }
+
+    const verificationLink = await auth.generateEmailVerificationLink(targetEmail, {
+      url: resolveAuthActionContinueUrl()
+    });
+
+    const result = await sendStalwartEmailVerification({
+      email: targetEmail,
+      verificationLink
+    });
+
+    if (!result.ok) {
+      console.error('[EaseLand Auth Mail] Stalwart verification dispatch failed:', result.error);
+      return res.status(result.status || 502).json({
+        success: false,
+        error: result.error || 'Failed to dispatch verification email via EaseLand MailServer.'
+      });
+    }
+
+    console.log('[EaseLand Auth Mail] Branded email verification dispatched to', targetEmail);
+    return res.json({ success: true, message: 'Verification email dispatched via EaseLand MailServer.' });
+  } catch (err) {
+    console.error('[EaseLand Auth Mail] Email verification error:', err.message);
     return res.status(500).json({ success: false, error: err.message });
   }
 });

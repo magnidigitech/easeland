@@ -2,9 +2,12 @@ import { describe, it, beforeEach } from 'node:test';
 import assert from 'node:assert';
 import {
   build2FAOtpEmailPayload,
+  buildActionLinkEmailPayload,
   clearJmapContextCache,
   extractJmapSubmissionError,
-  sendStalwart2FAOtp
+  sendStalwart2FAOtp,
+  sendStalwartEmailVerification,
+  sendStalwartPasswordReset
 } from './stalwartMail.js';
 
 describe('Stalwart JMAP Mail Service', () => {
@@ -181,6 +184,47 @@ describe('Stalwart JMAP Mail Service', () => {
     assert.strictEqual(res.ok, false);
     assert.strictEqual(res.status, 502);
     assert.match(res.error, /Relay denied/);
+  });
+
+  it('builds and validates branded password reset and email verification emails', async () => {
+    const badUrl = await sendStalwartPasswordReset({
+      email: 'user@gmail.com',
+      resetLink: 'javascript:alert(1)',
+      env: { STALWART_PASS: 'secret' }
+    });
+    assert.strictEqual(badUrl.ok, false);
+    assert.strictEqual(badUrl.status, 400);
+
+    const actionPayload = buildActionLinkEmailPayload({
+      accountId: 'b',
+      draftsMailboxId: 'd',
+      identityId: 'b',
+      fromEmail: 'admin@easeland.in',
+      fromName: 'EaseLand',
+      replyTo: 'support@easeland.in',
+      toEmail: 'user@gmail.com',
+      subject: 'Reset your EaseLand password',
+      eyebrow: 'Account Recovery',
+      heading: 'Reset your password',
+      intro: 'Reset link below:',
+      ctaLabel: 'Reset Password',
+      actionUrl: 'https://easeland-fba04.firebaseapp.com/__/auth/action?mode=resetPassword&oobCode=abc',
+      securityNote: 'Single use.'
+    });
+
+    const msg = actionPayload.methodCalls[0][1].create.m1;
+    assert.strictEqual(msg.subject, 'Reset your EaseLand password');
+    assert.ok(msg.bodyValues.bText.value.includes('https://easeland-fba04.firebaseapp.com/__/auth/action'));
+    assert.ok(msg.bodyValues.bHtml.value.includes('https://easeland.in/easeland_logo.png'));
+    assert.ok(msg.bodyValues.bHtml.value.includes('Reset Password'));
+
+    const missingPass = await sendStalwartEmailVerification({
+      email: 'user@gmail.com',
+      verificationLink: 'https://easeland-fba04.firebaseapp.com/__/auth/action?mode=verifyEmail',
+      env: {}
+    });
+    assert.strictEqual(missingPass.ok, false);
+    assert.strictEqual(missingPass.status, 503);
   });
 });
 

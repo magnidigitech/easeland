@@ -1,5 +1,6 @@
 /**
- * Stalwart Mail Server JMAP helper for transactional 2FA OTP delivery.
+ * Stalwart Mail Server JMAP helper for transactional EaseLand emails:
+ * 2FA verification OTPs, password resets, and email verification.
  * Resolves account/mailbox/identity metadata dynamically via JMAP Session
  * and sends multipart (text/plain + text/html) messages with strict error checks.
  */
@@ -14,6 +15,7 @@ const DEFAULT_JMAP_URL = 'https://mail.easeland.in/jmap/';
 const DEFAULT_FROM_EMAIL = 'admin@easeland.in';
 const DEFAULT_FROM_NAME = 'EaseLand';
 const DEFAULT_REPLY_TO = 'support@easeland.in';
+const DEFAULT_APP_URL = 'https://easeland.in';
 const REQUEST_TIMEOUT_MS = 15000;
 
 let cachedContext = null;
@@ -37,6 +39,19 @@ export function normalizeEmailAddress(email) {
   const normalized = String(email || '').trim().toLowerCase();
   const isValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized);
   return isValid ? normalized : '';
+}
+
+/**
+ * Validates an HTTP(S) action URL for transactional email buttons.
+ */
+export function normalizeActionUrl(rawUrl) {
+  try {
+    const parsed = new URL(String(rawUrl || '').trim());
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return '';
+    return parsed.toString();
+  } catch {
+    return '';
+  }
 }
 
 /**
@@ -76,8 +91,123 @@ export function resolveSessionUrl(jmapUrl) {
 }
 
 /**
+ * Renders the shared EaseLand branded transactional HTML email shell.
+ */
+export function renderEaseLandEmailHtml({
+  eyebrow,
+  heading,
+  intro,
+  primaryBlockHtml,
+  securityNote,
+  secondaryNoteHtml,
+  replyTo
+}) {
+  const safeReplyTo = normalizeEmailAddress(replyTo) || DEFAULT_REPLY_TO;
+  const escapedReplyTo = escapeHtml(safeReplyTo);
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"></head>
+<body style="margin:0;padding:28px 16px;background-color:#f1f5f9;font-family:'Plus Jakarta Sans',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;color:#0b172a;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;margin:0 auto;background-color:#ffffff;border:1px solid #e2e8f0;border-radius:14px;overflow:hidden;">
+    <tr>
+      <td style="height:5px;background:linear-gradient(90deg,#071026 0%,#0b2545 55%,#f59e0b 100%);background-color:#f59e0b;font-size:0;line-height:0;">&nbsp;</td>
+    </tr>
+    <tr>
+      <td style="padding:26px 32px 18px 32px;text-align:center;background-color:#ffffff;border-bottom:1px solid #f1f5f9;">
+        <a href="${DEFAULT_APP_URL}" style="text-decoration:none;display:inline-block;">
+          <img src="${DEFAULT_APP_URL}/easeland_logo.png" alt="EaseLand — Direct Property Platform" width="180" style="display:block;margin:0 auto;max-width:180px;height:auto;border:0;" />
+        </a>
+      </td>
+    </tr>
+    <tr>
+      <td style="padding:28px 32px 24px 32px;">
+        <p style="margin:0 0 10px 0;font-size:11px;font-weight:700;letter-spacing:1.4px;text-transform:uppercase;color:#b45309;">${escapeHtml(eyebrow)}</p>
+        <h1 style="margin:0 0 14px 0;font-size:22px;line-height:1.3;font-weight:700;color:#071026;">${escapeHtml(heading)}</h1>
+        <p style="margin:0 0 12px 0;font-size:15px;line-height:1.6;color:#334155;">Hello,</p>
+        <p style="margin:0 0 22px 0;font-size:15px;line-height:1.6;color:#334155;">${escapeHtml(intro)}</p>
+        ${primaryBlockHtml}
+        <p style="margin:0 0 10px 0;font-size:13px;line-height:1.6;color:#475569;">${securityNote}</p>
+        <p style="margin:0;font-size:13px;line-height:1.6;color:#64748b;">${secondaryNoteHtml || `Didn't request this? You can safely ignore this email or reach us at <a href="mailto:${escapedReplyTo}" style="color:#0b2545;font-weight:600;text-decoration:underline;">${escapedReplyTo}</a>.`}</p>
+      </td>
+    </tr>
+    <tr>
+      <td style="padding:18px 32px;background-color:#071026;text-align:center;">
+        <p style="margin:0 0 6px 0;font-size:12px;font-weight:600;color:#f59e0b;">EaseLand — Verified Property Discovery &amp; Direct Deal Facilitation</p>
+        <p style="margin:0;font-size:11px;line-height:1.5;color:#94a3b8;">
+          <a href="${DEFAULT_APP_URL}" style="color:#cbd5e1;text-decoration:none;">easeland.in</a>
+          &nbsp;&middot;&nbsp;
+          <a href="mailto:${escapedReplyTo}" style="color:#cbd5e1;text-decoration:none;">${escapedReplyTo}</a>
+          &nbsp;&middot;&nbsp;
+          Guntur, Andhra Pradesh, India
+        </p>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`;
+}
+
+/**
+ * Wraps plainText + htmlBody into a compliant JMAP Email/set + EmailSubmission/set payload.
+ */
+export function buildJmapEmailPayload({
+  accountId,
+  draftsMailboxId,
+  identityId,
+  fromEmail,
+  fromName,
+  replyTo,
+  toEmail,
+  subject,
+  plainTextBody,
+  htmlBody
+}) {
+  const safeReplyTo = normalizeEmailAddress(replyTo) || DEFAULT_REPLY_TO;
+
+  return {
+    using: JMAP_USING,
+    methodCalls: [
+      [
+        'Email/set',
+        {
+          accountId,
+          create: {
+            m1: {
+              mailboxIds: { [draftsMailboxId]: true },
+              from: [{ name: fromName || DEFAULT_FROM_NAME, email: fromEmail }],
+              replyTo: [{ name: 'EaseLand Support', email: safeReplyTo }],
+              to: [{ email: toEmail }],
+              subject,
+              'header:Auto-Submitted': 'auto-generated',
+              'header:X-Auto-Response-Suppress': 'All',
+              bodyValues: {
+                bText: { value: plainTextBody, isEncodingProblem: false },
+                bHtml: { value: htmlBody, isEncodingProblem: false }
+              },
+              textBody: [{ partId: 'bText', type: 'text/plain' }],
+              htmlBody: [{ partId: 'bHtml', type: 'text/html' }]
+            }
+          }
+        },
+        'c1'
+      ],
+      [
+        'EmailSubmission/set',
+        {
+          accountId,
+          create: {
+            s1: { emailId: '#m1', identityId }
+          }
+        },
+        'c2'
+      ]
+    ]
+  };
+}
+
+/**
  * Builds a clean, multipart (text/plain + text/html) 2FA OTP JMAP request payload.
- * Avoids spam-trigger patterns (no OTP in subject, includes plain-text part and Reply-To).
  */
 export function build2FAOtpEmailPayload({
   accountId,
@@ -105,96 +235,107 @@ export function build2FAOtpEmailPayload({
     `If you did not request this code, you can safely ignore this email or contact ${safeReplyTo}.`,
     '',
     'EaseLand',
-    'https://easeland.in'
+    DEFAULT_APP_URL
   ].join('\n');
 
-  const htmlBody = `<!DOCTYPE html>
-<html lang="en">
-<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"></head>
-<body style="margin:0;padding:28px 16px;background-color:#f1f5f9;font-family:'Plus Jakarta Sans',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;color:#0b172a;">
-  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;margin:0 auto;background-color:#ffffff;border:1px solid #e2e8f0;border-radius:14px;overflow:hidden;">
-    <tr>
-      <td style="height:5px;background:linear-gradient(90deg,#071026 0%,#0b2545 55%,#f59e0b 100%);background-color:#f59e0b;font-size:0;line-height:0;">&nbsp;</td>
-    </tr>
-    <tr>
-      <td style="padding:26px 32px 18px 32px;text-align:center;background-color:#ffffff;border-bottom:1px solid #f1f5f9;">
-        <a href="https://easeland.in" style="text-decoration:none;display:inline-block;">
-          <img src="https://easeland.in/easeland_logo.png" alt="EaseLand — Direct Property Platform" width="180" style="display:block;margin:0 auto;max-width:180px;height:auto;border:0;" />
-        </a>
-      </td>
-    </tr>
-    <tr>
-      <td style="padding:28px 32px 24px 32px;">
-        <p style="margin:0 0 10px 0;font-size:11px;font-weight:700;letter-spacing:1.4px;text-transform:uppercase;color:#b45309;">Account Security Verification</p>
-        <h1 style="margin:0 0 14px 0;font-size:22px;line-height:1.3;font-weight:700;color:#071026;">Verify your sign-in</h1>
-        <p style="margin:0 0 12px 0;font-size:15px;line-height:1.6;color:#334155;">Hello,</p>
-        <p style="margin:0 0 22px 0;font-size:15px;line-height:1.6;color:#334155;">Use the one-time verification code below to finish signing in to your EaseLand account:</p>
-        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:0 0 22px 0;">
+  const primaryBlockHtml = `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:0 0 22px 0;">
           <tr>
             <td align="center" style="padding:18px 24px;background-color:#071026;border:2px solid #f59e0b;border-radius:10px;">
               <span style="font-family:'SFMono-Regular',Consolas,'Liberation Mono',Menlo,monospace;font-size:32px;font-weight:800;letter-spacing:8px;color:#ffffff;">${htmlOtp}</span>
             </td>
           </tr>
-        </table>
-        <p style="margin:0 0 10px 0;font-size:13px;line-height:1.6;color:#475569;">This code expires in <strong>5 minutes</strong>. For your security, never share this code with anyone — EaseLand staff will never ask for it.</p>
-        <p style="margin:0;font-size:13px;line-height:1.6;color:#64748b;">Didn't request this code? You can safely ignore this email or reach us at <a href="mailto:${escapeHtml(safeReplyTo)}" style="color:#0b2545;font-weight:600;text-decoration:underline;">${escapeHtml(safeReplyTo)}</a>.</p>
-      </td>
-    </tr>
-    <tr>
-      <td style="padding:18px 32px;background-color:#071026;text-align:center;">
-        <p style="margin:0 0 6px 0;font-size:12px;font-weight:600;color:#f59e0b;">EaseLand — Verified Property Discovery &amp; Direct Deal Facilitation</p>
-        <p style="margin:0;font-size:11px;line-height:1.5;color:#94a3b8;">
-          <a href="https://easeland.in" style="color:#cbd5e1;text-decoration:none;">easeland.in</a>
-          &nbsp;&middot;&nbsp;
-          <a href="mailto:${escapeHtml(safeReplyTo)}" style="color:#cbd5e1;text-decoration:none;">${escapeHtml(safeReplyTo)}</a>
-          &nbsp;&middot;&nbsp;
-          Guntur, Andhra Pradesh, India
-        </p>
-      </td>
-    </tr>
-  </table>
-</body>
-</html>`;
+        </table>`;
 
-  return {
-    using: JMAP_USING,
-    methodCalls: [
-      [
-        'Email/set',
-        {
-          accountId,
-          create: {
-            m1: {
-              mailboxIds: { [draftsMailboxId]: true },
-              from: [{ name: fromName || DEFAULT_FROM_NAME, email: fromEmail }],
-              replyTo: [{ name: 'EaseLand Support', email: safeReplyTo }],
-              to: [{ email: toEmail }],
-              subject: 'Your EaseLand verification code',
-              'header:Auto-Submitted': 'auto-generated',
-              'header:X-Auto-Response-Suppress': 'All',
-              bodyValues: {
-                bText: { value: plainTextBody, isEncodingProblem: false },
-                bHtml: { value: htmlBody, isEncodingProblem: false }
-              },
-              textBody: [{ partId: 'bText', type: 'text/plain' }],
-              htmlBody: [{ partId: 'bHtml', type: 'text/html' }]
-            }
-          }
-        },
-        'c1'
-      ],
-      [
-        'EmailSubmission/set',
-        {
-          accountId,
-          create: {
-            s1: { emailId: '#m1', identityId }
-          }
-        },
-        'c2'
-      ]
-    ]
-  };
+  const htmlBody = renderEaseLandEmailHtml({
+    eyebrow: 'Account Security Verification',
+    heading: 'Verify your sign-in',
+    intro: 'Use the one-time verification code below to finish signing in to your EaseLand account:',
+    primaryBlockHtml,
+    securityNote: 'This code expires in <strong>5 minutes</strong>. For your security, never share this code with anyone — EaseLand staff will never ask for it.',
+    replyTo: safeReplyTo
+  });
+
+  return buildJmapEmailPayload({
+    accountId,
+    draftsMailboxId,
+    identityId,
+    fromEmail,
+    fromName,
+    replyTo: safeReplyTo,
+    toEmail,
+    subject: 'Your EaseLand verification code',
+    plainTextBody,
+    htmlBody
+  });
+}
+
+/**
+ * Builds a clean, EaseLand-branded CTA action email payload (for password reset or email verification).
+ */
+export function buildActionLinkEmailPayload({
+  accountId,
+  draftsMailboxId,
+  identityId,
+  fromEmail,
+  fromName,
+  replyTo,
+  toEmail,
+  subject,
+  eyebrow,
+  heading,
+  intro,
+  ctaLabel,
+  actionUrl,
+  securityNote
+}) {
+  const safeReplyTo = normalizeEmailAddress(replyTo) || DEFAULT_REPLY_TO;
+  const safeActionUrl = escapeHtml(actionUrl);
+
+  const plainTextBody = [
+    'Hello,',
+    '',
+    intro,
+    '',
+    `${ctaLabel}: ${actionUrl}`,
+    '',
+    securityNote,
+    '',
+    `Need help? Contact ${safeReplyTo}.`,
+    '',
+    'EaseLand',
+    DEFAULT_APP_URL
+  ].join('\n');
+
+  const primaryBlockHtml = `<table role="presentation" cellspacing="0" cellpadding="0" style="margin:0 0 18px 0;">
+          <tr>
+            <td align="center" style="border-radius:10px;background-color:#071026;border:2px solid #f59e0b;">
+              <a href="${safeActionUrl}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:14px 28px;font-size:15px;font-weight:700;color:#f59e0b;text-decoration:none;">${escapeHtml(ctaLabel)}</a>
+            </td>
+          </tr>
+        </table>
+        <p style="margin:0 0 18px 0;font-size:12px;line-height:1.5;color:#64748b;word-break:break-all;">If the button doesn't work, copy and paste this link into your browser:<br /><a href="${safeActionUrl}" target="_blank" rel="noopener noreferrer" style="color:#0b2545;">${safeActionUrl}</a></p>`;
+
+  const htmlBody = renderEaseLandEmailHtml({
+    eyebrow,
+    heading,
+    intro,
+    primaryBlockHtml,
+    securityNote: escapeHtml(securityNote),
+    replyTo: safeReplyTo
+  });
+
+  return buildJmapEmailPayload({
+    accountId,
+    draftsMailboxId,
+    identityId,
+    fromEmail,
+    fromName,
+    replyTo: safeReplyTo,
+    toEmail,
+    subject,
+    plainTextBody,
+    htmlBody
+  });
 }
 
 /**
@@ -320,19 +461,9 @@ export async function resolveJmapContext(config, fetchImpl = fetch) {
 }
 
 /**
- * Dispatches a 2FA OTP email through Stalwart JMAP, retrying once if cached IDs went stale.
+ * Shared JMAP dispatch runner with single stale-cache retry and strict error reporting.
  */
-export async function sendStalwart2FAOtp({ email, otpCode, env = process.env, fetchImpl = fetch }) {
-  const toEmail = normalizeEmailAddress(email);
-  if (!toEmail) {
-    return { ok: false, status: 400, error: 'A valid recipient email address is required.' };
-  }
-
-  const safeOtp = String(otpCode ?? '').trim();
-  if (!safeOtp) {
-    return { ok: false, status: 400, error: 'otpCode is required.' };
-  }
-
+async function dispatchStalwartJmap({ buildPayload, env = process.env, fetchImpl = fetch }) {
   const config = getStalwartConfig(env);
   if (!config.pass) {
     return {
@@ -346,16 +477,7 @@ export async function sendStalwart2FAOtp({ email, otpCode, env = process.env, fe
 
   for (let attempt = 0; attempt < 2; attempt++) {
     const ctx = await resolveJmapContext(config, fetchImpl);
-    const payload = build2FAOtpEmailPayload({
-      accountId: ctx.accountId,
-      draftsMailboxId: ctx.draftsMailboxId,
-      identityId: ctx.identityId,
-      fromEmail: config.fromEmail,
-      fromName: config.fromName,
-      replyTo: config.replyTo,
-      toEmail,
-      otpCode: safeOtp
-    });
+    const payload = buildPayload(ctx, config);
 
     const mailRes = await fetchImpl(ctx.apiUrl, {
       method: 'POST',
@@ -393,5 +515,120 @@ export async function sendStalwart2FAOtp({ email, otpCode, env = process.env, fe
     return { ok: true, status: 200, data };
   }
 
-  return { ok: false, status: 502, error: 'Failed to dispatch OTP via Stalwart JMAP.' };
+  return { ok: false, status: 502, error: 'Failed to dispatch email via Stalwart JMAP.' };
+}
+
+/**
+ * Dispatches a 2FA OTP email through Stalwart JMAP.
+ */
+export async function sendStalwart2FAOtp({ email, otpCode, env = process.env, fetchImpl = fetch }) {
+  const toEmail = normalizeEmailAddress(email);
+  if (!toEmail) {
+    return { ok: false, status: 400, error: 'A valid recipient email address is required.' };
+  }
+
+  const safeOtp = String(otpCode ?? '').trim();
+  if (!safeOtp) {
+    return { ok: false, status: 400, error: 'otpCode is required.' };
+  }
+
+  return dispatchStalwartJmap({
+    env,
+    fetchImpl,
+    buildPayload: (ctx, config) =>
+      build2FAOtpEmailPayload({
+        accountId: ctx.accountId,
+        draftsMailboxId: ctx.draftsMailboxId,
+        identityId: ctx.identityId,
+        fromEmail: config.fromEmail,
+        fromName: config.fromName,
+        replyTo: config.replyTo,
+        toEmail,
+        otpCode: safeOtp
+      })
+  });
+}
+
+/**
+ * Dispatches a branded EaseLand Password Reset email through Stalwart JMAP.
+ */
+export async function sendStalwartPasswordReset({
+  email,
+  resetLink,
+  env = process.env,
+  fetchImpl = fetch
+}) {
+  const toEmail = normalizeEmailAddress(email);
+  if (!toEmail) {
+    return { ok: false, status: 400, error: 'A valid recipient email address is required.' };
+  }
+
+  const safeLink = normalizeActionUrl(resetLink);
+  if (!safeLink) {
+    return { ok: false, status: 400, error: 'A valid resetLink URL is required.' };
+  }
+
+  return dispatchStalwartJmap({
+    env,
+    fetchImpl,
+    buildPayload: (ctx, config) =>
+      buildActionLinkEmailPayload({
+        accountId: ctx.accountId,
+        draftsMailboxId: ctx.draftsMailboxId,
+        identityId: ctx.identityId,
+        fromEmail: config.fromEmail,
+        fromName: config.fromName,
+        replyTo: config.replyTo,
+        toEmail,
+        subject: 'Reset your EaseLand password',
+        eyebrow: 'Account Recovery',
+        heading: 'Reset your password',
+        intro: 'We received a request to reset the password for your EaseLand account. Click the button below to choose a new password:',
+        ctaLabel: 'Reset Password',
+        actionUrl: safeLink,
+        securityNote: 'This link is single-use and expires shortly. If you did not request a password reset, you can safely ignore this email — your password will not change.'
+      })
+  });
+}
+
+/**
+ * Dispatches a branded EaseLand Email Verification email through Stalwart JMAP.
+ */
+export async function sendStalwartEmailVerification({
+  email,
+  verificationLink,
+  env = process.env,
+  fetchImpl = fetch
+}) {
+  const toEmail = normalizeEmailAddress(email);
+  if (!toEmail) {
+    return { ok: false, status: 400, error: 'A valid recipient email address is required.' };
+  }
+
+  const safeLink = normalizeActionUrl(verificationLink);
+  if (!safeLink) {
+    return { ok: false, status: 400, error: 'A valid verificationLink URL is required.' };
+  }
+
+  return dispatchStalwartJmap({
+    env,
+    fetchImpl,
+    buildPayload: (ctx, config) =>
+      buildActionLinkEmailPayload({
+        accountId: ctx.accountId,
+        draftsMailboxId: ctx.draftsMailboxId,
+        identityId: ctx.identityId,
+        fromEmail: config.fromEmail,
+        fromName: config.fromName,
+        replyTo: config.replyTo,
+        toEmail,
+        subject: 'Verify your EaseLand email address',
+        eyebrow: 'Email Verification',
+        heading: 'Confirm your email address',
+        intro: 'Thank you for registering with EaseLand. Please confirm your email address below to verify your account:',
+        ctaLabel: 'Verify Email Address',
+        actionUrl: safeLink,
+        securityNote: 'If you did not create an EaseLand account, you can safely ignore this message.'
+      })
+  });
 }

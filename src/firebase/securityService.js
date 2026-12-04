@@ -30,9 +30,8 @@ export function generate2FAOtp(identifier = 'user') {
  */
 export async function send2FAEmailOtp(userEmail, otpCode) {
   if (!userEmail) return { success: false, error: 'Email address required.' };
-  
+
   const targetEmail = String(userEmail).trim().toLowerCase();
-  console.log(`[EaseLand 2FA] OTP Code generated for ${targetEmail}: ${otpCode}`);
 
   try {
     const res = await fetch('/api/send-2fa-otp', {
@@ -40,13 +39,20 @@ export async function send2FAEmailOtp(userEmail, otpCode) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email: targetEmail, otpCode })
     });
-    const data = await res.json();
-    console.log('[EaseLand 2FA] MailServer dispatch result:', data);
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data?.success) {
+      return {
+        success: false,
+        error: data?.error || `Failed to dispatch 2FA email (HTTP ${res.status}).`
+      };
+    }
+    return { success: true };
   } catch (err) {
-    console.warn('[EaseLand 2FA] MailServer dispatch error:', err);
+    return {
+      success: false,
+      error: err?.message || 'Failed to reach mail server for 2FA verification.'
+    };
   }
-  
-  return { success: true };
 }
 
 export function is2FAVerifiedForSession(uid) {

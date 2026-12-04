@@ -2,8 +2,6 @@ import {
   createUserWithEmailAndPassword,
   signInWithEmailAndPassword,
   signOut,
-  sendPasswordResetEmail,
-  sendEmailVerification,
   updateProfile,
   onAuthStateChanged,
   GoogleAuthProvider,
@@ -111,29 +109,65 @@ export async function logoutUser() {
 }
 
 /**
- * Send password reset email to registered user
+ * Send branded password reset email via EaseLand Stalwart MailServer (fail-loud, no silent fallback)
  */
 export async function sendPasswordReset(email) {
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  if (!cleanEmail) {
+    return { success: false, error: 'Please enter a valid email address.' };
+  }
+
   try {
-    await sendPasswordResetEmail(auth, email);
+    const res = await fetch('/api/send-password-reset', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: cleanEmail })
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data?.success) {
+      return {
+        success: false,
+        error: data?.error || `Failed to send password reset email (HTTP ${res.status}).`
+      };
+    }
     return { success: true };
   } catch (error) {
-    return { success: false, error: formatAuthError(error) };
+    return {
+      success: false,
+      error: error?.message || 'Failed to reach mail server for password reset.'
+    };
   }
 }
 
 /**
- * Send email verification to current Firebase user
+ * Send branded email verification via EaseLand Stalwart MailServer (fail-loud, no silent fallback)
  */
 export async function sendEmailVerificationUser() {
   try {
     if (!auth.currentUser) {
       return { success: false, error: 'No authenticated user found.' };
     }
-    await sendEmailVerification(auth.currentUser);
+    const idToken = await auth.currentUser.getIdToken();
+    const res = await fetch('/api/send-email-verification', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${idToken}`
+      }
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data?.success) {
+      return {
+        success: false,
+        error: data?.error || `Failed to send verification email (HTTP ${res.status}).`
+      };
+    }
     return { success: true };
   } catch (error) {
-    return { success: false, error: formatAuthError(error) };
+    return {
+      success: false,
+      error: error?.message || 'Failed to reach mail server for email verification.'
+    };
   }
 }
 
