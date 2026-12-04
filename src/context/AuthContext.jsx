@@ -31,6 +31,10 @@ import {
   mark2FAVerifiedForSession,
   clear2FAVerifiedForSession
 } from '../firebase/securityService.js';
+import {
+  resolveTwoFactorConfig,
+  buildPendingTwoFactorSession
+} from '../utils/twoFactorConfig.js';
 import { doc, onSnapshot } from 'firebase/firestore';
 import { db } from '../firebase/config.js';
 
@@ -319,13 +323,14 @@ export function AuthProvider({ children }) {
           try { localStorage.setItem('easeland_user_profile_' + currentUser.uid, JSON.stringify(userProfileData)); } catch(e){}
         }
 
-        const has2FA = Boolean(userProfileData?.security?.enable2FA === true && userProfileData?.security?.twoFactorExplicitlyEnabled === true);
+        const twoFactorCfg = resolveTwoFactorConfig(userProfileData);
+        const has2FA = twoFactorCfg.enabled;
         const isVerified = is2FAVerifiedForSession(currentUser.uid);
 
         if (has2FA && !isVerified) {
           setUser(null);
           setProfile(null);
-          setPending2FASession({
+          setPending2FASession(buildPendingTwoFactorSession({
             user: {
               ...currentUser,
               role: isAdmin ? 'ADMIN' : (currentUser.role || 'USER')
@@ -336,10 +341,8 @@ export function AuthProvider({ children }) {
               adminRole: isAdmin || userProfileData?.role === 'ADMIN' || userProfileData?.adminRole
             },
             email: currentUser.email || userProfileData?.email || '',
-            phone: currentUser.phoneNumber || userProfileData?.phone || '',
-            totpSecret: userProfileData?.security?.totpSecret || userProfileData?.communicationPreferences?.totpSecret || null,
-            twoFactorType: userProfileData?.security?.twoFactorType || userProfileData?.communicationPreferences?.twoFactorType || 'AUTHENTICATOR_APP'
-          });
+            phone: currentUser.phoneNumber || userProfileData?.phone || ''
+          }));
         } else {
           setPending2FASession(null);
           const resolvedPhone = userProfileData?.phone || userProfileData?.phoneNumber || (currentUser ? currentUser.phoneNumber : '') || '';
@@ -858,7 +861,8 @@ export function AuthProvider({ children }) {
       }
 
       // 1. Check 2FA Security Preference (Disabled by default, enabled only if explicitly configured)
-      const has2FA = Boolean(userProfileData?.security?.enable2FA === true && userProfileData?.security?.twoFactorExplicitlyEnabled === true);
+      const twoFactorCfg = resolveTwoFactorConfig(userProfileData);
+      const has2FA = twoFactorCfg.enabled;
       const isVerified = is2FAVerifiedForSession(loggedInUser.uid);
       
       // 2. Check Security Alerts Preference
@@ -870,14 +874,12 @@ export function AuthProvider({ children }) {
       if (has2FA && !isVerified) {
         setUser(null);
         setProfile(null);
-        setPending2FASession({
+        setPending2FASession(buildPendingTwoFactorSession({
           user: loggedInUser,
           profile: userProfileData,
           email: lowerEmail,
-          phone: loggedInUser.phone,
-          totpSecret: userProfileData?.security?.totpSecret || userProfileData?.communicationPreferences?.totpSecret || null,
-          twoFactorType: userProfileData?.security?.twoFactorType || userProfileData?.communicationPreferences?.twoFactorType || 'AUTHENTICATOR_APP'
-        });
+          phone: loggedInUser.phone
+        }));
         return { success: true, requires2FA: true, user: loggedInUser, email: lowerEmail, phone: loggedInUser.phone };
       }
 
@@ -1180,7 +1182,8 @@ export function AuthProvider({ children }) {
         if (userProfileData.communicationPreferences) userProfileData.communicationPreferences.enable2FA = false;
       }
 
-      const has2FA = Boolean(userProfileData?.security?.enable2FA === true && userProfileData?.security?.twoFactorExplicitlyEnabled === true);
+      const twoFactorCfg = resolveTwoFactorConfig(userProfileData);
+      const has2FA = twoFactorCfg.enabled;
       const isVerified = is2FAVerifiedForSession(result.user.uid);
       const hasAlerts = userProfileData?.security?.loginAlerts ?? userProfileData?.communicationPreferences?.loginAlerts ?? true;
 
@@ -1191,14 +1194,12 @@ export function AuthProvider({ children }) {
       if (has2FA && !isVerified) {
         setUser(null);
         setProfile(null);
-        setPending2FASession({
+        setPending2FASession(buildPendingTwoFactorSession({
           user: result.user,
           profile: userProfileData,
           email: result.user.email,
-          phone: result.user.phoneNumber,
-          totpSecret: userProfileData?.security?.totpSecret || userProfileData?.communicationPreferences?.totpSecret || null,
-          twoFactorType: userProfileData?.security?.twoFactorType || userProfileData?.communicationPreferences?.twoFactorType || 'AUTHENTICATOR_APP'
-        });
+          phone: result.user.phoneNumber
+        }));
         return { success: true, requires2FA: true, user: result.user, email: result.user.email, phone: result.user.phoneNumber };
       }
 

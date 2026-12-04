@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import {
   X, User, Mail, Phone, MapPin, Lock, ShieldCheck, Check, AlertCircle, Eye, EyeOff,
-  Key, Bell, Save, Trash2, Smartphone, QrCode, Copy, CheckCircle2, Laptop, ShieldAlert
+  Key, Bell, Save, Trash2, Smartphone, QrCode, Copy, CheckCircle2, Laptop, ShieldAlert, RefreshCw
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import {
@@ -14,8 +14,12 @@ import {
 import {
   getDeviceFingerprint,
   mark2FAVerifiedForSession,
-  clear2FAVerifiedForSession
+  clear2FAVerifiedForSession,
+  generate2FAOtp,
+  send2FAEmailOtp,
+  verify2FAOtp
 } from '../firebase/securityService.js';
+import { resolveTwoFactorConfig } from '../utils/twoFactorConfig.js';
 import {
   validateMpinSafety,
   isAccountTrustedOnDevice,
@@ -102,6 +106,14 @@ export default function ProfileSettingsModal({ isOpen, onClose, onUserUpdated, i
 
   const [showDisable2FAModal, setShowDisable2FAModal] = useState(false);
   const [isDisabling2FA, setIsDisabling2FA] = useState(false);
+
+  // Email OTP (2FA) Setup States
+  const [showEmail2FAModal, setShowEmail2FAModal] = useState(false);
+  const [emailSetupCode, setEmailSetupCode] = useState('');
+  const [emailSetupError, setEmailSetupError] = useState(null);
+  const [emailSetupLoading, setEmailSetupLoading] = useState(false);
+  const [emailDispatchStatus, setEmailDispatchStatus] = useState('idle'); // 'idle' | 'sending' | 'sent' | 'failed'
+  const [emailResendCountdown, setEmailResendCountdown] = useState(0);
 
   // MPIN Management State
   const [mpinStatus, setMpinStatus] = useState({ hasMpin: false, isLocked: false, loading: true });
@@ -288,13 +300,91 @@ export default function ProfileSettingsModal({ isOpen, onClose, onUserUpdated, i
   const passSymbolValid = /[!@#$%^&*]/.test(securityData.newPassword);
   const passIsStrong = passLengthValid && passUpperValid && passLowerValid && passDigitValid && passSymbolValid;
 
-  const isTotpActive = Boolean(
-    (profile?.security?.enable2FA || profile?.communicationPreferences?.enable2FA) &&
-    (profile?.security?.twoFactorExplicitlyEnabled || profile?.communicationPreferences?.twoFactorExplicitlyEnabled) &&
-    (profile?.security?.totpSecret || profile?.communicationPreferences?.totpSecret)
-  );
+  const twoFactorConfig = resolveTwoFactorConfig(profile);
+  const isTotpActive = Boolean(twoFactorConfig.enabled && twoFactorConfig.twoFactorType === 'AUTHENTICATOR_APP' && twoFactorConfig.totpSecret);
+  const isEmail2FAActive = Boolean(twoFactorConfig.enabled && twoFactorConfig.twoFactorType === 'EMAIL');
+  const isAny2FAActive = isTotpActive || isEmail2FAActive;
 
-  const currentTotpSecret = profile?.security?.totpSecret || profile?.communicationPreferences?.totpSecret || '';
+  const currentTotpSecret = twoFactorConfig.totpSecret || '';
+
+  React.useEffect(() => {
+    if (!showEmail2FAModal || emailResendCountdown <= 0) return;
+    const timer = setInterval(() => {
+      setEmailResendCountdown((prev) => (prev > 0 ? prev - 1 : 0));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [showEmail2FAModal, emailResendCountdown]);
+
+  const dispatchEmail2FASetupOtp = async (targetEmail) => {
+    if (!targetEmail) {
+      setEmailDispatchStatus('failed');
+      setEmailSetupError('Please add an email address in My Profile first.');
+      setEmailResendCountdown(0);
+      return;
+    }
+
+    const { code } = generate2FAOtp(targetEmail);
+    setEmailDispatchStatus('sending');
+    setEmailSetupError(null);
+
+    const res = await send2FAEmailOtp(targetEmail, code);
+    if (!res?.success) {
+      setEmailDispatchStatus('failed');
+      setEmailSetupError(res?.error || 'Failed to send verification code to your email.');
+      setEmailResendCountdown(0);
+      return;
+    }
+
+    setEmailDispatchStatus('sent');
+    setEmailResendCountdown(30);
+  };
+
+  const handleStartEmail2FASetup = async () => {
+    setEmailSetupCode('');
+    setEmailSetupError(null);
+    setShowEmail2FAModal(true);
+    await dispatchEmail2FASetupOtp(displayEmail);
+  };
+
+  const handleVerifyAndEnableEmail2FA = async () => {
+    if (!emailSetupCode || emailSetupCode.trim().length !== 6) {
+      setEmailSetupError('Please enter the 6-digit verification code sent to your email.');
+      return;
+    }
+
+    setEmailSetupLoading(true);
+    setEmailSetupError(null);
+    const check = await verify2FAOtp(displayEmail, emailSetupCode.trim(), null);
+
+    if (!check.success) {
+      setEmailSetupLoading(false);
+      setEmailSetupError(check.error || 'Incorrect 6-digit verification code.');
+      return;
+    }
+
+    const res = await updatePreferencesData({
+      enable2FA: true,
+      twoFactorExplicitlyEnabled: true,
+      totpSecret: null,
+      twoFactorType: 'EMAIL'
+    });
+
+    setEmailSetupLoading(false);
+
+    if (!res.success) {
+      setEmailSetupError(res.error || 'Failed to enable Email OTP verification.');
+      return;
+    }
+
+    if (user?.uid) {
+      mark2FAVerifiedForSession(user.uid);
+    }
+
+    setShowEmail2FAModal(false);
+    setSuccessMsg(`Email OTP verification activated! Login codes will now be sent to ${displayEmail}.`);
+    setTimeout(() => setSuccessMsg(null), 4000);
+    if (onUserUpdated) onUserUpdated();
+  };
 
   const handleStartTotpSetup = () => {
     const secret = currentTotpSecret || generateTotpSecret(16);
@@ -356,7 +446,7 @@ export default function ProfileSettingsModal({ isOpen, onClose, onUserUpdated, i
     if (onUserUpdated) onUserUpdated();
   };
 
-  const handleDisableTotp = async () => {
+  const handleDisable2FA = async () => {
     setIsDisabling2FA(true);
     const res = await updatePreferencesData({
       enable2FA: false,
@@ -698,33 +788,33 @@ export default function ProfileSettingsModal({ isOpen, onClose, onUserUpdated, i
               
               {/* SECURITY HEALTH & SESSION OVERVIEW BANNER */}
               <div className={'p-4 rounded-2xl border transition-all ' + (
-                (isTotpActive && mpinStatus.hasMpin)
+                (isAny2FAActive && mpinStatus.hasMpin)
                   ? 'bg-gradient-to-r from-emerald-50 via-teal-50 to-emerald-50/50 border-emerald-200'
-                  : (isTotpActive || mpinStatus.hasMpin)
+                  : (isAny2FAActive || mpinStatus.hasMpin)
                   ? 'bg-gradient-to-r from-blue-50 via-sky-50 to-blue-50/50 border-blue-200'
                   : 'bg-gradient-to-r from-amber-50 via-yellow-50 to-amber-50/50 border-amber-200'
               )}>
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-start gap-3">
                     <div className={'w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ' + (
-                      (isTotpActive || mpinStatus.hasMpin) ? 'bg-emerald-500 text-white shadow-md' : 'bg-amber-400 text-slate-900 shadow-md'
+                      (isAny2FAActive || mpinStatus.hasMpin) ? 'bg-emerald-500 text-white shadow-md' : 'bg-amber-400 text-slate-900 shadow-md'
                     )}>
-                      {(isTotpActive || mpinStatus.hasMpin) ? <ShieldCheck className="w-5 h-5" /> : <ShieldAlert className="w-5 h-5" />}
+                      {(isAny2FAActive || mpinStatus.hasMpin) ? <ShieldCheck className="w-5 h-5" /> : <ShieldAlert className="w-5 h-5" />}
                     </div>
                     <div>
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="text-xs font-black text-slate-900">
-                          {isTotpActive && mpinStatus.hasMpin
+                          {isAny2FAActive && mpinStatus.hasMpin
                             ? 'Account Protection: Maximum'
-                            : isTotpActive
+                            : isAny2FAActive
                             ? 'Account Protection: High (2FA Active)'
                             : mpinStatus.hasMpin
                             ? 'Account Protection: Enhanced (MPIN Active)'
                             : 'Account Protection: Standard'}
                         </span>
-                        {isTotpActive && (
+                        {isAny2FAActive && (
                           <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
-                            2FA Active
+                            {isEmail2FAActive ? '2FA Active (Email OTP)' : '2FA Active (Authenticator)'}
                           </span>
                         )}
                         {mpinStatus.hasMpin && (
@@ -732,20 +822,22 @@ export default function ProfileSettingsModal({ isOpen, onClose, onUserUpdated, i
                             MPIN Enabled
                           </span>
                         )}
-                        {!isTotpActive && !mpinStatus.hasMpin && (
+                        {!isAny2FAActive && !mpinStatus.hasMpin && (
                           <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-amber-100 text-amber-900">
                             Basic Security
                           </span>
                         )}
                       </div>
                       <p className="text-[11px] text-slate-600 mt-0.5 leading-relaxed">
-                        {isTotpActive && mpinStatus.hasMpin
-                          ? 'Your account has full dual-layer protection with two-step authenticator verification and 4-digit quick unlock.'
+                        {isAny2FAActive && mpinStatus.hasMpin
+                          ? `Your account has full dual-layer protection with ${isEmail2FAActive ? 'Email OTP two-step verification' : 'Authenticator two-step verification'} and 4-digit quick unlock.`
+                          : isEmail2FAActive
+                          ? `Two-step verification is active via Email OTP (${displayEmail}). You can also configure a 4-digit MPIN for quick unlock.`
                           : isTotpActive
                           ? 'Two-step verification is active with your Authenticator app. You can also configure a 4-digit MPIN for quick unlock.'
                           : mpinStatus.hasMpin
-                          ? '4-digit MPIN quick unlock is active for fast login on recognized devices. We recommend enabling 2FA for maximum protection.'
-                          : 'Set up an Authenticator app (Google Authenticator) and 4-digit MPIN for fast, secure access.'}
+                          ? '4-digit MPIN quick unlock is active for fast login on recognized devices. We recommend enabling Email OTP or Authenticator 2FA for maximum protection.'
+                          : 'Set up Email OTP or an Authenticator app and a 4-digit MPIN for fast, secure access.'}
                       </p>
                     </div>
                   </div>
@@ -816,14 +908,81 @@ export default function ProfileSettingsModal({ isOpen, onClose, onUserUpdated, i
                     </>
                   ) : (
                     <>
-                      <span className="text-[11px] text-slate-500 font-medium">Recommended for all account holders</span>
+                      <span className="text-[11px] text-slate-500 font-medium">
+                        {isEmail2FAActive ? 'Currently using Email OTP' : 'Recommended for all account holders'}
+                      </span>
                       <button
                         type="button"
                         onClick={handleStartTotpSetup}
                         className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white font-extrabold text-xs rounded-xl shadow-sm hover:shadow flex items-center justify-center gap-2 transition-all cursor-pointer"
                       >
                         <QrCode className="w-3.5 h-3.5 text-amber-400" />
-                        <span>Set Up Authenticator App</span>
+                        <span>{isEmail2FAActive ? 'Switch to Authenticator App' : 'Set Up Authenticator App'}</span>
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+
+              {/* EMAIL OTP (TWO-STEP VERIFICATION) CARD */}
+              <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm hover:border-slate-300 transition-all space-y-3">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-start gap-3">
+                    <div className="w-10 h-10 rounded-xl bg-sky-50 text-sky-700 border border-sky-200 flex items-center justify-center shrink-0">
+                      <Mail className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <h4 className="text-xs font-black text-slate-900">Email OTP (Two-Step Verification)</h4>
+                        <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                          isEmail2FAActive
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : 'bg-slate-100 text-slate-600'
+                        }`}>
+                          {isEmail2FAActive ? 'Active' : 'Not Configured'}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-500 mt-0.5 leading-relaxed">
+                        Receive a 6-digit verification code via EaseLand Mail ({displayEmail || 'your registered email'}) on every new sign-in session.
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="pt-2 border-t border-slate-100 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5">
+                  {isEmail2FAActive ? (
+                    <>
+                      <div className="flex items-center gap-1.5 text-[11px] text-emerald-700 font-bold">
+                        <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                        <span>Active on {displayEmail}</span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setShowDisable2FAModal(true)}
+                          className="px-3 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold text-xs rounded-xl border border-rose-200 flex items-center gap-1.5 transition-colors cursor-pointer"
+                        >
+                          <span>Turn Off</span>
+                        </button>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <span className="text-[11px] text-slate-500 font-medium">
+                        {!displayEmail
+                          ? 'Add an email address in My Profile first'
+                          : isTotpActive
+                          ? 'Currently using Authenticator App'
+                          : 'No authenticator app required'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={handleStartEmail2FASetup}
+                        disabled={!displayEmail}
+                        className="px-4 py-2 bg-sky-700 hover:bg-sky-800 disabled:opacity-50 disabled:cursor-not-allowed text-white font-extrabold text-xs rounded-xl shadow-sm hover:shadow flex items-center justify-center gap-2 transition-all cursor-pointer"
+                      >
+                        <Mail className="w-3.5 h-3.5 text-amber-300" />
+                        <span>{isTotpActive ? 'Switch to Email OTP' : 'Enable Email OTP'}</span>
                       </button>
                     </>
                   )}
@@ -1384,6 +1543,127 @@ export default function ProfileSettingsModal({ isOpen, onClose, onUserUpdated, i
         </div>
       )}
 
+      {/* EMAIL OTP 2FA SETUP & VERIFICATION MODAL */}
+      {showEmail2FAModal && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md animate-in fade-in">
+          <div className="bg-white rounded-3xl max-w-md w-full overflow-hidden shadow-2xl border border-slate-200 flex flex-col">
+            <div className="p-5 bg-slate-950 text-white flex items-center justify-between shrink-0">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-amber-400/20 border border-amber-400/30 text-amber-400 flex items-center justify-center">
+                  <Mail className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-black tracking-tight">Verify & Enable Email OTP</h3>
+                  <p className="text-[11px] text-slate-400 font-medium">Two-Step Verification via EaseLand Mail</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowEmail2FAModal(false)}
+                className="text-slate-400 hover:text-white p-1.5 rounded-full hover:bg-slate-800 transition-colors cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4">
+              {isTotpActive && (
+                <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-amber-900 text-[11px] font-semibold">
+                  Confirming this code will switch your two-step verification method from <strong>Authenticator App</strong> to <strong>Email OTP</strong>.
+                </div>
+              )}
+
+              <div className="text-center space-y-1">
+                <p className="text-xs font-semibold text-slate-600">Verification code destination</p>
+                <div className="text-xs font-black text-slate-900 bg-slate-100 py-2 px-3 rounded-xl border border-slate-200 break-all">
+                  {displayEmail}
+                </div>
+              </div>
+
+              {emailDispatchStatus === 'sending' && (
+                <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-amber-800 text-xs font-bold flex items-center justify-center gap-2">
+                  <RefreshCw className="w-4 h-4 animate-spin text-amber-600" />
+                  <span>Sending 6-digit OTP to your inbox...</span>
+                </div>
+              )}
+
+              {emailDispatchStatus === 'sent' && (
+                <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-800 text-xs font-semibold text-center">
+                  OTP sent! Check your inbox (or Spam folder on first delivery) and enter the 6-digit code below.
+                </div>
+              )}
+
+              <div className="space-y-2">
+                <label className="block text-xs font-black text-slate-900">Enter 6-Digit Email Code</label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={6}
+                  placeholder="000000"
+                  value={emailSetupCode}
+                  onChange={(e) => {
+                    const val = e.target.value.replace(/\D/g, '').slice(0, 6);
+                    setEmailSetupCode(val);
+                    setEmailSetupError(null);
+                  }}
+                  className="w-full text-center font-mono text-2xl font-black tracking-widest py-2.5 bg-slate-50 border-2 border-slate-200 rounded-xl focus:border-amber-400 focus:bg-white focus:outline-none"
+                />
+              </div>
+
+              <div className="flex items-center justify-between text-xs text-slate-500 font-medium">
+                <span>Didn't receive it?</span>
+                <button
+                  type="button"
+                  onClick={() => dispatchEmail2FASetupOtp(displayEmail)}
+                  disabled={emailResendCountdown > 0 || emailDispatchStatus === 'sending'}
+                  className={
+                    'font-black flex items-center gap-1 ' +
+                    (emailResendCountdown > 0 || emailDispatchStatus === 'sending'
+                      ? 'text-slate-400 cursor-not-allowed'
+                      : 'text-amber-600 hover:text-amber-700 cursor-pointer underline')
+                  }
+                >
+                  <RefreshCw className={'w-3 h-3 ' + (emailDispatchStatus === 'sending' ? 'animate-spin' : '')} />
+                  <span>{emailResendCountdown > 0 ? `Resend in ${emailResendCountdown}s` : 'Resend Code'}</span>
+                </button>
+              </div>
+
+              {emailSetupError && (
+                <div className="p-3 bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold rounded-xl flex items-center gap-2 animate-in fade-in">
+                  <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                  <span>{emailSetupError}</span>
+                </div>
+              )}
+            </div>
+
+            <div className="p-4 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setShowEmail2FAModal(false)}
+                className="px-4 py-2 text-xs font-bold text-slate-600 hover:bg-slate-200/70 rounded-xl transition-colors cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleVerifyAndEnableEmail2FA}
+                disabled={emailSetupLoading || emailSetupCode.length !== 6}
+                className="px-5 py-2 bg-amber-400 hover:bg-amber-500 text-slate-950 font-black text-xs rounded-xl shadow-md transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5 cursor-pointer"
+              >
+                {emailSetupLoading ? (
+                  <span>Verifying...</span>
+                ) : (
+                  <>
+                    <CheckCircle2 className="w-4 h-4 text-slate-950" />
+                    <span>Verify & Turn On</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* DISABLE 2FA CONFIRMATION MODAL */}
       {showDisable2FAModal && (
         <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md animate-in fade-in">
@@ -1393,7 +1673,7 @@ export default function ProfileSettingsModal({ isOpen, onClose, onUserUpdated, i
             </div>
             <h3 className="text-sm font-black text-slate-900 text-center">Turn Off Two-Step Verification?</h3>
             <p className="text-xs text-slate-600 text-center mt-2 leading-relaxed">
-              Your account will only be protected by your password. Anyone with your password will be able to sign in without an authenticator code.
+              Your account will only be protected by your password. Anyone with your password will be able to sign in without {isEmail2FAActive ? 'an email OTP code' : 'an authenticator code'}.
             </p>
             <div className="mt-5 flex items-center justify-end gap-2.5">
               <button
@@ -1406,7 +1686,7 @@ export default function ProfileSettingsModal({ isOpen, onClose, onUserUpdated, i
               </button>
               <button
                 type="button"
-                onClick={handleDisableTotp}
+                onClick={handleDisable2FA}
                 disabled={isDisabling2FA}
                 className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white font-black text-xs rounded-xl shadow-md transition-all disabled:opacity-50 cursor-pointer"
               >

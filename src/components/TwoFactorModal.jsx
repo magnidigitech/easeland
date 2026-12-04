@@ -16,17 +16,51 @@ export default function TwoFactorModal({
   const [success, setSuccess] = useState(false);
   const [loading, setLoading] = useState(false);
   const [resendCountdown, setResendCountdown] = useState(30);
+  const [emailDispatchStatus, setEmailDispatchStatus] = useState('idle'); // 'idle' | 'sending' | 'sent' | 'failed'
 
-  const isTotp = Boolean(totpSecret || twoFactorType === 'AUTHENTICATOR_APP');
+  const isTotp = twoFactorType !== 'EMAIL' && Boolean(totpSecret || twoFactorType === 'AUTHENTICATOR_APP');
   
   const inputRefs = [
     useRef(null), useRef(null), useRef(null),
     useRef(null), useRef(null), useRef(null)
   ];
 
+  // Dispatch 6-digit Email OTP and reflect actual delivery outcome (fail-loud)
+  const dispatchEmailOtp = async (identifier, targetEmail, isCancelled = () => false) => {
+    if (!targetEmail) {
+      if (!isCancelled()) {
+        setEmailDispatchStatus('failed');
+        setError('No email address is configured on this account for Email OTP verification.');
+        setResendCountdown(0);
+      }
+      return;
+    }
+
+    const { code } = generate2FAOtp(identifier);
+    if (!isCancelled()) {
+      setEmailDispatchStatus('sending');
+      setError(null);
+    }
+
+    const res = await send2FAEmailOtp(targetEmail, code);
+    if (isCancelled()) return;
+
+    if (!res?.success) {
+      setEmailDispatchStatus('failed');
+      setError(res?.error || 'Failed to send verification code to your email. Please try again.');
+      setResendCountdown(0);
+      return;
+    }
+
+    setEmailDispatchStatus('sent');
+    setError(null);
+  };
+
   // Initialize 2FA Code on open (dispatch email only if not in TOTP Authenticator mode)
   useEffect(() => {
     if (!isOpen) return;
+
+    let cancelled = false;
 
     // Reset inputs & status states for fresh 2FA attempt
     setDigits(['', '', '', '', '', '']);
@@ -34,24 +68,31 @@ export default function TwoFactorModal({
     setSuccess(false);
     setLoading(false);
     setResendCountdown(30);
+    setEmailDispatchStatus('idle');
+
+    // Auto-focus first input box
+    setTimeout(() => {
+      if (!cancelled) inputRefs[0]?.current?.focus();
+    }, 150);
 
     if (!isTotp) {
       const identifier = userEmail || userPhone || 'session';
-      const { code } = generate2FAOtp(identifier);
-      if (userEmail) {
-        send2FAEmailOtp(userEmail, code);
-      }
-      
+      dispatchEmailOtp(identifier, userEmail, () => cancelled);
+
       // Timer countdown for email resend
       const interval = setInterval(() => {
         setResendCountdown(prev => (prev > 0 ? prev - 1 : 0));
       }, 1000);
 
-      return () => clearInterval(interval);
+      return () => {
+        cancelled = true;
+        clearInterval(interval);
+      };
     }
 
-    // Auto-focus first input box
-    setTimeout(() => inputRefs[0]?.current?.focus(), 150);
+    return () => {
+      cancelled = true;
+    };
   }, [isOpen, userEmail, userPhone, isTotp]);
 
   if (!isOpen) return null;
@@ -86,17 +127,13 @@ export default function TwoFactorModal({
     }
   };
 
-  const handleResendOtp = () => {
+  const handleResendOtp = async () => {
     if (isTotp || resendCountdown > 0) return;
     const identifier = userEmail || userPhone || 'session';
-    const { code } = generate2FAOtp(identifier);
-    if (userEmail) {
-      send2FAEmailOtp(userEmail, code);
-    }
     setResendCountdown(30);
-    setError(null);
     setDigits(['', '', '', '', '', '']);
     inputRefs[0]?.current?.focus();
+    await dispatchEmailOtp(identifier, userEmail);
   };
 
   const handleSubmit = async (e) => {
@@ -111,7 +148,7 @@ export default function TwoFactorModal({
 
     setLoading(true);
     const identifier = userEmail || userPhone || 'session';
-    const result = await verify2FAOtp(identifier, fullCode, totpSecret);
+    const result = await verify2FAOtp(identifier, fullCode, isTotp ? totpSecret : null);
 
     setLoading(false);
     if (!result.success) {
@@ -148,13 +185,13 @@ export default function TwoFactorModal({
           </button>
           
           <div className="w-12 h-12 rounded-2xl bg-amber-400/20 text-amber-400 border border-amber-400/30 flex items-center justify-center font-black text-xl shrink-0">
-            {isTotp ? <Smartphone className="w-6 h-6" /> : <ShieldCheck className="w-6 h-6" />}
+            {isTotp ? <Smartphone className="w-6 h-6" /> : <Mail className="w-6 h-6" />}
           </div>
 
           <div>
             <h3 className="text-base font-black tracking-tight text-white">Two-Factor Authentication</h3>
             <p className="text-xs text-slate-400 font-medium">
-              {isTotp ? 'Authenticator App Verification' : 'Verify login security identity'}
+              {isTotp ? 'Authenticator App Verification' : 'Email OTP Verification'}
             </p>
           </div>
         </div>
@@ -182,16 +219,26 @@ export default function TwoFactorModal({
                 </strong>
               </div>
 
-              {/* EMAIL DISPATCH CONFIRMATION BOX */}
-              <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-3 text-center space-y-1">
-                <div className="flex items-center justify-center gap-1.5 text-emerald-800 text-xs font-bold">
-                  <Mail className="w-4 h-4 text-emerald-600" />
-                  <span>OTP Sent to Your Email</span>
+              {/* EMAIL DISPATCH STATUS BOX */}
+              {emailDispatchStatus === 'sending' && (
+                <div className="bg-amber-50 border border-amber-200 rounded-2xl p-3 text-center space-y-1">
+                  <div className="flex items-center justify-center gap-1.5 text-amber-800 text-xs font-bold">
+                    <RefreshCw className="w-4 h-4 text-amber-600 animate-spin" />
+                    <span>Sending OTP to Your Email...</span>
+                  </div>
                 </div>
-                <p className="text-[11px] text-emerald-700 font-medium leading-relaxed">
-                  Check your inbox for <strong>{maskedTarget}</strong> and enter the 6-digit verification code below.
-                </p>
-              </div>
+              )}
+              {emailDispatchStatus === 'sent' && (
+                <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-3 text-center space-y-1">
+                  <div className="flex items-center justify-center gap-1.5 text-emerald-800 text-xs font-bold">
+                    <Mail className="w-4 h-4 text-emerald-600" />
+                    <span>OTP Sent to Your Email</span>
+                  </div>
+                  <p className="text-[11px] text-emerald-700 font-medium leading-relaxed">
+                    Check your inbox for <strong>{maskedTarget}</strong> and enter the 6-digit verification code below.
+                  </p>
+                </div>
+              )}
             </>
           )}
 

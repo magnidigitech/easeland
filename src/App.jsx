@@ -1785,7 +1785,7 @@ export default function App() {
         isOpen={!!pending2FASession}
         userEmail={pending2FASession?.email || ''}
         userPhone={pending2FASession?.phone || ''}
-        totpSecret={pending2FASession?.totpSecret || pending2FASession?.profile?.security?.totpSecret || null}
+        totpSecret={pending2FASession?.twoFactorType === 'EMAIL' ? null : (pending2FASession?.totpSecret || pending2FASession?.profile?.security?.totpSecret || null)}
         twoFactorType={pending2FASession?.twoFactorType || pending2FASession?.profile?.security?.twoFactorType || 'AUTHENTICATOR_APP'}
         onVerifySuccess={() => {
           complete2FASession();
