@@ -11,6 +11,8 @@ const JMAP_USING = [
   'urn:ietf:params:jmap:submission'
 ];
 
+import { formatPropertyEmailSummary } from '../utils/verificationNotifications.js';
+
 const DEFAULT_JMAP_URL = 'https://mail.easeland.in/jmap/';
 const DEFAULT_FROM_EMAIL = 'admin@easeland.in';
 const DEFAULT_FROM_NAME = 'EaseLand';
@@ -164,6 +166,10 @@ export function buildJmapEmailPayload({
   htmlBody
 }) {
   const safeReplyTo = normalizeEmailAddress(replyTo) || DEFAULT_REPLY_TO;
+  const toRecipients = (Array.isArray(toEmail) ? toEmail : [toEmail])
+    .map(addr => normalizeEmailAddress(addr))
+    .filter(Boolean)
+    .map(email => ({ email }));
 
   return {
     using: JMAP_USING,
@@ -177,7 +183,7 @@ export function buildJmapEmailPayload({
               mailboxIds: { [draftsMailboxId]: true },
               from: [{ name: fromName || DEFAULT_FROM_NAME, email: fromEmail }],
               replyTo: [{ name: 'EaseLand Support', email: safeReplyTo }],
-              to: [{ email: toEmail }],
+              to: toRecipients.length > 0 ? toRecipients : [{ email: toEmail }],
               subject,
               'header:Auto-Submitted': 'auto-generated',
               'header:X-Auto-Response-Suppress': 'All',
@@ -343,6 +349,387 @@ export function buildActionLinkEmailPayload({
     subject,
     plainTextBody,
     htmlBody
+  });
+}
+
+/**
+ * Resolves admin notification recipient email addresses from environment variables.
+ */
+export function resolveAdminNotificationEmails(env = process.env) {
+  const raw = String(
+    env.ADMIN_NOTIFY_EMAIL ||
+    env.STALWART_ADMIN_EMAIL ||
+    env.STALWART_FROM_EMAIL ||
+    DEFAULT_FROM_EMAIL
+  );
+  const emails = [];
+  for (const part of raw.split(',')) {
+    const valid = normalizeEmailAddress(part);
+    if (valid && !emails.includes(valid)) {
+      emails.push(valid);
+    }
+  }
+  return emails.length > 0 ? emails : [DEFAULT_FROM_EMAIL];
+}
+
+/**
+ * Resolves the canonical public EaseLand base URL without a trailing slash.
+ */
+export function resolveAppBaseUrl(env = process.env) {
+  const url = normalizeActionUrl(env.PUBLIC_APP_URL) || DEFAULT_APP_URL;
+  return url.replace(/\/+$/, '');
+}
+
+function renderSummaryRowsHtml(rows = []) {
+  return rows
+    .filter(r => r && r.value)
+    .map(r => `<tr>
+              <td style="padding:7px 12px;font-size:12px;font-weight:700;color:#64748b;border-bottom:1px solid #e2e8f0;width:130px;vertical-align:top;">${escapeHtml(r.label)}</td>
+              <td style="padding:7px 12px;font-size:13px;font-weight:600;color:#0f172a;border-bottom:1px solid #e2e8f0;vertical-align:top;">${escapeHtml(r.value)}</td>
+            </tr>`)
+    .join('\n');
+}
+
+const SUBMISSION_COPY = {
+  INITIAL: {
+    subjectPrefix: 'New property awaiting verification',
+    eyebrow: 'Admin Verification Queue',
+    heading: 'New property submitted for verification',
+    intro: 'A property owner has submitted a new listing for EaseLand verification and approval:'
+  },
+  RESUBMISSION: {
+    subjectPrefix: 'Resubmitted property awaiting verification',
+    eyebrow: 'Admin Verification Queue',
+    heading: 'Updated property resubmitted for verification',
+    intro: 'A property owner has updated their listing following review feedback and resubmitted it for verification:'
+  },
+  REAUDIT: {
+    subjectPrefix: 'Live listing edits awaiting re-audit',
+    eyebrow: 'Admin Re-Audit Queue',
+    heading: 'Proposed listing edits awaiting review',
+    intro: 'A property owner has submitted edits to a live listing. Their current approved version remains live while these proposed changes await review:'
+  }
+};
+
+const OWNER_DECISION_CONFIG = {
+  APPROVED: {
+    eyebrow: 'Verification Approved',
+    heading: 'Your property is now live on EaseLand!',
+    intro: 'Great news! Our verification team has approved your property listing and published it on the live EaseLand marketplace.',
+    badgeText: 'APPROVED & LIVE',
+    badgeBg: '#ecfdf5',
+    badgeBorder: '#10b981',
+    badgeTextColor: '#065f46',
+    ctaLabel: 'Open Owner Dashboard',
+    securityNote: 'Buyers and tenants can now discover and enquire about your verified listing on EaseLand.',
+    buildSubject: (summary) => `Your EaseLand property is now LIVE: ${summary.title} (${summary.referenceId})`
+  },
+  REAUDIT_APPROVED: {
+    eyebrow: 'Listing Updates Approved',
+    heading: 'Your proposed property updates are now live',
+    intro: 'Good news! Our verification team reviewed and approved your requested updates. Your live EaseLand listing now reflects the new details.',
+    badgeText: 'UPDATES PUBLISHED',
+    badgeBg: '#ecfdf5',
+    badgeBorder: '#10b981',
+    badgeTextColor: '#065f46',
+    ctaLabel: 'View Live Dashboard',
+    securityNote: 'Your updated property details are now visible to buyers and tenants across EaseLand.',
+    buildSubject: (summary) => `Your EaseLand listing updates are LIVE: ${summary.title} (${summary.referenceId})`
+  },
+  CHANGES_REQUIRED: {
+    eyebrow: 'Verification Action Needed',
+    heading: 'Changes requested for your property listing',
+    intro: 'Our verification team reviewed your property submission and requested a few updates before it can go live:',
+    badgeText: 'CHANGES REQUESTED',
+    badgeBg: '#fffbeb',
+    badgeBorder: '#f59e0b',
+    badgeTextColor: '#92400e',
+    ctaLabel: 'Update & Resubmit Listing',
+    securityNote: 'Once you update the requested items in your Owner Dashboard, resubmit your listing for priority verification.',
+    buildSubject: (summary) => `Action needed — changes requested for ${summary.title} (${summary.referenceId})`
+  },
+  REJECTED: {
+    eyebrow: 'Verification Update',
+    heading: 'Your property listing was not approved',
+    intro: 'After reviewing your property submission, our verification team could not approve the listing for publication at this time.',
+    badgeText: 'NOT APPROVED',
+    badgeBg: '#fff1f2',
+    badgeBorder: '#f43f5e',
+    badgeTextColor: '#9f1239',
+    ctaLabel: 'View Details in Dashboard',
+    securityNote: 'Please review the auditor feedback below. If you believe this was an error or have supporting documents, contact our support team.',
+    buildSubject: (summary) => `Verification update for ${summary.title} (${summary.referenceId})`
+  },
+  EDITS_REJECTED: {
+    eyebrow: 'Re-Audit Update',
+    heading: 'Proposed listing updates were declined',
+    intro: 'Our verification team reviewed the edits you submitted for your live listing and could not approve those changes.',
+    badgeText: 'EDITS DECLINED • LISTING STILL LIVE',
+    badgeBg: '#fffbeb',
+    badgeBorder: '#f59e0b',
+    badgeTextColor: '#92400e',
+    ctaLabel: 'Review Feedback in Dashboard',
+    securityNote: 'Your previously approved listing remains LIVE and visible on EaseLand without interruption.',
+    buildSubject: (summary) => `Proposed listing updates declined: ${summary.title} (${summary.referenceId})`
+  }
+};
+
+/**
+ * Builds an Admin notification email when a property owner submits/resubmits for verification.
+ */
+export function buildAdminPropertySubmissionEmailPayload({
+  accountId,
+  draftsMailboxId,
+  identityId,
+  fromEmail,
+  fromName,
+  replyTo,
+  toEmails,
+  submissionKind = 'INITIAL',
+  property = {},
+  appUrl = DEFAULT_APP_URL
+}) {
+  const safeReplyTo = normalizeEmailAddress(replyTo) || DEFAULT_REPLY_TO;
+  const copy = SUBMISSION_COPY[submissionKind] || SUBMISSION_COPY.INITIAL;
+  const summary = formatPropertyEmailSummary(property);
+  const adminQueueUrl = normalizeActionUrl(`${String(appUrl || DEFAULT_APP_URL).replace(/\/+$/, '')}/admin`) || `${DEFAULT_APP_URL}/admin`;
+
+  const submitterParts = [
+    summary.ownerName,
+    summary.ownerEmail ? `<${summary.ownerEmail}>` : '',
+    summary.ownerPhone ? `(${summary.ownerPhone})` : ''
+  ].filter(Boolean).join(' ');
+
+  const rows = [
+    { label: 'Reference ID', value: summary.referenceId },
+    { label: 'Title', value: summary.title },
+    { label: 'Category', value: [summary.propertyType, summary.purpose].filter(Boolean).join(' • ') },
+    { label: 'Location', value: summary.locationLabel },
+    { label: 'Price / Area', value: `${summary.priceLabel} • ${summary.areaLabel}` },
+    { label: 'Submitted By', value: submitterParts || 'Registered Property Owner' }
+  ];
+
+  const plainTextBody = [
+    'Hello Admin,',
+    '',
+    copy.intro,
+    '',
+    ...rows.map(r => `${r.label}: ${r.value}`),
+    '',
+    `Review in Admin Verification Queue: ${adminQueueUrl}`,
+    '',
+    'EaseLand Verification System'
+  ].join('\n');
+
+  const primaryBlockHtml = `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:0 0 18px 0;background-color:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;overflow:hidden;">
+          ${renderSummaryRowsHtml(rows)}
+        </table>
+        <table role="presentation" cellspacing="0" cellpadding="0" style="margin:0 0 16px 0;">
+          <tr>
+            <td align="center" style="border-radius:10px;background-color:#071026;border:2px solid #f59e0b;">
+              <a href="${escapeHtml(adminQueueUrl)}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:13px 26px;font-size:14px;font-weight:700;color:#f59e0b;text-decoration:none;">Open Admin Verification Queue</a>
+            </td>
+          </tr>
+        </table>`;
+
+  const htmlBody = renderEaseLandEmailHtml({
+    eyebrow: copy.eyebrow,
+    heading: copy.heading,
+    intro: copy.intro,
+    primaryBlockHtml,
+    securityNote: 'This notification was sent automatically when the property owner submitted their listing for review.',
+    secondaryNoteHtml: `Questions or reply to submitter? Support inbox: <a href="mailto:${escapeHtml(safeReplyTo)}" style="color:#0b2545;font-weight:600;text-decoration:underline;">${escapeHtml(safeReplyTo)}</a>.`,
+    replyTo: safeReplyTo
+  });
+
+  const subject = `${copy.subjectPrefix}: ${summary.title} (${summary.referenceId})`;
+
+  return buildJmapEmailPayload({
+    accountId,
+    draftsMailboxId,
+    identityId,
+    fromEmail,
+    fromName,
+    replyTo: safeReplyTo,
+    toEmail: toEmails,
+    subject,
+    plainTextBody,
+    htmlBody
+  });
+}
+
+/**
+ * Builds an Owner notification email for Admin verification decisions
+ * (APPROVED, REAUDIT_APPROVED, CHANGES_REQUIRED, REJECTED, EDITS_REJECTED).
+ */
+export function buildOwnerPropertyDecisionEmailPayload({
+  accountId,
+  draftsMailboxId,
+  identityId,
+  fromEmail,
+  fromName,
+  replyTo,
+  toEmail,
+  ownerName = '',
+  decision = 'APPROVED',
+  notes = '',
+  property = {},
+  appUrl = DEFAULT_APP_URL
+}) {
+  const safeReplyTo = normalizeEmailAddress(replyTo) || DEFAULT_REPLY_TO;
+  const cfg = OWNER_DECISION_CONFIG[decision] || OWNER_DECISION_CONFIG.APPROVED;
+  const summary = formatPropertyEmailSummary(property);
+  const cleanNotes = String(notes || '').trim();
+  const baseApp = String(appUrl || DEFAULT_APP_URL).replace(/\/+$/, '');
+  const targetPath = (decision === 'APPROVED' || decision === 'REAUDIT_APPROVED') && summary.propertyId
+    ? `${baseApp}/property/${encodeURIComponent(summary.propertyId)}`
+    : `${baseApp}/dashboard`;
+  const ctaUrl = normalizeActionUrl(targetPath) || `${DEFAULT_APP_URL}/dashboard`;
+
+  const rows = [
+    { label: 'Reference ID', value: summary.referenceId },
+    { label: 'Property', value: summary.title },
+    { label: 'Location', value: summary.locationLabel }
+  ];
+
+  const greetingName = String(ownerName || summary.ownerName || '').trim();
+  const greetingLine = greetingName && greetingName !== 'Property Owner'
+    ? `Hi ${greetingName}, `
+    : '';
+
+  const plainTextLines = [
+    'Hello,',
+    '',
+    `${greetingLine}${cfg.intro}`,
+    '',
+    `Status: ${cfg.badgeText}`,
+    ...rows.map(r => `${r.label}: ${r.value}`),
+    ...(cleanNotes ? ['', `Admin Auditor Notes: ${cleanNotes}`] : []),
+    '',
+    `${cfg.ctaLabel}: ${ctaUrl}`,
+    '',
+    cfg.securityNote,
+    '',
+    `Need help? Reply to this email or contact ${safeReplyTo}.`,
+    '',
+    'EaseLand',
+    baseApp
+  ];
+
+  const notesHtml = cleanNotes
+    ? `<div style="margin:0 0 18px 0;padding:14px 16px;background-color:${cfg.badgeBg};border-left:4px solid ${cfg.badgeBorder};border-radius:8px;">
+         <p style="margin:0 0 4px 0;font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:0.8px;color:${cfg.badgeTextColor};">Admin Auditor Notes</p>
+         <p style="margin:0;font-size:13px;line-height:1.55;color:#1e293b;">${escapeHtml(cleanNotes)}</p>
+       </div>`
+    : '';
+
+  const primaryBlockHtml = `<div style="margin:0 0 16px 0;">
+          <span style="display:inline-block;padding:6px 12px;border-radius:999px;background-color:${cfg.badgeBg};border:1px solid ${cfg.badgeBorder};color:${cfg.badgeTextColor};font-size:11px;font-weight:800;letter-spacing:0.8px;text-transform:uppercase;">${escapeHtml(cfg.badgeText)}</span>
+        </div>
+        ${notesHtml}
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:0 0 18px 0;background-color:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;overflow:hidden;">
+          ${renderSummaryRowsHtml(rows)}
+        </table>
+        <table role="presentation" cellspacing="0" cellpadding="0" style="margin:0 0 16px 0;">
+          <tr>
+            <td align="center" style="border-radius:10px;background-color:#071026;border:2px solid #f59e0b;">
+              <a href="${escapeHtml(ctaUrl)}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:13px 26px;font-size:14px;font-weight:700;color:#f59e0b;text-decoration:none;">${escapeHtml(cfg.ctaLabel)}</a>
+            </td>
+          </tr>
+        </table>`;
+
+  const htmlBody = renderEaseLandEmailHtml({
+    eyebrow: cfg.eyebrow,
+    heading: cfg.heading,
+    intro: `${greetingLine}${cfg.intro}`,
+    primaryBlockHtml,
+    securityNote: escapeHtml(cfg.securityNote),
+    secondaryNoteHtml: `Questions about your listing? Contact our verification desk at <a href="mailto:${escapeHtml(safeReplyTo)}" style="color:#0b2545;font-weight:600;text-decoration:underline;">${escapeHtml(safeReplyTo)}</a>.`,
+    replyTo: safeReplyTo
+  });
+
+  return buildJmapEmailPayload({
+    accountId,
+    draftsMailboxId,
+    identityId,
+    fromEmail,
+    fromName,
+    replyTo: safeReplyTo,
+    toEmail,
+    subject: cfg.buildSubject(summary),
+    plainTextBody: plainTextLines.join('\n'),
+    htmlBody
+  });
+}
+
+/**
+ * Sends Admin email alert when a user posts/resubmits a property for verification.
+ */
+export async function sendStalwartAdminPropertySubmissionNotification({
+  submissionKind = 'INITIAL',
+  property = {},
+  env = process.env,
+  fetchImpl = fetch
+}) {
+  const adminEmails = resolveAdminNotificationEmails(env);
+  const appUrl = resolveAppBaseUrl(env);
+
+  return dispatchStalwartJmap({
+    env,
+    fetchImpl,
+    buildPayload: (ctx, config) =>
+      buildAdminPropertySubmissionEmailPayload({
+        accountId: ctx.accountId,
+        draftsMailboxId: ctx.draftsMailboxId,
+        identityId: ctx.identityId,
+        fromEmail: config.fromEmail,
+        fromName: config.fromName,
+        replyTo: config.replyTo,
+        toEmails: adminEmails,
+        submissionKind,
+        property,
+        appUrl
+      })
+  });
+}
+
+/**
+ * Sends Property Owner email alert when Admin approves, requests changes, or rejects.
+ */
+export async function sendStalwartOwnerPropertyDecisionNotification({
+  email,
+  ownerName = '',
+  decision = 'APPROVED',
+  notes = '',
+  property = {},
+  env = process.env,
+  fetchImpl = fetch
+}) {
+  const toEmail = normalizeEmailAddress(email);
+  if (!toEmail) {
+    return { ok: false, status: 400, error: 'A valid owner email address is required.' };
+  }
+
+  const appUrl = resolveAppBaseUrl(env);
+
+  return dispatchStalwartJmap({
+    env,
+    fetchImpl,
+    buildPayload: (ctx, config) =>
+      buildOwnerPropertyDecisionEmailPayload({
+        accountId: ctx.accountId,
+        draftsMailboxId: ctx.draftsMailboxId,
+        identityId: ctx.identityId,
+        fromEmail: config.fromEmail,
+        fromName: config.fromName,
+        replyTo: config.replyTo,
+        toEmail,
+        ownerName,
+        decision,
+        notes,
+        property,
+        appUrl
+      })
   });
 }
 

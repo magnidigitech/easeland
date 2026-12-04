@@ -13,9 +13,15 @@ import { fileURLToPath } from 'url';
 import {
   normalizeEmailAddress,
   sendStalwart2FAOtp,
+  sendStalwartAdminPropertySubmissionNotification,
   sendStalwartEmailVerification,
+  sendStalwartOwnerPropertyDecisionNotification,
   sendStalwartPasswordReset
 } from './src/services/stalwartMail.js';
+import {
+  detectVerificationMailEvent,
+  extractOwnerEmailCandidates
+} from './src/utils/verificationNotifications.js';
 let PAN_INDIA_ADMINISTRATIVE_HIERARCHY = {};
 let getIndiaStates = () => Object.keys(PAN_INDIA_ADMINISTRATIVE_HIERARCHY);
 let getIndiaDistricts = (stateName) => PAN_INDIA_ADMINISTRATIVE_HIERARCHY[stateName] || [];
@@ -1445,6 +1451,129 @@ app.get('/api/media/:mediaId', async (req, res) => {
 });
 
 // API Endpoint: Sync/Save property record to PostgreSQL DB + Local Disk (Zero Downtime)
+async function resolveOwnerContactForMail(propertyObj = {}, previousObj = {}) {
+  let email = extractOwnerEmailCandidates(propertyObj) || extractOwnerEmailCandidates(previousObj);
+  let name = String(propertyObj.ownerName || previousObj.ownerName || propertyObj.owner?.name || previousObj.owner?.name || '').trim();
+  const ownerId = String(propertyObj.ownerId || previousObj.ownerId || '').trim();
+
+  if ((!email || !name) && ownerId) {
+    try {
+      const P = String.fromCharCode(36) + '1';
+      const uRes = await pgPool.query(
+        'SELECT email, display_name, raw_data FROM users WHERE LOWER(uid) = LOWER(' + P + ') LIMIT 1;',
+        [ownerId]
+      );
+      if (uRes.rows.length > 0) {
+        const row = uRes.rows[0];
+        const raw = row.raw_data || {};
+        if (!email) email = normalizeEmailAddress(row.email || raw.email);
+        if (!name) name = String(row.display_name || raw.displayName || raw.name || '').trim();
+      }
+    } catch (e) {}
+
+    if (!email || !name) {
+      const localU = localUsersMap.get(ownerId) || localUsersMap.get(ownerId.toLowerCase());
+      if (localU) {
+        if (!email) email = normalizeEmailAddress(localU.email);
+        if (!name) name = String(localU.displayName || localU.name || '').trim();
+      }
+    }
+
+    if ((!email || !name) && hasAdminCredential) {
+      try {
+        const fbUser = await getAuth().getUser(ownerId);
+        if (fbUser) {
+          if (!email) email = normalizeEmailAddress(fbUser.email);
+          if (!name) name = String(fbUser.displayName || '').trim();
+        }
+      } catch (e) {}
+      if (!email || !name) {
+        try {
+          const adminDb = getAdminDb();
+          if (adminDb) {
+            const docSnap = await adminDb.collection('users').doc(ownerId).get();
+            if (docSnap.exists) {
+              const d = docSnap.data() || {};
+              if (!email) email = normalizeEmailAddress(d.email);
+              if (!name) name = String(d.displayName || d.name || '').trim();
+            }
+          }
+        } catch (e) {}
+      }
+    }
+  }
+
+  return { email, name };
+}
+
+async function dispatchVerificationWorkflowEmail({ previousProperty, nextProperty, incomingPayload }) {
+  const event = detectVerificationMailEvent({ previousProperty, nextProperty, incomingPayload });
+  if (!event) return { triggered: false };
+
+  const ownerContact = await resolveOwnerContactForMail(event.propertySnapshot, previousProperty);
+  const enrichedProperty = {
+    ...event.propertySnapshot,
+    ownerPrivateEmail: ownerContact.email || event.propertySnapshot.ownerPrivateEmail || '',
+    ownerName: ownerContact.name || event.propertySnapshot.ownerName || ''
+  };
+
+  if (event.eventType === 'ADMIN_NEW_SUBMISSION') {
+    const mailRes = await sendStalwartAdminPropertySubmissionNotification({
+      submissionKind: event.submissionKind,
+      property: enrichedProperty
+    });
+    if (!mailRes.ok) {
+      console.error('[EaseLand Verification Mail] Admin alert dispatch failed:', mailRes.error);
+    } else {
+      console.log('[EaseLand Verification Mail] Admin alert sent:', event.submissionKind, enrichedProperty.propertyId);
+    }
+    return {
+      triggered: true,
+      eventType: event.eventType,
+      submissionKind: event.submissionKind,
+      ok: mailRes.ok,
+      error: mailRes.ok ? null : mailRes.error
+    };
+  }
+
+  if (!ownerContact.email) {
+    const missingErr = 'Owner email address not found for verification decision notification.';
+    console.warn('[EaseLand Verification Mail] Skipping owner mail (' + event.eventType + '): ' + missingErr, enrichedProperty.propertyId);
+    return { triggered: true, eventType: event.eventType, ok: false, error: missingErr };
+  }
+
+  const decision = event.eventType === 'OWNER_APPROVED'
+    ? (event.isReAudit ? 'REAUDIT_APPROVED' : 'APPROVED')
+    : event.eventType === 'OWNER_CHANGES_REQUIRED'
+    ? 'CHANGES_REQUIRED'
+    : event.eventType === 'OWNER_EDITS_REJECTED'
+    ? 'EDITS_REJECTED'
+    : 'REJECTED';
+
+  const mailRes = await sendStalwartOwnerPropertyDecisionNotification({
+    email: ownerContact.email,
+    ownerName: ownerContact.name,
+    decision,
+    notes: event.notes,
+    property: enrichedProperty
+  });
+
+  if (!mailRes.ok) {
+    console.error('[EaseLand Verification Mail] Owner notification failed:', decision, ownerContact.email, mailRes.error);
+  } else {
+    console.log('[EaseLand Verification Mail] Owner notification sent:', decision, 'to', ownerContact.email);
+  }
+
+  return {
+    triggered: true,
+    eventType: event.eventType,
+    decision,
+    recipient: ownerContact.email,
+    ok: mailRes.ok,
+    error: mailRes.ok ? null : mailRes.error
+  };
+}
+
 const handlePropertyUpsert = async (req, res) => {
   try {
     const p = req.body;
@@ -1497,6 +1626,8 @@ const handlePropertyUpsert = async (req, res) => {
     if (!existing) {
       existing = localPropsMap.get(pId) || localPropsMap.get(canonicalPropertyId) || {};
     }
+
+    const previousSnapshot = existing ? { ...existing } : {};
 
     // Save and compute updated representation
     const savedLocal = saveLocalProperty({ ...p, propertyId: canonicalPropertyId, id: canonicalPropertyId }, existing);
@@ -1565,7 +1696,20 @@ const handlePropertyUpsert = async (req, res) => {
 
       await pgPool.query(queryText, values);
       localPropsMap.set(canonicalPropertyId, savedLocal);
-      return res.json({ success: true, message: 'Property saved successfully.', property: savedLocal });
+      const mailNotification = await dispatchVerificationWorkflowEmail({
+        previousProperty: previousSnapshot,
+        nextProperty: savedLocal,
+        incomingPayload: p
+      }).catch((mailErr) => {
+        console.error('[EaseLand Verification Mail] Unexpected notification error:', mailErr.message);
+        return { triggered: true, ok: false, error: mailErr.message };
+      });
+      return res.json({
+        success: true,
+        message: 'Property saved successfully.',
+        property: savedLocal,
+        mailNotification
+      });
     } catch (pgErr) {
       console.error('CRITICAL: PostgreSQL property save failed:', pgErr.message);
       return res.status(500).json({ success: false, error: 'Database save failed: ' + pgErr.message });
