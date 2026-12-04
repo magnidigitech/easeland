@@ -287,6 +287,14 @@ export default function ProfileSettingsModal({ isOpen, onClose, onUserUpdated, i
     }
   }, [isOpen, activeTab, user?.uid, user?.email, user?.phone, user?.phoneNumber, user?.city, user?.location, profile?.phone, profile?.phoneNumber, profile?.city, profile?.location]);
 
+  React.useEffect(() => {
+    if (!isOpen || !showEmail2FAModal || emailResendCountdown <= 0) return;
+    const timer = setInterval(() => {
+      setEmailResendCountdown((prev) => (prev > 0 ? prev - 1 : 0));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [isOpen, showEmail2FAModal, emailResendCountdown]);
+
   if (!isOpen) return null;
 
   const displayName = profile?.displayName || profile?.name || user?.displayName || user?.name || 'EaseLand User';
@@ -306,14 +314,6 @@ export default function ProfileSettingsModal({ isOpen, onClose, onUserUpdated, i
   const isAny2FAActive = isTotpActive || isEmail2FAActive;
 
   const currentTotpSecret = twoFactorConfig.totpSecret || '';
-
-  React.useEffect(() => {
-    if (!showEmail2FAModal || emailResendCountdown <= 0) return;
-    const timer = setInterval(() => {
-      setEmailResendCountdown((prev) => (prev > 0 ? prev - 1 : 0));
-    }, 1000);
-    return () => clearInterval(timer);
-  }, [showEmail2FAModal, emailResendCountdown]);
 
   const dispatchEmail2FASetupOtp = async (targetEmail) => {
     if (!targetEmail) {

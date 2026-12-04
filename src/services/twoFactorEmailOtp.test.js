@@ -102,3 +102,14 @@ test('AuthContext & App: wire resolveTwoFactorConfig and EMAIL guard cleanly', (
   assert.match(app, /pending2FASession\?\.twoFactorType === 'EMAIL' \? null/);
 });
 
+test('Hooks Rules: no React hooks appear after early return null in ProfileSettingsModal or TwoFactorModal', () => {
+  for (const file of ['components/ProfileSettingsModal.jsx', 'components/TwoFactorModal.jsx']) {
+    const src = readSrc(file);
+    const guardIdx = src.indexOf('if (!isOpen) return null;');
+    assert.ok(guardIdx !== -1, `${file} must have early isOpen guard`);
+    const afterGuard = src.slice(guardIdx);
+    const hookMatch = afterGuard.match(/\b(?:React\.)?use(?:State|Effect|LayoutEffect|Memo|Callback|Ref|Context|Reducer)\s*\(/);
+    assert.equal(hookMatch, null, `${file} must not call hook after early return: ${hookMatch?.[0]}`);
+  }
+});
+
