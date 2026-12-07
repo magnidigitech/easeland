@@ -121,7 +121,7 @@ export function evaluateAdminNewUserNotification({
     return 'NONE';
   }
 
-  if (isNewUser) {
+  if (isNewUser || incomingUser?.isNewRegistration === true) {
     return shouldDeferNewUserAdminAlert(incomingUser) ? 'DEFER' : 'SEND_NOW';
   }
 

@@ -224,24 +224,27 @@ export function AuthProvider({ children }) {
             } catch (eDel) {}
           }
 
+          const providers = Array.isArray(currentUser.providerData) ? currentUser.providerData : [];
+          const isGoogleAuth = providers.some(p => p?.providerId === 'google.com');
+          const resolvedAuthEmail = currentUser.email || providers.find(p => p?.email)?.email || '';
           const effectivePhone = userProfileData?.phone || userProfileData?.phoneNumber || sessUser?.phone || sessUser?.phoneNumber || currentUser.phoneNumber || '';
           const effectiveCity = userProfileData?.city || userProfileData?.location || sessUser?.city || sessUser?.location || '';
-          const effectiveName = userProfileData?.displayName || userProfileData?.name || currentUser.displayName || sessUser?.name || (currentUser.email === 'admin@easeland.in' ? 'EaseLand Admin' : 'EaseLand User');
+          const effectiveName = userProfileData?.displayName || userProfileData?.name || currentUser.displayName || sessUser?.name || (resolvedAuthEmail === 'admin@easeland.in' ? 'EaseLand Admin' : 'EaseLand User');
 
           syncUserToPostgres({
             uid: currentUser.uid,
             id: currentUser.uid,
             displayName: effectiveName,
             name: effectiveName,
-            email: currentUser.email || '',
+            email: resolvedAuthEmail,
             phone: effectivePhone,
             phoneNumber: effectivePhone,
             city: effectiveCity,
             location: effectiveCity,
-            role: currentUser.email === 'admin@easeland.in' ? 'ADMIN' : 'USER',
+            role: resolvedAuthEmail === 'admin@easeland.in' ? 'ADMIN' : 'USER',
             accountStatus: 'ACTIVE',
             emailVerified: currentUser.emailVerified,
-            authProvider: currentUser.providerData?.[0]?.providerId === 'google.com' ? 'Google OAuth' : 'Email/Password'
+            authProvider: isGoogleAuth ? 'Google OAuth' : 'Email/Password'
           });
 
           // Asynchronous hydration from PostgreSQL to restore saved profile on fresh devices or page refresh
@@ -1142,6 +1145,9 @@ export function AuthProvider({ children }) {
 
   const loginWithGoogle = async () => {
     const result = await apiLoginWithGoogle();
+    if (result.success && result.isRedirecting) {
+      return result;
+    }
     if (result.success && result.user) {
       if (typeof window !== 'undefined') {
         try {
@@ -1176,16 +1182,18 @@ export function AuthProvider({ children }) {
         : {};
 
       let pRes = await getCurrentUserProfile(result.user.uid);
-      if (!pRes.success || !pRes.profile) {
+      const resolvedGoogleEmail = result.user.email || result.user.providerData?.find(p => p?.email)?.email || existingStored.email || '';
+      if (!pRes.success || !pRes.profile || result.isNewUser) {
         try {
           await createUserProfile(result.user.uid, {
             displayName: result.user.displayName || existingStored.displayName || 'EaseLand User',
-            email: result.user.email || existingStored.email || '',
+            email: resolvedGoogleEmail,
             phone: result.user.phoneNumber || existingStored.phone || existingStored.phoneNumber || '',
             city: existingStored.city || existingStored.location || '',
             location: existingStored.city || existingStored.location || '',
             authProvider: 'Google OAuth',
-            emailVerified: Boolean(result.user.emailVerified)
+            emailVerified: Boolean(result.user.emailVerified),
+            ...(result.isNewUser ? { isNewRegistration: true } : {})
           });
           pRes = await getCurrentUserProfile(result.user.uid);
         } catch(e) {}

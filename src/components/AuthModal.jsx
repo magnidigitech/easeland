@@ -374,6 +374,9 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, initialInten
       const res = await loginWithGoogle();
       setLoading(false);
       if (res.success) {
+        if (res.isRedirecting) {
+          return;
+        }
         if (res.requires2FA) {
           onClose();
           return;

@@ -5,6 +5,8 @@ import {
   updateProfile,
   onAuthStateChanged,
   GoogleAuthProvider,
+  getAdditionalUserInfo,
+  getRedirectResult,
   signInWithPopup,
   signInWithRedirect,
   signInAnonymously,
@@ -175,17 +177,57 @@ export async function sendEmailVerificationUser() {
   }
 }
 
+function resolveUserProviderAndEmail(user) {
+  const providers = Array.isArray(user?.providerData) ? user.providerData : [];
+  const isGoogle = providers.some(p => p?.providerId === 'google.com');
+  const resolvedEmail = user?.email || providers.find(p => p?.email)?.email || '';
+  return {
+    authProvider: isGoogle ? 'Google OAuth' : 'Email/Password',
+    email: resolvedEmail
+  };
+}
+
+/**
+ * Resolve any pending Google OAuth redirect sign-in on page reload (mobile / popup-blocked flows).
+ */
+export async function checkGoogleRedirectSignIn() {
+  try {
+    const redirectResult = await getRedirectResult(auth);
+    if (redirectResult?.user) {
+      const u = redirectResult.user;
+      const additionalInfo = getAdditionalUserInfo(redirectResult);
+      const { authProvider, email } = resolveUserProviderAndEmail(u);
+      await createUserProfile(u.uid, {
+        displayName: u.displayName || 'EaseLand User',
+        name: u.displayName || 'EaseLand User',
+        email,
+        phone: u.phoneNumber || '',
+        authProvider: authProvider || 'Google OAuth',
+        emailVerified: Boolean(u.emailVerified),
+        isNewRegistration: Boolean(additionalInfo?.isNewUser)
+      });
+      return { success: true, user: u, isNewUser: Boolean(additionalInfo?.isNewUser) };
+    }
+    return { success: false };
+  } catch (err) {
+    return { success: false, error: formatAuthError(err) };
+  }
+}
+
 /**
  * Subscribe to Firebase authentication state changes
  */
 export function subscribeToAuthState(callback) {
+  checkGoogleRedirectSignIn().catch(() => {});
   return onAuthStateChanged(auth, (user) => {
     if (user && user.uid) {
+      const { authProvider, email } = resolveUserProviderAndEmail(user);
       createUserProfile(user.uid, {
-        displayName: user.displayName || (user.email === 'admin@easeland.in' ? 'EaseLand Admin' : 'EaseLand User'),
-        email: user.email || '',
+        displayName: user.displayName || (email === 'admin@easeland.in' ? 'EaseLand Admin' : 'EaseLand User'),
+        email,
         phone: user.phoneNumber || '',
-        authProvider: user.providerData?.[0]?.providerId === 'google.com' ? 'Google OAuth' : 'Email/Password'
+        emailVerified: Boolean(user.emailVerified),
+        authProvider
       });
     }
     callback(user);
@@ -215,16 +257,22 @@ export async function loginWithGoogle() {
     provider.setCustomParameters({ prompt: 'select_account' });
     try {
       const result = await signInWithPopup(auth, provider);
+      const additionalInfo = getAdditionalUserInfo(result);
+      const isNewUser = Boolean(additionalInfo?.isNewUser);
       if (result?.user) {
         const u = result.user;
+        const { email } = resolveUserProviderAndEmail(u);
         await createUserProfile(u.uid, {
           displayName: u.displayName || 'EaseLand User',
-          email: u.email || '',
+          name: u.displayName || 'EaseLand User',
+          email,
           phone: u.phoneNumber || '',
-          authProvider: 'Google OAuth'
+          authProvider: 'Google OAuth',
+          emailVerified: Boolean(u.emailVerified),
+          isNewRegistration: isNewUser
         });
       }
-      return { success: true, user: result.user };
+      return { success: true, user: result.user, isNewUser };
     } catch (popupErr) {
       if (popupErr?.code === 'auth/popup-blocked' || popupErr?.code === 'auth/cancelled-popup-request') {
         await signInWithRedirect(auth, provider);

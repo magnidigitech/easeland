@@ -4544,6 +4544,7 @@ app.post('/api/users', async (req, res) => {
     const effectiveName = incomingName || existingPg.display_name || existingPgRaw.displayName || existingPgRaw.name || existing.displayName || existing.name || 'EaseLand User';
     const effectiveEmail = incomingEmail || existingPg.email || existingPgRaw.email || existing.email || '';
 
+    const isExplicitNewRegistration = Boolean(userData.isNewRegistration === true);
     const fullPayload = {
       ...existingPgRaw,
       ...existing,
@@ -4563,6 +4564,7 @@ app.post('/api/users', async (req, res) => {
       createdAt: existingPgRaw.createdAt || existing.createdAt || userData.createdAt || nowIso,
       updatedAt: nowIso
     };
+    delete fullPayload.isNewRegistration;
 
     saveLocalUser(fullPayload);
 
@@ -4637,7 +4639,10 @@ app.post('/api/users', async (req, res) => {
         uid: uUid,
         isNewUser: isNewUserRow,
         existingRawData: postSaveRawData,
-        mergedUser: fullPayload,
+        mergedUser: {
+          ...fullPayload,
+          ...(isExplicitNewRegistration ? { isNewRegistration: true } : {})
+        },
         sendNotificationFn: ({ user }) => sendStalwartAdminNewUserNotification({ user })
       });
       if (mailNotification?.triggered) {

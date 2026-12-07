@@ -401,16 +401,56 @@ test('buildAdminNewUserEmailPayload escapes XSS, renders all details, and dispat
   clearJmapContextCache();
 });
 
-test('server.js & AuthContext.jsx wire atomic new-user Admin email only on POST /api/users (not boot sync)', () => {
+test('Continue with Google new registration sends Admin alert even when concurrent onAuthStateChanged raced, and never duplicates returning Google logins', () => {
+  // Concurrent onAuthStateChanged created the DB row moments before loginWithGoogle sent isNewRegistration: true
+  assert.equal(
+    evaluateAdminNewUserNotification({
+      isNewUser: false,
+      incomingUser: {
+        uid: 'google_u1',
+        email: 'newgoogle@gmail.com',
+        displayName: 'New Google Member',
+        authProvider: 'Google OAuth',
+        isNewRegistration: true
+      },
+      existingRawData: {}
+    }),
+    'SEND_NOW'
+  );
+
+  // Returning Google login has adminNewUserNotifiedAt and isNewUser: false -> skipped cleanly
+  assert.equal(
+    evaluateAdminNewUserNotification({
+      isNewUser: false,
+      incomingUser: {
+        uid: 'google_u1',
+        email: 'newgoogle@gmail.com',
+        displayName: 'New Google Member',
+        authProvider: 'Google OAuth'
+      },
+      existingRawData: { adminNewUserNotifiedAt: '2026-12-07T06:30:00.000Z' }
+    }),
+    'NONE'
+  );
+});
+
+test('server.js, AuthContext.jsx, userService.js & authService.js wire Google OAuth & atomic new-user Admin email reliably', () => {
   const rootDir = path.resolve(__dirname, '../..');
   const serverSource = fs.readFileSync(path.join(rootDir, 'server.js'), 'utf8');
   const authContextSource = fs.readFileSync(path.join(rootDir, 'src/context/AuthContext.jsx'), 'utf8');
   const authServiceSource = fs.readFileSync(path.join(rootDir, 'src/firebase/authService.js'), 'utf8');
+  const userServiceSource = fs.readFileSync(path.join(rootDir, 'src/firebase/userService.js'), 'utf8');
 
   assert.match(serverSource, /RETURNING \(xmax = 0\) AS is_new_user, raw_data/);
+  assert.match(serverSource, /delete fullPayload\.isNewRegistration/);
   assert.match(serverSource, /processAdminNewUserNotification/);
   assert.match(serverSource, /sendStalwartAdminNewUserNotification/);
   assert.match(authContextSource, /setPendingSignupDetails\(/);
   assert.match(authContextSource, /apiRegisterUser\(email, password, cleanDisplayName, cleanPhone\)/);
+  assert.match(authContextSource, /providers\.some\(p => p\?\.providerId === 'google\.com'\)/);
+  assert.match(authServiceSource, /getAdditionalUserInfo/);
+  assert.match(authServiceSource, /getRedirectResult/);
+  assert.match(authServiceSource, /isNewRegistration: isNewUser/);
   assert.match(authServiceSource, /export async function registerUser\(email, password, displayName = '', phone = ''\)/);
+  assert.match(userServiceSource, /await syncUserToPostgres\(/);
 });

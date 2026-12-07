@@ -373,8 +373,20 @@ export async function createUserProfile(uid, data) {
     };
 
     // Upsert with merge: true to preserve any previously saved fields such as phone or city
-    await setDoc(userRef, profile, { merge: true });
-    syncUserToPostgres({ ...profile, id: uid, uid, status: 'ACTIVE', accountStatus: 'ACTIVE' });
+    // Isolate Firestore write so PostgreSQL sync & Admin notifications still succeed if Firestore rules fail
+    try {
+      await setDoc(userRef, profile, { merge: true });
+    } catch (fsErr) {
+      console.warn('Firestore createUserProfile note (continuing PostgreSQL sync):', fsErr?.message || fsErr);
+    }
+    await syncUserToPostgres({
+      ...profile,
+      id: uid,
+      uid,
+      status: 'ACTIVE',
+      accountStatus: 'ACTIVE',
+      ...(mergedData.isNewRegistration === true ? { isNewRegistration: true } : {})
+    });
 
     if (typeof window !== 'undefined') {
       try {
