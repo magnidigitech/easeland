@@ -11,6 +11,7 @@ const JMAP_USING = [
   'urn:ietf:params:jmap:submission'
 ];
 
+import crypto from 'crypto';
 import { formatPropertyEmailSummary } from '../utils/verificationNotifications.js';
 import {
   formatAccountCreatedTimestamp,
@@ -114,11 +115,16 @@ export function renderEaseLandEmailHtml({
 
   return `<!DOCTYPE html>
 <html lang="en">
-<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"></head>
-<body style="margin:0;padding:28px 16px;background-color:#f1f5f9;font-family:'Plus Jakarta Sans',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;color:#0b172a;">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1.0">
+  <title>${escapeHtml(heading)} — EaseLand</title>
+</head>
+<body style="margin:0;padding:28px 16px;background-color:#f1f5f9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;color:#0b172a;">
+  <div style="display:none;max-height:0;overflow:hidden;opacity:0;color:transparent;">${escapeHtml(intro)}</div>
   <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;margin:0 auto;background-color:#ffffff;border:1px solid #e2e8f0;border-radius:14px;overflow:hidden;">
     <tr>
-      <td style="height:5px;background:linear-gradient(90deg,#071026 0%,#0b2545 55%,#f59e0b 100%);background-color:#f59e0b;font-size:0;line-height:0;">&nbsp;</td>
+      <td style="height:4px;background-color:#f59e0b;font-size:0;line-height:0;">&nbsp;</td>
     </tr>
     <tr>
       <td style="padding:26px 32px 18px 32px;text-align:center;background-color:#ffffff;border-bottom:1px solid #f1f5f9;">
@@ -175,6 +181,10 @@ export function buildJmapEmailPayload({
     .filter(Boolean)
     .map(email => ({ email }));
 
+  const senderDomain = (String(fromEmail || DEFAULT_FROM_EMAIL).split('@')[1] || 'easeland.in').trim().toLowerCase();
+  const uniqueId = crypto.randomUUID();
+  const entityRefId = crypto.randomUUID();
+
   return {
     using: JMAP_USING,
     methodCalls: [
@@ -189,8 +199,9 @@ export function buildJmapEmailPayload({
               replyTo: [{ name: replyToName || 'EaseLand Support', email: safeReplyTo }],
               to: toRecipients.length > 0 ? toRecipients : [{ email: toEmail }],
               subject,
-              'header:Auto-Submitted': 'auto-generated',
-              'header:X-Auto-Response-Suppress': 'All',
+              'header:Message-ID': `<${uniqueId}@${senderDomain}>`,
+              'header:X-Entity-Ref-ID': entityRefId,
+              'header:Content-Language': 'en',
               bodyValues: {
                 bText: { value: plainTextBody, isEncodingProblem: false },
                 bHtml: { value: htmlBody, isEncodingProblem: false }
@@ -333,7 +344,7 @@ export function buildActionLinkEmailPayload({
             </td>
           </tr>
         </table>
-        <p style="margin:0 0 18px 0;font-size:12px;line-height:1.5;color:#64748b;word-break:break-all;">If the button doesn't work, copy and paste this link into your browser:<br /><a href="${safeActionUrl}" target="_blank" rel="noopener noreferrer" style="color:#0b2545;">${safeActionUrl}</a></p>`;
+        <p style="margin:0 0 18px 0;font-size:12px;line-height:1.5;color:#64748b;">Need the plain-text link? Open the plain-text view of this email or use the button above directly.</p>`;
 
   const htmlBody = renderEaseLandEmailHtml({
     eyebrow,
@@ -926,8 +937,8 @@ export function buildAdminGeneralContactEmailPayload({
   const baseApp = String(appUrl || DEFAULT_APP_URL).replace(/\/+$/, '');
   const crmUrl = normalizeActionUrl(`${baseApp}/crm`) || `${DEFAULT_APP_URL}/crm`;
 
-  const effectiveReplyTo = senderEmail || DEFAULT_REPLY_TO;
-  const effectiveReplyName = senderEmail ? senderName : 'EaseLand Support';
+  const effectiveReplyTo = DEFAULT_REPLY_TO;
+  const effectiveReplyName = 'EaseLand Support';
   const mailtoReplyHref = senderEmail
     ? `mailto:${senderEmail}?subject=${encodeURIComponent(`Re: ${subjectText}`)}`
     : crmUrl;

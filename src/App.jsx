@@ -9,6 +9,7 @@ import AuthModal from './components/AuthModal';
 import MandatoryProfileModal from './components/MandatoryProfileModal';
 import ProfileSettingsModal from './components/ProfileSettingsModal';
 import TwoFactorModal from './components/TwoFactorModal';
+import AuthActionModal from './components/AuthActionModal';
 import VisitorLeadModal from './components/VisitorLeadModal';
 import BuyInfoPage from './pages/BuyInfoPage';
 import RentInfoPage from './pages/RentInfoPage';
@@ -148,6 +149,26 @@ export default function App() {
 
   // Auth & Profile Modal State
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
+  const [authActionState, setAuthActionState] = useState(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const authAction = params.get('authAction');
+      const token = params.get('token') || '';
+      const email = params.get('email') || '';
+      if ((authAction === 'resetPassword' || authAction === 'verifyEmail') && token && email) {
+        setAuthActionState({ mode: authAction, token, email });
+        params.delete('authAction');
+        params.delete('token');
+        params.delete('email');
+        const remaining = params.toString();
+        const nextUrl = `${window.location.pathname}${remaining ? `?${remaining}` : ''}${window.location.hash || ''}`;
+        window.history.replaceState({}, document.title, nextUrl);
+      }
+    } catch {}
+  }, []);
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
   const [profileModalInitialTab, setProfileModalInitialTab] = useState('profile');
   const openProfileSettings = (tab = 'profile') => {
@@ -1981,10 +2002,18 @@ export default function App() {
         onClose={cancel2FASession}
       />
 
+      {/* FIRST-PARTY AUTH ACTION MODAL (PASSWORD RESET & EMAIL VERIFICATION) */}
+      <AuthActionModal
+        actionState={authActionState}
+        onClose={() => setAuthActionState(null)}
+        onOpenLogin={() => setIsAuthModalOpen(true)}
+        onVerificationSuccess={() => window.dispatchEvent(new Event('easeland-user-profile-updated'))}
+      />
+
       {/* ENGAGEMENT VISITOR LEAD POPUP MODAL (SUPPRESSED DURING LOGIN / REGISTER / 2FA / ONBOARDING) */}
       <VisitorLeadModal
         currentUser={currentUser}
-        isAuthFlowActive={Boolean(authLoading || isAuthModalOpen || pending2FASession || (authUser && isProfileIncomplete))}
+        isAuthFlowActive={Boolean(authLoading || isAuthModalOpen || pending2FASession || authActionState || (authUser && isProfileIncomplete))}
       />
 
       {/* SCROLL TO TOP ARROW HEAD BUTTON (Hidden on Map Page & Post-Property Wizard to avoid CTA collision) */}

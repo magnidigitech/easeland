@@ -69,7 +69,7 @@ test('formatGeneralContactWhatsAppText & buildGeneralContactWhatsAppUrl produce 
   assert.match(standaloneText, /\*From:\* Suresh/);
 });
 
-test('buildAdminGeneralContactEmailPayload escapes XSS, sets Reply-To to sender, and dispatches via JMAP', async () => {
+test('buildAdminGeneralContactEmailPayload escapes XSS, aligns Reply-To on easeland.in, keeps mailto CTA, and dispatches via JMAP', async () => {
   const payload = buildAdminGeneralContactEmailPayload({
     accountId: 'acc1',
     draftsMailboxId: 'draft1',
@@ -90,8 +90,10 @@ test('buildAdminGeneralContactEmailPayload escapes XSS, sets Reply-To to sender,
 
   const emailCreate = payload.methodCalls[0][1].create.m1;
   assert.deepEqual(emailCreate.replyTo, [
-    { name: 'Ravi <script>alert(1)</script>', email: 'ravi.buyer@example.com' }
+    { name: 'EaseLand Support', email: 'support@easeland.in' }
   ]);
+  assert.match(emailCreate['header:Message-ID'], /^<[0-9a-f-]+@easeland\.in>$/);
+  assert.ok(emailCreate['header:X-Entity-Ref-ID']);
   assert.match(emailCreate.subject, /\[Contact Inquiry INQ-550123\] Document Audit Question/);
   const html = emailCreate.bodyValues.bHtml.value;
   assert.doesNotMatch(html, /<script>alert\(1\)<\/script>/);

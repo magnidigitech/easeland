@@ -155,7 +155,7 @@ test('App.jsx, VisitorLeadModal.jsx, EaseLandCRM.jsx, and server.js wire auth su
   const crmSource = fs.readFileSync(path.join(rootDir, 'src/pages/EaseLandCRM.jsx'), 'utf8');
   const serverSource = fs.readFileSync(path.join(rootDir, 'server.js'), 'utf8');
 
-  assert.match(appSource, /isAuthFlowActive=\{Boolean\(authLoading \|\| isAuthModalOpen \|\| pending2FASession \|\| \(authUser && isProfileIncomplete\)\)\}/);
+  assert.match(appSource, /isAuthFlowActive=\{Boolean\(authLoading \|\| isAuthModalOpen \|\| pending2FASession \|\| authActionState \|\| \(authUser && isProfileIncomplete\)\)\}/);
   assert.match(modalSource, /shouldBlockVisitorLeadPopup/);
   assert.match(modalSource, /if \(blocked && isOpen\)/);
   assert.match(crmSource, /easeland-visitor-lead-created/);

@@ -35,6 +35,12 @@ import {
   buildGeneralContactWhatsAppUrl,
   normalizeGeneralContactPayload
 } from './src/utils/generalContactMessage.js';
+import {
+  buildFirstPartyAuthActionUrl,
+  consumeAuthActionToken,
+  createAuthActionToken,
+  validateResetPasswordStrength
+} from './src/utils/authActionTokens.js';
 let PAN_INDIA_ADMINISTRATIVE_HIERARCHY = {};
 let getIndiaStates = () => Object.keys(PAN_INDIA_ADMINISTRATIVE_HIERARCHY);
 let getIndiaDistricts = (stateName) => PAN_INDIA_ADMINISTRATIVE_HIERARCHY[stateName] || [];
@@ -1024,6 +1030,19 @@ async function initPgDb() {
       );
     `);
 
+    // 13. First-Party Auth Action Tokens (Password Reset & Email Verification)
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS auth_action_tokens (
+        token_hash VARCHAR(128) PRIMARY KEY,
+        uid VARCHAR(128),
+        email VARCHAR(255) NOT NULL,
+        purpose VARCHAR(50) NOT NULL,
+        expires_at TIMESTAMP WITH TIME ZONE NOT NULL,
+        used_at TIMESTAMP WITH TIME ZONE,
+        created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+      );
+    `);
+
     // Follow-up & stage milestone data columns migration for crm_deals and crm_leads
     try {
       await client.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS city VARCHAR(255);');
@@ -1045,6 +1064,8 @@ async function initPgDb() {
       await client.query('CREATE INDEX IF NOT EXISTS idx_crm_deals_stage ON crm_deals (stage);');
       await client.query('CREATE INDEX IF NOT EXISTS idx_crm_visits_updated_at ON crm_visits (updated_at DESC);');
       await client.query('CREATE INDEX IF NOT EXISTS idx_crm_visits_deal_id ON crm_visits (deal_id);');
+      await client.query('CREATE INDEX IF NOT EXISTS idx_auth_action_tokens_email_purpose ON auth_action_tokens (LOWER(email), purpose);');
+      await client.query('CREATE INDEX IF NOT EXISTS idx_auth_action_tokens_expires ON auth_action_tokens (expires_at);');
     } catch (migErr) {
       console.warn('CRM and User schema migration note:', migErr.message);
     }
@@ -3758,12 +3779,12 @@ app.post('/api/send-2fa-otp', async (req, res) => {
   }
 });
 
-// Helper: Resolve safe continueUrl for Firebase Auth action links
+// Helper: Resolve safe first-party base URL for Auth action links
 function resolveAuthActionContinueUrl() {
-  return process.env.PUBLIC_APP_URL || 'https://easeland.in/';
+  return String(process.env.PUBLIC_APP_URL || 'https://easeland.in').trim().replace(/\/+$/, '');
 }
 
-// API Endpoint: Send Branded Password Reset Email via Firebase Admin Link + Stalwart MailServer
+// API Endpoint: Send Branded Password Reset Email via First-Party Token + Stalwart MailServer
 app.post('/api/send-password-reset', async (req, res) => {
   try {
     const targetEmail = normalizeEmailAddress(req.body?.email);
@@ -3771,35 +3792,71 @@ app.post('/api/send-password-reset', async (req, res) => {
       return res.status(400).json({ success: false, error: 'A valid email address is required.' });
     }
 
-    if (!hasAdminCredential) {
+    if (!pgPool) {
       return res.status(503).json({
         success: false,
-        error: 'Firebase Admin credentials (FIREBASE_SERVICE_ACCOUNT_KEY) are not configured on the server.'
+        error: 'Database service is unavailable. Please try again shortly.'
       });
     }
 
-    const auth = getAuth();
-    let resetLink;
-    try {
-      resetLink = await auth.generatePasswordResetLink(targetEmail, {
-        url: resolveAuthActionContinueUrl()
-      });
-    } catch (fbErr) {
-      const code = fbErr?.code || '';
-      if (code === 'auth/user-not-found') {
-        return res.status(404).json({
-          success: false,
-          error: 'No account found with this email address.'
-        });
+    let resolvedUid = '';
+    let userFound = false;
+
+    if (hasAdminCredential) {
+      const auth = getAuth();
+      try {
+        const fbUser = await auth.getUserByEmail(targetEmail);
+        resolvedUid = fbUser?.uid || '';
+        userFound = Boolean(fbUser);
+      } catch (fbErr) {
+        const code = fbErr?.code || '';
+        if (code === 'auth/invalid-email') {
+          return res.status(400).json({
+            success: false,
+            error: 'Invalid email address format.'
+          });
+        }
+        if (code !== 'auth/user-not-found') {
+          console.warn('[EaseLand Auth Mail] Firebase lookup warning:', fbErr?.message || fbErr);
+        }
       }
-      if (code === 'auth/invalid-email') {
-        return res.status(400).json({
-          success: false,
-          error: 'Invalid email address format.'
-        });
-      }
-      throw fbErr;
     }
+
+    try {
+      const P = String.fromCharCode(36);
+      const pgUserRes = await pgPool.query(
+        `SELECT uid FROM users WHERE LOWER(email) = LOWER(${P}1) LIMIT 1;`,
+        [targetEmail]
+      );
+      if (pgUserRes?.rows?.length) {
+        userFound = true;
+        if (!resolvedUid) resolvedUid = pgUserRes.rows[0].uid || '';
+      }
+    } catch (pgErr) {
+      console.warn('[EaseLand Auth Mail] PostgreSQL user lookup warning:', pgErr?.message || pgErr);
+    }
+
+    if (!userFound) {
+      return res.status(404).json({
+        success: false,
+        error: 'No account found with this email address.'
+      });
+    }
+
+    const { rawToken } = await createAuthActionToken({
+      pgPool,
+      uid: resolvedUid,
+      email: targetEmail,
+      purpose: 'RESET_PASSWORD',
+      ttlMinutes: 30
+    });
+
+    const resetLink = buildFirstPartyAuthActionUrl({
+      appUrl: resolveAuthActionContinueUrl(),
+      mode: 'resetPassword',
+      rawToken,
+      email: targetEmail
+    });
 
     const result = await sendStalwartPasswordReset({ email: targetEmail, resetLink });
     if (!result.ok) {
@@ -3810,7 +3867,7 @@ app.post('/api/send-password-reset', async (req, res) => {
       });
     }
 
-    console.log('[EaseLand Auth Mail] Branded password reset email dispatched to', targetEmail);
+    console.log('[EaseLand Auth Mail] First-party password reset email dispatched to', targetEmail);
     return res.json({ success: true, message: 'Password reset email dispatched via EaseLand MailServer.' });
   } catch (err) {
     console.error('[EaseLand Auth Mail] Password reset error:', err.message);
@@ -3818,13 +3875,110 @@ app.post('/api/send-password-reset', async (req, res) => {
   }
 });
 
-// API Endpoint: Send Branded Email Verification via Firebase Admin Link + Stalwart MailServer
+// API Endpoint: Confirm First-Party Password Reset Token and Update Credentials
+app.post('/api/auth/confirm-password-reset', async (req, res) => {
+  try {
+    const targetEmail = normalizeEmailAddress(req.body?.email);
+    const rawToken = String(req.body?.token || '').trim();
+    const newPassword = String(req.body?.newPassword || '');
+
+    if (!targetEmail || !rawToken) {
+      return res.status(400).json({ success: false, error: 'Invalid or incomplete password reset link.' });
+    }
+
+    const strength = validateResetPasswordStrength(newPassword);
+    if (!strength.valid) {
+      return res.status(400).json({ success: false, error: strength.error });
+    }
+
+    if (!pgPool) {
+      return res.status(503).json({
+        success: false,
+        error: 'Database service is unavailable. Please try again shortly.'
+      });
+    }
+
+    if (!hasAdminCredential) {
+      return res.status(503).json({
+        success: false,
+        error: 'Authentication update service is not configured on the server.'
+      });
+    }
+
+    const consumed = await consumeAuthActionToken({
+      pgPool,
+      rawToken,
+      email: targetEmail,
+      purpose: 'RESET_PASSWORD'
+    });
+
+    if (!consumed.valid) {
+      return res.status(400).json({ success: false, error: consumed.error });
+    }
+
+    const auth = getAuth();
+    let fbUser = null;
+    try {
+      fbUser = await auth.getUserByEmail(targetEmail);
+    } catch (e) {
+      if (consumed.uid) {
+        try {
+          fbUser = await auth.getUser(consumed.uid);
+        } catch {}
+      }
+    }
+
+    if (fbUser) {
+      await auth.updateUser(fbUser.uid, {
+        password: newPassword,
+        emailVerified: true
+      });
+    } else {
+      await auth.createUser({
+        ...(consumed.uid ? { uid: consumed.uid } : {}),
+        email: targetEmail,
+        password: newPassword,
+        emailVerified: true
+      });
+    }
+
+    const P = String.fromCharCode(36);
+    await pgPool.query(
+      `UPDATE users SET email_verified = true, updated_at = NOW() WHERE LOWER(email) = LOWER(${P}1);`,
+      [targetEmail]
+    );
+    await pgPool.query(
+      `UPDATE auth_action_tokens
+       SET used_at = COALESCE(used_at, NOW())
+       WHERE LOWER(email) = LOWER(${P}1) AND purpose = 'RESET_PASSWORD' AND used_at IS NULL;`,
+      [targetEmail]
+    );
+
+    console.log('[EaseLand Auth] First-party password reset completed for', targetEmail);
+    return res.json({
+      success: true,
+      message: 'Your password has been updated. You can now log in with your new password.'
+    });
+  } catch (err) {
+    console.error('[EaseLand Auth] Confirm password reset error:', err.message);
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// API Endpoint: Send Branded Email Verification via First-Party Token + Stalwart MailServer
 app.post('/api/send-email-verification', async (req, res) => {
   try {
     if (!hasAdminCredential) {
       return res.status(503).json({
         success: false,
         error: 'Firebase Admin credentials (FIREBASE_SERVICE_ACCOUNT_KEY) are not configured on the server.'
+      });
+    }
+
+    if (!pgPool) {
+      return res.status(503).json({
+        success: false,
+        error: 'Database service is unavailable. Please try again shortly.'
       });
     }
 
@@ -3856,8 +4010,19 @@ app.post('/api/send-email-verification', async (req, res) => {
       });
     }
 
-    const verificationLink = await auth.generateEmailVerificationLink(targetEmail, {
-      url: resolveAuthActionContinueUrl()
+    const { rawToken } = await createAuthActionToken({
+      pgPool,
+      uid: decoded?.uid || '',
+      email: targetEmail,
+      purpose: 'VERIFY_EMAIL',
+      ttlMinutes: 1440
+    });
+
+    const verificationLink = buildFirstPartyAuthActionUrl({
+      appUrl: resolveAuthActionContinueUrl(),
+      mode: 'verifyEmail',
+      rawToken,
+      email: targetEmail
     });
 
     const result = await sendStalwartEmailVerification({
@@ -3873,10 +4038,78 @@ app.post('/api/send-email-verification', async (req, res) => {
       });
     }
 
-    console.log('[EaseLand Auth Mail] Branded email verification dispatched to', targetEmail);
+    console.log('[EaseLand Auth Mail] First-party email verification dispatched to', targetEmail);
     return res.json({ success: true, message: 'Verification email dispatched via EaseLand MailServer.' });
   } catch (err) {
     console.error('[EaseLand Auth Mail] Email verification error:', err.message);
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// API Endpoint: Confirm First-Party Email Verification Token
+app.post('/api/auth/confirm-email-verification', async (req, res) => {
+  try {
+    const targetEmail = normalizeEmailAddress(req.body?.email);
+    const rawToken = String(req.body?.token || '').trim();
+
+    if (!targetEmail || !rawToken) {
+      return res.status(400).json({ success: false, error: 'Invalid or incomplete email verification link.' });
+    }
+
+    if (!pgPool) {
+      return res.status(503).json({
+        success: false,
+        error: 'Database service is unavailable. Please try again shortly.'
+      });
+    }
+
+    const consumed = await consumeAuthActionToken({
+      pgPool,
+      rawToken,
+      email: targetEmail,
+      purpose: 'VERIFY_EMAIL'
+    });
+
+    if (!consumed.valid) {
+      return res.status(400).json({ success: false, error: consumed.error });
+    }
+
+    if (hasAdminCredential) {
+      const auth = getAuth();
+      let fbUser = null;
+      try {
+        fbUser = await auth.getUserByEmail(targetEmail);
+      } catch {
+        if (consumed.uid) {
+          try {
+            fbUser = await auth.getUser(consumed.uid);
+          } catch {}
+        }
+      }
+      if (fbUser) {
+        await auth.updateUser(fbUser.uid, { emailVerified: true });
+      }
+    }
+
+    const P = String.fromCharCode(36);
+    await pgPool.query(
+      `UPDATE users SET email_verified = true, updated_at = NOW() WHERE LOWER(email) = LOWER(${P}1);`,
+      [targetEmail]
+    );
+    await pgPool.query(
+      `UPDATE auth_action_tokens
+       SET used_at = COALESCE(used_at, NOW())
+       WHERE LOWER(email) = LOWER(${P}1) AND purpose = 'VERIFY_EMAIL' AND used_at IS NULL;`,
+      [targetEmail]
+    );
+
+    console.log('[EaseLand Auth] First-party email verified for', targetEmail);
+    return res.json({
+      success: true,
+      message: 'Your email address has been verified successfully.'
+    });
+  } catch (err) {
+    console.error('[EaseLand Auth] Confirm email verification error:', err.message);
     return res.status(500).json({ success: false, error: err.message });
   }
 });
