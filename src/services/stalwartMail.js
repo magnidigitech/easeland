@@ -12,6 +12,7 @@ const JMAP_USING = [
 ];
 
 import { formatPropertyEmailSummary } from '../utils/verificationNotifications.js';
+import { formatUserAccountSummary } from '../utils/adminNewUserNotification.js';
 
 const DEFAULT_JMAP_URL = 'https://mail.easeland.in/jmap/';
 const DEFAULT_FROM_EMAIL = 'admin@easeland.in';
@@ -659,6 +660,131 @@ export function buildOwnerPropertyDecisionEmailPayload({
     subject: cfg.buildSubject(summary),
     plainTextBody: plainTextLines.join('\n'),
     htmlBody
+  });
+}
+
+/**
+ * Builds an Admin notification email when a brand-new user account is created on EaseLand.
+ */
+export function buildAdminNewUserEmailPayload({
+  accountId,
+  draftsMailboxId,
+  identityId,
+  fromEmail,
+  fromName,
+  replyTo,
+  toEmails,
+  user = {},
+  appUrl = DEFAULT_APP_URL
+}) {
+  const safeReplyTo = normalizeEmailAddress(replyTo) || DEFAULT_REPLY_TO;
+  const summary = formatUserAccountSummary(user);
+  const baseApp = String(appUrl || DEFAULT_APP_URL).replace(/\/+$/, '');
+  const adminUsersUrl = normalizeActionUrl(`${baseApp}/admin`) || `${DEFAULT_APP_URL}/admin`;
+
+  const rows = [
+    { label: 'Full Name', value: summary.displayName },
+    { label: 'Email Address', value: summary.email || 'Not provided' },
+    { label: 'Mobile Number', value: summary.phone || 'Not provided' },
+    { label: 'City / Location', value: summary.city || 'Not provided' },
+    { label: 'Sign-Up Method', value: summary.authProvider },
+    { label: 'Account Role', value: summary.roleLabel },
+    { label: 'Account Status', value: summary.accountStatus },
+    { label: 'Email Verification', value: summary.emailVerifiedLabel },
+    { label: 'User ID (UID)', value: summary.uid },
+    { label: 'Created At', value: summary.createdAtLabel }
+  ];
+
+  const isPartialProfile = summary.profileCompleted === false && !summary.email;
+  const badgeText = isPartialProfile ? 'ACCOUNT CREATED • PROFILE INCOMPLETE' : 'NEW MEMBER ACTIVE';
+  const badgeBg = isPartialProfile ? '#fffbeb' : '#ecfdf5';
+  const badgeBorder = isPartialProfile ? '#f59e0b' : '#10b981';
+  const badgeTextColor = isPartialProfile ? '#92400e' : '#065f46';
+
+  const introText = isPartialProfile
+    ? 'A new user account was created on EaseLand via mobile verification (the member has not completed optional name/email fields yet):'
+    : 'A brand-new user account has been created on EaseLand. Full registration details are summarized below:';
+
+  const plainTextBody = [
+    'Hello Admin,',
+    '',
+    introText,
+    '',
+    ...rows.map(r => `${r.label}: ${r.value}`),
+    '',
+    `Open Admin Console: ${adminUsersUrl}`,
+    '',
+    'EaseLand Account Governance'
+  ].join('\n');
+
+  const primaryBlockHtml = `<div style="margin:0 0 16px 0;">
+          <span style="display:inline-block;padding:6px 12px;border-radius:999px;background-color:${badgeBg};border:1px solid ${badgeBorder};color:${badgeTextColor};font-size:11px;font-weight:800;letter-spacing:0.8px;text-transform:uppercase;">${escapeHtml(badgeText)}</span>
+        </div>
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:0 0 18px 0;background-color:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;overflow:hidden;">
+          ${renderSummaryRowsHtml(rows)}
+        </table>
+        <table role="presentation" cellspacing="0" cellpadding="0" style="margin:0 0 16px 0;">
+          <tr>
+            <td align="center" style="border-radius:10px;background-color:#071026;border:2px solid #f59e0b;">
+              <a href="${escapeHtml(adminUsersUrl)}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:13px 26px;font-size:14px;font-weight:700;color:#f59e0b;text-decoration:none;">Open Admin User Directory</a>
+            </td>
+          </tr>
+        </table>`;
+
+  const htmlBody = renderEaseLandEmailHtml({
+    eyebrow: 'New Account Created',
+    heading: 'New member registered on EaseLand',
+    intro: introText,
+    primaryBlockHtml,
+    securityNote: 'This notification was sent automatically when a new account was registered on EaseLand.',
+    secondaryNoteHtml: `Questions or need to reach this member? Reply inbox: <a href="mailto:${escapeHtml(safeReplyTo)}" style="color:#0b2545;font-weight:600;text-decoration:underline;">${escapeHtml(safeReplyTo)}</a>.`,
+    replyTo: safeReplyTo
+  });
+
+  const identifier = summary.email || summary.phone || summary.uid;
+  const subjectName = summary.hasCustomName ? summary.displayName : identifier;
+  const subject = `New EaseLand account created: ${subjectName} (${identifier})`;
+
+  return buildJmapEmailPayload({
+    accountId,
+    draftsMailboxId,
+    identityId,
+    fromEmail,
+    fromName,
+    replyTo: safeReplyTo,
+    toEmail: toEmails,
+    subject,
+    plainTextBody,
+    htmlBody
+  });
+}
+
+/**
+ * Sends Admin email alert whenever a new EaseLand user account is created.
+ */
+export async function sendStalwartAdminNewUserNotification({
+  user = {},
+  env = process.env,
+  fetchImpl = fetch
+}) {
+  const adminEmails = resolveAdminNotificationEmails(env);
+  const appUrl = resolveAppBaseUrl(env);
+
+  return dispatchStalwartJmap({
+    env,
+    fetchImpl,
+    buildPayload: (ctx, config) =>
+      buildAdminNewUserEmailPayload({
+        accountId: ctx.accountId,
+        draftsMailboxId: ctx.draftsMailboxId,
+        identityId: ctx.identityId,
+        fromEmail: config.fromEmail,
+        fromName: config.fromName,
+        replyTo: config.replyTo,
+        toEmails: adminEmails,
+        user,
+        appUrl
+      })
   });
 }
 

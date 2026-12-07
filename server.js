@@ -13,6 +13,7 @@ import { fileURLToPath } from 'url';
 import {
   normalizeEmailAddress,
   sendStalwart2FAOtp,
+  sendStalwartAdminNewUserNotification,
   sendStalwartAdminPropertySubmissionNotification,
   sendStalwartEmailVerification,
   sendStalwartOwnerPropertyDecisionNotification,
@@ -22,6 +23,7 @@ import {
   detectVerificationMailEvent,
   extractOwnerEmailCandidates
 } from './src/utils/verificationNotifications.js';
+import { processAdminNewUserNotification } from './src/utils/adminNewUserNotification.js';
 let PAN_INDIA_ADMINISTRATIVE_HIERARCHY = {};
 let getIndiaStates = () => Object.keys(PAN_INDIA_ADMINISTRATIVE_HIERARCHY);
 let getIndiaDistricts = (stateName) => PAN_INDIA_ADMINISTRATIVE_HIERARCHY[stateName] || [];
@@ -4450,6 +4452,7 @@ app.post('/api/users', async (req, res) => {
       role: userData.role || existingPg.role || existingPgRaw.role || existing.role || 'USER',
       status: userData.status || userData.accountStatus || existingPg.account_status || existingPgRaw.status || existing.status || 'ACTIVE',
       accountStatus: userData.accountStatus || userData.status || existingPg.account_status || existingPgRaw.accountStatus || existing.accountStatus || 'ACTIVE',
+      createdAt: existingPgRaw.createdAt || existing.createdAt || userData.createdAt || nowIso,
       updatedAt: nowIso
     };
 
@@ -4467,6 +4470,8 @@ app.post('/api/users', async (req, res) => {
     removeLocalDeletedUser(uUid);
     if (fullPayload.email) removeLocalDeletedUser(fullPayload.email);
 
+    let isNewUserRow = false;
+    let postSaveRawData = existingPgRaw;
     try {
       const p1 = String.fromCharCode(36) + '1';
       const p2 = String.fromCharCode(36) + '2';
@@ -4493,8 +4498,9 @@ app.post('/api/users', async (req, res) => {
         "  role = COALESCE(NULLIF(EXCLUDED.role, ''), users.role), " +
         "  account_status = COALESCE(NULLIF(EXCLUDED.account_status, ''), users.account_status), " +
         "  raw_data = COALESCE(users.raw_data, '{}'::jsonb) || EXCLUDED.raw_data, " +
-        "  updated_at = NOW();";
-      await pgPool.query(queryText, [
+        "  updated_at = NOW() " +
+        "RETURNING (xmax = 0) AS is_new_user, raw_data;";
+      const pgSaveRes = await pgPool.query(queryText, [
         uUid,
         fullPayload.email,
         fullPayload.displayName,
@@ -4506,12 +4512,38 @@ app.post('/api/users', async (req, res) => {
         Boolean(fullPayload.emailVerified),
         JSON.stringify(fullPayload)
       ]);
+      const savedRow = pgSaveRes?.rows?.[0];
+      isNewUserRow = savedRow?.is_new_user === true;
+      postSaveRawData = { ...existingPgRaw, ...(savedRow?.raw_data || {}) };
     } catch (pgErr) {
       console.error('CRITICAL: PostgreSQL save user failed:', pgErr.message);
       return res.status(500).json({ success: false, error: 'Database save failed: ' + pgErr.message });
     }
 
-    return res.json({ success: true, uid: uUid, user: fullPayload });
+    let mailNotification = null;
+    try {
+      mailNotification = await processAdminNewUserNotification({
+        pgPool,
+        localUsersMap,
+        saveLocalUser,
+        uid: uUid,
+        isNewUser: isNewUserRow,
+        existingRawData: postSaveRawData,
+        mergedUser: fullPayload,
+        sendNotificationFn: ({ user }) => sendStalwartAdminNewUserNotification({ user })
+      });
+      if (mailNotification?.triggered) {
+        if (!mailNotification.ok) {
+          console.error('[EaseLand Account Mail] Admin alert dispatch failed:', uUid, mailNotification.error);
+        } else {
+          console.log('[EaseLand Account Mail] Admin alert sent for new account:', uUid);
+        }
+      }
+    } catch (mailErr) {
+      console.error('[EaseLand Account Mail] Unexpected notification error:', mailErr.message);
+    }
+
+    return res.json({ success: true, uid: uUid, user: fullPayload, mailNotification });
   } catch (err) {
     return res.status(500).json({ success: false, error: err.message });
   }

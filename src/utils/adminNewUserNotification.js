@@ -1,0 +1,288 @@
+/**
+ * Pure helper utilities for formatting newly created EaseLand member profiles
+ * and deciding when Admin should receive a "New Account Created" email alert
+ * without duplicate dispatches or missing signup details.
+ */
+
+export function inferUserAuthProvider(user = {}) {
+  const explicit = String(
+    user.authProvider ||
+    user.provider ||
+    user.signUpMethod ||
+    ''
+  ).trim();
+  if (explicit) return explicit;
+
+  const uid = String(user.uid || user.id || '').trim();
+  if (uid.startsWith('phone_')) return 'Mobile OTP';
+
+  const providerId = String(
+    user.providerId ||
+    (Array.isArray(user.providerData) && user.providerData[0]?.providerId) ||
+    ''
+  ).toLowerCase();
+
+  if (providerId.includes('google')) return 'Google OAuth';
+  if (providerId.includes('phone')) return 'Mobile OTP';
+  if (user.emailVerified === true && !String(user.phone || user.phoneNumber || '').trim()) {
+    return 'Google OAuth / Verified Email';
+  }
+  return 'Email & Password';
+}
+
+export function formatAccountCreatedTimestamp(rawTimestamp) {
+  const dateObj = rawTimestamp ? new Date(rawTimestamp) : new Date();
+  const validDate = Number.isNaN(dateObj.getTime()) ? new Date() : dateObj;
+  try {
+    const formatted = validDate.toLocaleString('en-IN', {
+      timeZone: 'Asia/Kolkata',
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true
+    });
+    return `${formatted} IST`;
+  } catch {
+    return validDate.toISOString();
+  }
+}
+
+export function formatUserAccountSummary(user = {}) {
+  const uid = String(user.uid || user.id || '').trim() || 'Unavailable';
+  const rawName = String(user.displayName || user.name || '').trim();
+  const displayName = rawName || 'EaseLand User';
+  const email = String(user.email || '').trim().toLowerCase();
+  const phone = String(user.phone || user.phoneNumber || user.mobile || '').trim();
+  const city = String(user.city || user.location || '').trim();
+  const role = String(user.role || 'USER').trim().toUpperCase();
+  const userType = String(user.userType || '').trim().toUpperCase();
+  const accountStatus = String(user.accountStatus || user.status || 'ACTIVE').trim().toUpperCase();
+  const emailVerified = Boolean(user.emailVerified);
+  const authProvider = inferUserAuthProvider(user);
+  const createdAtRaw = user.createdAt || user.created_at || user.updatedAt || '';
+  const createdAtLabel = formatAccountCreatedTimestamp(createdAtRaw);
+
+  const roleSummaryParts = [role];
+  if (userType && userType !== role) roleSummaryParts.push(userType);
+
+  return {
+    uid,
+    displayName,
+    hasCustomName: Boolean(rawName && rawName !== 'EaseLand User'),
+    email,
+    phone,
+    city,
+    role,
+    userType,
+    roleLabel: roleSummaryParts.join(' • '),
+    accountStatus,
+    emailVerified,
+    emailVerifiedLabel: email
+      ? (emailVerified ? 'Verified' : 'Pending Verification')
+      : 'Not Provided',
+    authProvider,
+    profileCompleted: user.profileCompleted,
+    createdAtRaw,
+    createdAtLabel
+  };
+}
+
+/**
+ * Mobile OTP login creates an initial `phone_<number>` stub with `profileCompleted: false`
+ * and empty name/email right before the user fills MandatoryProfileModal (Name, Email, City).
+ * Deferring briefly on that initial incomplete stub allows the Admin email to carry full details,
+ * while still supporting a fallback timer dispatch if the user abandons profile completion.
+ */
+export function shouldDeferNewUserAdminAlert(user = {}) {
+  if (!user || typeof user !== 'object') return false;
+  if (user.registrationPending === true) return true;
+
+  const summary = formatUserAccountSummary(user);
+  const isIncompleteMobileStub =
+    user.profileCompleted === false &&
+    !summary.email &&
+    !summary.hasCustomName;
+
+  return isIncompleteMobileStub;
+}
+
+/**
+ * Evaluates whether the current user save should trigger an Admin "New Account Created" email
+ * immediately (`SEND_NOW`), mark pending (`DEFER`), or skip (`NONE`).
+ */
+export function evaluateAdminNewUserNotification({
+  isNewUser = false,
+  incomingUser = {},
+  existingRawData = {}
+}) {
+  if (existingRawData && existingRawData.adminNewUserNotifiedAt) {
+    return 'NONE';
+  }
+
+  if (isNewUser) {
+    return shouldDeferNewUserAdminAlert(incomingUser) ? 'DEFER' : 'SEND_NOW';
+  }
+
+  if (
+    existingRawData &&
+    existingRawData.adminNewUserNotificationPending &&
+    !shouldDeferNewUserAdminAlert(incomingUser)
+  ) {
+    return 'SEND_NOW';
+  }
+
+  return 'NONE';
+}
+
+function hydrateUserFromPgRow(row, fallbackUser = {}) {
+  if (!row) return { ...fallbackUser };
+  const raw = row.raw_data || {};
+  return {
+    ...raw,
+    ...fallbackUser,
+    uid: row.uid || fallbackUser.uid,
+    id: row.uid || fallbackUser.id || fallbackUser.uid,
+    email: row.email ?? fallbackUser.email ?? raw.email ?? '',
+    displayName: row.display_name || fallbackUser.displayName || raw.displayName || raw.name || 'EaseLand User',
+    name: row.display_name || fallbackUser.name || raw.name || raw.displayName || 'EaseLand User',
+    phone: row.phone || fallbackUser.phone || raw.phone || raw.phoneNumber || '',
+    phoneNumber: row.phone || fallbackUser.phoneNumber || raw.phoneNumber || raw.phone || '',
+    city: row.city || fallbackUser.city || raw.city || raw.location || '',
+    location: row.location || row.city || fallbackUser.location || raw.location || '',
+    role: row.role || fallbackUser.role || raw.role || 'USER',
+    accountStatus: row.account_status || fallbackUser.accountStatus || raw.accountStatus || 'ACTIVE',
+    emailVerified: typeof row.email_verified === 'boolean' ? row.email_verified : Boolean(fallbackUser.emailVerified),
+    createdAt: row.created_at || fallbackUser.createdAt || raw.createdAt
+  };
+}
+
+export async function claimAndSendAdminNewUserNotification({
+  pgPool,
+  localUsersMap = null,
+  saveLocalUser = null,
+  uid,
+  fallbackUser = {},
+  sendNotificationFn,
+  nowIso = new Date().toISOString()
+}) {
+  if (!pgPool || !uid || typeof sendNotificationFn !== 'function') {
+    return { triggered: false, ok: false, reason: 'missing_dependencies' };
+  }
+
+  const p1 = String.fromCharCode(36) + '1';
+  const p2 = String.fromCharCode(36) + '2';
+
+  let claimedRow = null;
+  try {
+    const claimRes = await pgPool.query(
+      "UPDATE users " +
+      "SET raw_data = (COALESCE(raw_data, '{}'::jsonb) - 'adminNewUserNotificationPending') || jsonb_build_object('adminNewUserNotifiedAt', " + p2 + "::text), " +
+      "    updated_at = NOW() " +
+      "WHERE uid = " + p1 + " " +
+      "  AND COALESCE(raw_data->>'adminNewUserNotifiedAt', '') = '' " +
+      "RETURNING uid, email, display_name, phone, city, location, role, account_status, email_verified, raw_data, created_at;",
+      [uid, nowIso]
+    );
+    claimedRow = claimRes?.rows?.[0] || null;
+  } catch (err) {
+    return { triggered: false, ok: false, error: err?.message || 'Claim query failed' };
+  }
+
+  if (!claimedRow) {
+    return { triggered: false, ok: true, reason: 'already_notified' };
+  }
+
+  const hydratedUser = hydrateUserFromPgRow(claimedRow, fallbackUser);
+  if (localUsersMap && typeof saveLocalUser === 'function') {
+    try {
+      saveLocalUser({
+        ...hydratedUser,
+        adminNewUserNotifiedAt: nowIso
+      });
+    } catch { /* ignore local cache sync errors */ }
+  }
+
+  const mailRes = await sendNotificationFn({ user: hydratedUser });
+  return {
+    triggered: true,
+    ok: Boolean(mailRes?.ok),
+    error: mailRes?.ok ? null : (mailRes?.error || 'Dispatch failed')
+  };
+}
+
+/**
+ * Coordinates immediate or deferred Admin "New Account Created" email dispatch after `/api/users`
+ * commits to PostgreSQL, guaranteeing at-most-once delivery per account creation lifecycle.
+ */
+export async function processAdminNewUserNotification({
+  pgPool,
+  localUsersMap = null,
+  saveLocalUser = null,
+  uid,
+  isNewUser = false,
+  existingRawData = {},
+  mergedUser = {},
+  sendNotificationFn,
+  deferFallbackMs = 45000
+}) {
+  const decision = evaluateAdminNewUserNotification({
+    isNewUser,
+    incomingUser: mergedUser,
+    existingRawData
+  });
+
+  if (decision === 'NONE') {
+    return { triggered: false, decision, ok: true };
+  }
+
+  if (decision === 'DEFER') {
+    try {
+      const p1 = String.fromCharCode(36) + '1';
+      await pgPool.query(
+        "UPDATE users " +
+        "SET raw_data = COALESCE(raw_data, '{}'::jsonb) || jsonb_build_object('adminNewUserNotificationPending', true) " +
+        "WHERE uid = " + p1 + " " +
+        "  AND COALESCE(raw_data->>'adminNewUserNotifiedAt', '') = '';",
+        [uid]
+      );
+      if (typeof saveLocalUser === 'function') {
+        saveLocalUser({ ...mergedUser, adminNewUserNotificationPending: true });
+      }
+    } catch { /* non-fatal */ }
+
+    if (deferFallbackMs > 0) {
+      const timer = setTimeout(() => {
+        claimAndSendAdminNewUserNotification({
+          pgPool,
+          localUsersMap,
+          saveLocalUser,
+          uid,
+          fallbackUser: mergedUser,
+          sendNotificationFn
+        }).catch(() => {});
+      }, deferFallbackMs);
+      if (typeof timer?.unref === 'function') {
+        timer.unref();
+      }
+    }
+
+    return { triggered: false, deferred: true, decision, ok: true };
+  }
+
+  const sendResult = await claimAndSendAdminNewUserNotification({
+    pgPool,
+    localUsersMap,
+    saveLocalUser,
+    uid,
+    fallbackUser: mergedUser,
+    sendNotificationFn
+  });
+
+  return {
+    ...sendResult,
+    decision
+  };
+}
+

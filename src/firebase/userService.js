@@ -44,6 +44,36 @@ export function formatFirestoreError(error) {
   return error.message || 'A database service error occurred. Please try again.';
 }
 
+const pendingSignupDetailsMap = new Map();
+const PENDING_SIGNUP_TTL_MS = 60000;
+
+export function setPendingSignupDetails(email, details = {}) {
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  if (!cleanEmail) return;
+  pendingSignupDetailsMap.set(cleanEmail, {
+    ...details,
+    expiresAt: Date.now() + PENDING_SIGNUP_TTL_MS
+  });
+}
+
+export function getPendingSignupDetails(email) {
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  if (!cleanEmail) return null;
+  const entry = pendingSignupDetailsMap.get(cleanEmail);
+  if (!entry) return null;
+  if (Date.now() > entry.expiresAt) {
+    pendingSignupDetailsMap.delete(cleanEmail);
+    return null;
+  }
+  return entry;
+}
+
+export function clearPendingSignupDetails(email) {
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  if (!cleanEmail) return;
+  pendingSignupDetailsMap.delete(cleanEmail);
+}
+
 export async function fetchUserFromPostgres(uid) {
   try {
     if (!uid) return null;
@@ -62,10 +92,26 @@ export async function fetchUserFromPostgres(uid) {
 export async function syncUserToPostgres(userData) {
   try {
     if (!userData || (!userData.uid && !userData.id && !userData.email)) return null;
+    const pendingDetails = getPendingSignupDetails(userData.email);
+    const payload = pendingDetails
+      ? {
+          ...pendingDetails,
+          ...userData,
+          displayName: (userData.displayName && userData.displayName !== 'EaseLand User')
+            ? userData.displayName
+            : (pendingDetails.displayName || userData.displayName || 'EaseLand User'),
+          name: (userData.name && userData.name !== 'EaseLand User')
+            ? userData.name
+            : (pendingDetails.name || pendingDetails.displayName || userData.name || 'EaseLand User'),
+          phone: userData.phone || userData.phoneNumber || pendingDetails.phone || pendingDetails.phoneNumber || '',
+          phoneNumber: userData.phoneNumber || userData.phone || pendingDetails.phoneNumber || pendingDetails.phone || '',
+          authProvider: userData.authProvider || pendingDetails.authProvider || ''
+        }
+      : userData;
     const res = await fetch('/api/users', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(userData)
+      body: JSON.stringify(payload)
     });
     if (!res.ok) return null;
     const data = await res.json();
@@ -282,24 +328,46 @@ export async function createUserProfile(uid, data) {
       } catch (eRegWipe) {}
     }
 
+    const pendingDetails = getPendingSignupDetails(data.email);
+    const mergedData = pendingDetails
+      ? {
+          ...pendingDetails,
+          ...data,
+          displayName: (data.displayName && data.displayName !== 'EaseLand User')
+            ? data.displayName
+            : (pendingDetails.displayName || data.displayName || ''),
+          name: (data.name && data.name !== 'EaseLand User')
+            ? data.name
+            : (pendingDetails.name || pendingDetails.displayName || data.name || ''),
+          phone: data.phone || data.phoneNumber || pendingDetails.phone || pendingDetails.phoneNumber || '',
+          phoneNumber: data.phoneNumber || data.phone || pendingDetails.phoneNumber || pendingDetails.phone || '',
+          authProvider: data.authProvider || pendingDetails.authProvider || ''
+        }
+      : data;
     const userRef = doc(db, 'users', uid);
-    const cityVal = data.city || data.location || '';
-    const phoneVal = data.phone || data.phoneNumber || '';
+    const cityVal = mergedData.city || mergedData.location || '';
+    const phoneVal = mergedData.phone || mergedData.phoneNumber || '';
     const profile = {
       uid,
-      displayName: data.displayName || data.name || 'EaseLand User',
-      name: data.displayName || data.name || 'EaseLand User',
-      email: data.email || '',
+      displayName: mergedData.displayName || mergedData.name || 'EaseLand User',
+      name: mergedData.displayName || mergedData.name || 'EaseLand User',
+      email: mergedData.email || '',
       phone: phoneVal,
       phoneNumber: phoneVal,
       city: cityVal,
       location: cityVal,
-      role: 'USER',
+      role: mergedData.role || 'USER',
       status: 'ACTIVE',
       accountStatus: 'ACTIVE',
-      capabilities: ['CUSTOMER', 'OWNER'],
-      ownerVerificationState: 'NOT_VERIFIED',
+      capabilities: Array.isArray(mergedData.capabilities) && mergedData.capabilities.length > 0
+        ? mergedData.capabilities
+        : ['CUSTOMER', 'OWNER'],
+      ownerVerificationState: mergedData.ownerVerificationState || 'NOT_VERIFIED',
       postedListingsCount: 0,
+      ...(mergedData.authProvider ? { authProvider: mergedData.authProvider } : {}),
+      ...(mergedData.userType ? { userType: mergedData.userType } : {}),
+      ...(typeof mergedData.emailVerified === 'boolean' ? { emailVerified: mergedData.emailVerified } : {}),
+      ...(typeof mergedData.profileCompleted === 'boolean' ? { profileCompleted: mergedData.profileCompleted } : {}),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp()
     };

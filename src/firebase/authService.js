@@ -54,7 +54,7 @@ export function formatAuthError(error) {
 /**
  * Register a new user with Firebase Email/Password
  */
-export async function registerUser(email, password, displayName = '') {
+export async function registerUser(email, password, displayName = '', phone = '') {
   try {
     const userCredential = await createUserWithEmailAndPassword(auth, email, password);
     if (displayName && userCredential.user) {
@@ -62,10 +62,14 @@ export async function registerUser(email, password, displayName = '') {
     }
     if (userCredential?.user) {
       const u = userCredential.user;
+      const cleanPhone = String(phone || u.phoneNumber || '').trim();
       await createUserProfile(u.uid, {
         displayName: displayName || u.displayName || 'EaseLand User',
+        name: displayName || u.displayName || 'EaseLand User',
         email: u.email || email,
-        phone: u.phoneNumber || '',
+        phone: cleanPhone,
+        phoneNumber: cleanPhone,
+        emailVerified: Boolean(u.emailVerified),
         authProvider: 'Email/Password'
       });
     }

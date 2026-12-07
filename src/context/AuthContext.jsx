@@ -23,7 +23,9 @@ import {
   updateCommunicationPreferences,
   syncUserToPostgres,
   fetchUserFromPostgres,
-  checkAccountExists
+  checkAccountExists,
+  setPendingSignupDetails,
+  clearPendingSignupDetails
 } from '../firebase/userService.js';
 import {
   checkAndTriggerSecurityAlert,
@@ -633,71 +635,88 @@ export function AuthProvider({ children }) {
       return { success: false, error: 'An account already exists with this mobile number (+91 ' + phone + '). Please log in instead.' };
     }
 
-    let authResult = await apiRegisterUser(email, password, displayName);
-    
-    // Dev Fallback if Firebase API key is unconfigured, placeholder, or invalid in local dev
-    if (!authResult.success && (
-      authResult.error?.includes('api-key-not-valid') ||
-      authResult.error?.includes('invalid-api-key') ||
-      authResult.error?.includes('unconfigured') ||
-      !import.meta.env.VITE_FIREBASE_API_KEY ||
-      import.meta.env.VITE_FIREBASE_API_KEY === 'demo-api-key'
-    )) {
-      const mockUid = 'user_' + Date.now();
-      const mockUser = {
-        uid: mockUid,
-        email: email,
-        displayName: displayName || 'EaseLand User',
-        emailVerified: true
-      };
-      authResult = { success: true, user: mockUser };
-    }
+    const cleanDisplayName = String(displayName || '').trim() || 'EaseLand User';
+    const cleanPhone = String(phone || '').trim();
+    setPendingSignupDetails(email, {
+      displayName: cleanDisplayName,
+      name: cleanDisplayName,
+      phone: cleanPhone,
+      phoneNumber: cleanPhone,
+      authProvider: 'Email/Password'
+    });
 
-    if (!authResult.success) return authResult;
-
-    const userProfile = {
-      uid: authResult.user.uid,
-      displayName: displayName || 'EaseLand User',
-      name: displayName || 'EaseLand User',
-      email: email,
-      phone: phone || '',
-      phoneNumber: phone || '',
-      role: 'USER',
-      accountStatus: 'ACTIVE',
-      capabilities: ['CUSTOMER', 'OWNER'],
-      ownerVerificationState: 'NOT_VERIFIED'
-    };
-
-    // Create corresponding Firestore profile in users/{uid}
+    let authResult;
     try {
-      await createUserProfile(authResult.user.uid, userProfile);
-    } catch (e) {}
-
-    // Save to localStorage for instant offline / local availability across modules
-    try {
-      if (typeof window !== 'undefined') {
-        localStorage.setItem('easeland_user_profile_' + authResult.user.uid, JSON.stringify(userProfile));
-        const rawReg = localStorage.getItem('easeland_registered_users') || '[]';
-        const parsedReg = JSON.parse(rawReg);
-        const idx = parsedReg.findIndex(u => u && u.email && u.email.toLowerCase().trim() === email.toLowerCase().trim());
-        if (idx !== -1) {
-          parsedReg[idx] = { ...parsedReg[idx], ...userProfile };
-        } else {
-          parsedReg.push(userProfile);
-        }
-        localStorage.setItem('easeland_registered_users', JSON.stringify(parsedReg));
+      authResult = await apiRegisterUser(email, password, cleanDisplayName, cleanPhone);
+      
+      // Dev Fallback if Firebase API key is unconfigured, placeholder, or invalid in local dev
+      if (!authResult.success && (
+        authResult.error?.includes('api-key-not-valid') ||
+        authResult.error?.includes('invalid-api-key') ||
+        authResult.error?.includes('unconfigured') ||
+        !import.meta.env.VITE_FIREBASE_API_KEY ||
+        import.meta.env.VITE_FIREBASE_API_KEY === 'demo-api-key'
+      )) {
+        const mockUid = 'user_' + Date.now();
+        const mockUser = {
+          uid: mockUid,
+          email: email,
+          displayName: cleanDisplayName,
+          emailVerified: true
+        };
+        authResult = { success: true, user: mockUser };
       }
-    } catch (eLoc) {}
 
-    setUser(authResult.user);
-    setProfile(userProfile);
+      if (!authResult.success) return authResult;
 
-    // Send email verification
-    try {
-      await apiSendEmailVerification();
-    } catch (e) {}
+      const userProfile = {
+        uid: authResult.user.uid,
+        displayName: cleanDisplayName,
+        name: cleanDisplayName,
+        email: email,
+        phone: cleanPhone,
+        phoneNumber: cleanPhone,
+        role: 'USER',
+        accountStatus: 'ACTIVE',
+        capabilities: ['CUSTOMER', 'OWNER'],
+        ownerVerificationState: 'NOT_VERIFIED',
+        authProvider: 'Email/Password',
+        emailVerified: Boolean(authResult.user.emailVerified)
+      };
 
-    return { success: true, user: authResult.user };
+      // Create corresponding Firestore profile in users/{uid}
+      try {
+        await createUserProfile(authResult.user.uid, userProfile);
+      } catch (e) {}
+
+      // Save to localStorage for instant offline / local availability across modules
+      try {
+        if (typeof window !== 'undefined') {
+          localStorage.setItem('easeland_user_profile_' + authResult.user.uid, JSON.stringify(userProfile));
+          const rawReg = localStorage.getItem('easeland_registered_users') || '[]';
+          const parsedReg = JSON.parse(rawReg);
+          const idx = parsedReg.findIndex(u => u && u.email && u.email.toLowerCase().trim() === email.toLowerCase().trim());
+          if (idx !== -1) {
+            parsedReg[idx] = { ...parsedReg[idx], ...userProfile };
+          } else {
+            parsedReg.push(userProfile);
+          }
+          localStorage.setItem('easeland_registered_users', JSON.stringify(parsedReg));
+        }
+      } catch (eLoc) {}
+
+      setUser(authResult.user);
+      setProfile(userProfile);
+
+      // Send email verification
+      try {
+        await apiSendEmailVerification();
+      } catch (e) {}
+
+      return { success: true, user: authResult.user };
+    } finally {
+      clearPendingSignupDetails(email);
+    }
   };
 
   const loginUser = async (email, password) => {
@@ -1164,7 +1183,9 @@ export function AuthProvider({ children }) {
             email: result.user.email || existingStored.email || '',
             phone: result.user.phoneNumber || existingStored.phone || existingStored.phoneNumber || '',
             city: existingStored.city || existingStored.location || '',
-            location: existingStored.city || existingStored.location || ''
+            location: existingStored.city || existingStored.location || '',
+            authProvider: 'Google OAuth',
+            emailVerified: Boolean(result.user.emailVerified)
           });
           pRes = await getCurrentUserProfile(result.user.uid);
         } catch(e) {}
@@ -1372,8 +1393,11 @@ export function AuthProvider({ children }) {
         phone: updatedUserObj.phone || user.phone || user.phoneNumber || '',
         city: cleanCity,
         location: cleanCity,
+        userType: cleanUserType,
         role: updatedProfileObj.role || 'USER',
-        accountStatus: 'ACTIVE'
+        accountStatus: 'ACTIVE',
+        authProvider: updatedProfileObj.authProvider || user.authProvider || 'Mobile OTP',
+        profileCompleted: true
       });
     } catch (e) {}
 
