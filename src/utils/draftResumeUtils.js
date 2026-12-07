@@ -81,3 +81,58 @@ export function determineResumeStep(property) {
 
   return 8;
 }
+
+const EXPLICIT_NON_LIVE_STATUSES = new Set([
+  'CHANGES_REQUIRED',
+  'CHANGES_REQUESTED',
+  'REVISION_REQUESTED',
+  'REJECTED',
+  'DELETED',
+  'DELETED_BY_ADMIN',
+  'DRAFT',
+  'PENDING_VERIFICATION',
+  'UNDER_REVIEW',
+  'UNDER_AUDIT',
+  'SUBMITTED'
+]);
+
+/**
+ * Returns true if the listing status is explicitly non-live (e.g. CHANGES_REQUIRED, REJECTED, DRAFT, PENDING_VERIFICATION).
+ */
+export function isExplicitNonLiveListing(property) {
+  if (!property || typeof property !== 'object') return false;
+  const base = property.rawProperty || property;
+  const st = String(base.status || base.listingStatus || base.listing_status || property.status || property.listingStatus || '').trim().toUpperCase();
+  const lst = String(base.listingStatus || base.listing_status || property.listingStatus || '').trim().toUpperCase();
+  return EXPLICIT_NON_LIVE_STATUSES.has(st) || EXPLICIT_NON_LIVE_STATUSES.has(lst);
+}
+
+/**
+ * Determines whether a property being edited is an already-LIVE published listing
+ * (staging changes into pendingReauditData) vs a non-live/changes-required/draft listing.
+ */
+export function resolveIsAlreadyLiveProperty(property) {
+  if (!property || typeof property !== 'object') return false;
+  if (isExplicitNonLiveListing(property)) return false;
+
+  const base = property.rawProperty || property;
+  const st = String(base.status || base.listingStatus || base.listing_status || property.status || property.listingStatus || '').trim().toUpperCase();
+  const lst = String(base.listingStatus || base.listing_status || property.listingStatus || '').trim().toUpperCase();
+
+  return Boolean(
+    property.isAlreadyLive === true ||
+    base.isAlreadyLive === true ||
+    property.hasPendingEdits === true ||
+    base.hasPendingEdits === true ||
+    Boolean(property.reAuditStatus || base.reAuditStatus) ||
+    Boolean(property.pendingReauditData || base.pendingReauditData) ||
+    st === 'LIVE' ||
+    st === 'APPROVED' ||
+    st === 'APPROVED_LIVE' ||
+    lst === 'LIVE' ||
+    lst === 'APPROVED' ||
+    lst === 'APPROVED_LIVE' ||
+    (base.isPlatformVerified === true && base.isPublished === true) ||
+    (property.isPlatformVerified === true && property.isPublished === true)
+  );
+}

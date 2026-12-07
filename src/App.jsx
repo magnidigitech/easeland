@@ -365,12 +365,12 @@ export default function App() {
     let resolvedPage = pageName;
     let resolvedPropId = typeof propIdOrFilters === 'string' ? propIdOrFilters : null;
 
-    if (authUser && isProfileIncomplete && (resolvedPage === 'dashboard' || resolvedPage === 'post-property')) {
+    if (authUser && isProfileIncomplete && (resolvedPage === 'dashboard' || (resolvedPage === 'post-property' && !editingPropertyId && !propIdOrFilters))) {
       return;
     }
 
-    // Never allow navigating to post-property without complete profile details
-    if (resolvedPage === 'post-property' && !editingPropertyId) {
+    // Never allow navigating to post-property without complete profile details (except editing existing property)
+    if (resolvedPage === 'post-property' && !editingPropertyId && !propIdOrFilters) {
       if (!currentUser && !authLoading) {
         setAuthIntent('post-property');
         setIsAuthModalOpen(true);
@@ -823,14 +823,14 @@ export default function App() {
       return;
     }
 
-    if (authUser && isProfileIncomplete) {
-      return;
-    }
-
     // Editing existing property: NEVER block with profile criteria warning modal!
     if (targetPropId || targetPropObj) {
       setIsProfileWarningOpen(false);
-      changeActivePage('post-property');
+      changeActivePage('post-property', targetPropId);
+      return;
+    }
+
+    if (authUser && isProfileIncomplete) {
       return;
     }
 

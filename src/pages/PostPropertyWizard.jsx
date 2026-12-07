@@ -11,7 +11,7 @@ import PropertyMediaStep from '../components/PropertyMediaStep.jsx';
 import PropertyDocumentStep from '../components/PropertyDocumentStep.jsx';
 import PropertyBoundaryStep from '../components/PropertyBoundaryStep.jsx';
 import PropertyReviewStep from '../components/PropertyReviewStep.jsx';
-import { determineResumeStep } from '../utils/draftResumeUtils.js';
+import { determineResumeStep, resolveIsAlreadyLiveProperty } from '../utils/draftResumeUtils.js';
 
 export { determineResumeStep };
 
@@ -22,7 +22,17 @@ export default function PostPropertyWizard({ onComplete, onCancel, onGoToAccount
   const [propertyId, setPropertyId] = useState(null);
   const [referenceId, setReferenceId] = useState(null);
   const [modifiedSteps, setModifiedSteps] = useState(() => new Set());
-  const markStepModified = (stepNum) => setModifiedSteps(prev => new Set([...prev, stepNum]));
+  const hasUserInteractedRef = React.useRef(false);
+  const markStepModified = (stepNum) => {
+    hasUserInteractedRef.current = true;
+    setModifiedSteps(prev => new Set([...prev, stepNum]));
+  };
+  const navigateToStep = (targetStep) => {
+    hasUserInteractedRef.current = true;
+    setErrorMsg(null);
+    setFieldErrors({});
+    setStep(targetStep);
+  };
 
   // Resume Draft State
   const [draftsList, setDraftsList] = useState([]);
@@ -231,22 +241,30 @@ export default function PostPropertyWizard({ onComplete, onCancel, onGoToAccount
     const mediaList = Array.isArray(p.media) ? p.media : (Array.isArray(propCandidate.media) ? propCandidate.media : (Array.isArray(p.photos) ? p.photos : []));
     const photosList = Array.isArray(p.photos) ? p.photos : mediaList.filter(m => m.type === 'PHOTO');
 
-    const isLive = Boolean(
-      baseP.listingStatus === 'LIVE' ||
-      baseP.status === 'LIVE' ||
-      baseP.isPublished ||
-      baseP.isPlatformVerified ||
-      baseP.hasPendingEdits ||
-      Boolean(baseP.reAuditStatus) ||
-      Boolean(baseP.pendingReauditData) ||
-      propCandidate.isAlreadyLive ||
-      propCandidate.hasPendingEdits ||
-      Boolean(propCandidate.reAuditStatus) ||
-      Boolean(propCandidate.pendingReauditData)
-    );
+    const isLive = resolveIsAlreadyLiveProperty({
+      ...baseP,
+      ...propCandidate,
+      status: baseP.status || baseP.listingStatus || propCandidate.status,
+      listingStatus: baseP.listingStatus || baseP.status || propCandidate.listingStatus
+    });
+
+    const resolvedListingStatus = baseP.listingStatus || baseP.status || propCandidate.listingStatus || propCandidate.status || 'DRAFT';
+    const resolvedAdminFeedback = String(
+      baseP.ownerFacingNotes ||
+      baseP.adminFeedback ||
+      baseP.verificationNotes ||
+      baseP.rejectionReason ||
+      propCandidate.adminNote ||
+      propCandidate.ownerFacingNotes ||
+      propCandidate.adminFeedback ||
+      ''
+    ).trim();
 
     setFormData({
       isAlreadyLive: isLive,
+      listingStatus: resolvedListingStatus,
+      reAuditStatus: baseP.reAuditStatus || propCandidate.reAuditStatus || null,
+      adminFeedback: resolvedAdminFeedback,
       title: p.title || propCandidate.title || '',
       category: p.category || propCandidate.category || 'Open Plot Ventures',
       propertyType: resolvedPropType,
@@ -293,11 +311,13 @@ export default function PostPropertyWizard({ onComplete, onCancel, onGoToAccount
       setModifiedSteps(new Set(existingSteps));
     }
 
-    const targetStep = overrideStep !== null && overrideStep !== undefined
-      ? Number(overrideStep)
-      : determineResumeStep(propCandidate);
-    const clampedStep = Math.min(Math.max(Number(targetStep) || 1, 1), 8);
-    setStep(clampedStep);
+    if (overrideStep !== -1) {
+      const targetStep = overrideStep !== null && overrideStep !== undefined
+        ? Number(overrideStep)
+        : determineResumeStep(propCandidate);
+      const clampedStep = Math.min(Math.max(Number(targetStep) || 1, 1), 8);
+      setStep(clampedStep);
+    }
     setShowResumeModal(false);
   };
 
@@ -343,6 +363,9 @@ export default function PostPropertyWizard({ onComplete, onCancel, onGoToAccount
       }
 
       if (resumePropertyId || cachedProp) {
+        let isMounted = true;
+        hasUserInteractedRef.current = false;
+
         const loadTargetProperty = async () => {
           let foundProp = null;
 
@@ -353,12 +376,25 @@ export default function PostPropertyWizard({ onComplete, onCancel, onGoToAccount
           }
 
           // 2. Fetch latest from getPropertyById if resumePropertyId is present
+          //    Never hijack user's active step or overwrite edits if cachedProp was already applied & user interacted.
           if (resumePropertyId) {
             try {
               const res = await getPropertyById(resumePropertyId, user.uid, false, user.email);
+              if (!isMounted) return;
               if (res.success && res.property) {
-                foundProp = res.property;
-                applyPropertyToForm(res.property);
+                if (!foundProp) {
+                  foundProp = res.property;
+                  applyPropertyToForm(res.property);
+                } else if (!hasUserInteractedRef.current) {
+                  foundProp = res.property;
+                  applyPropertyToForm(res.property, -1);
+                } else {
+                  setFormData(prev => ({
+                    ...prev,
+                    documents: (Array.isArray(prev.documents) && prev.documents.length > 0) ? prev.documents : (res.property.documents || []),
+                    media: (Array.isArray(prev.media) && prev.media.length > 0) ? prev.media : (res.property.media || [])
+                  }));
+                }
                 return;
               }
             } catch (e) {}
@@ -368,6 +404,7 @@ export default function PostPropertyWizard({ onComplete, onCancel, onGoToAccount
           if (!foundProp && resumePropertyId) {
             try {
               const dRes = await getOwnerDrafts(user.uid);
+              if (!isMounted) return;
               if (dRes.success && Array.isArray(dRes.drafts)) {
                 const targetStr = String(resumePropertyId).toLowerCase().trim();
                 const match = dRes.drafts.find(d => {
@@ -391,6 +428,7 @@ export default function PostPropertyWizard({ onComplete, onCancel, onGoToAccount
           if (!foundProp && resumePropertyId) {
             try {
               const { mockApi } = await import('../services/mockApi.js');
+              if (!isMounted) return;
               const targetStr = String(resumePropertyId).toLowerCase().trim();
               const allProps = mockApi.getProperties();
               const match = allProps.find(p => {
@@ -409,6 +447,9 @@ export default function PostPropertyWizard({ onComplete, onCancel, onGoToAccount
         };
 
         loadTargetProperty();
+        return () => {
+          isMounted = false;
+        };
       } else {
         getOwnerDrafts(user.uid).then(res => {
           if (res.success && res.drafts.length > 0) {
@@ -742,6 +783,7 @@ export default function PostPropertyWizard({ onComplete, onCancel, onGoToAccount
   };
 
   const handleNextStep = async () => {
+    hasUserInteractedRef.current = true;
     if (!validateCurrentStep()) return;
     const next = Math.min(step + 1, 8);
     await handleSaveDraft(next);
@@ -749,6 +791,7 @@ export default function PostPropertyWizard({ onComplete, onCancel, onGoToAccount
   };
 
   const handlePrevStep = () => {
+    hasUserInteractedRef.current = true;
     setErrorMsg(null);
     setFieldErrors({});
     setStep(prev => Math.max(prev - 1, 1));
@@ -884,11 +927,7 @@ export default function PostPropertyWizard({ onComplete, onCancel, onGoToAccount
             <button
               key={s.num}
               type="button"
-              onClick={() => {
-                setErrorMsg(null);
-                setFieldErrors({});
-                setStep(s.num);
-              }}
+              onClick={() => navigateToStep(s.num)}
               className={`px-2.5 py-1 text-[11px] font-extrabold rounded-lg transition-all cursor-pointer ${
                 step === s.num
                   ? 'bg-brand-navy text-brand-yellow shadow-sm ring-2 ring-brand-yellow/50'
@@ -931,11 +970,7 @@ export default function PostPropertyWizard({ onComplete, onCancel, onGoToAccount
               <button
                 key={s.num}
                 type="button"
-                onClick={() => {
-                  setErrorMsg(null);
-                  setFieldErrors({});
-                  setStep(s.num);
-                }}
+                onClick={() => navigateToStep(s.num)}
                 className={`px-3 py-1.5 text-xs font-black rounded-xl transition-all cursor-pointer whitespace-nowrap shrink-0 ${
                   step === s.num
                     ? 'bg-brand-navy text-brand-yellow shadow-sm ring-2 ring-brand-yellow/50 scale-[1.02]'
@@ -958,6 +993,39 @@ export default function PostPropertyWizard({ onComplete, onCancel, onGoToAccount
             style={{ width: `${(step / 8) * 100}%` }}
           ></div>
         </div>
+
+        {/* ADMIN REQUESTED CHANGES / REVIEW FEEDBACK BANNER */}
+        {(formData.listingStatus === 'CHANGES_REQUIRED' ||
+          formData.listingStatus === 'CHANGES_REQUESTED' ||
+          formData.listingStatus === 'REJECTED' ||
+          formData.reAuditStatus === 'EDITS_REJECTED') && (
+          <div className="mt-4 p-4 rounded-2xl border-2 border-amber-300 bg-amber-50 text-amber-950 space-y-1.5 shadow-sm">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <span className="text-xs font-black uppercase tracking-wider text-amber-900 flex items-center gap-1.5">
+                <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+                <span>
+                  {formData.listingStatus === 'REJECTED'
+                    ? 'Admin Review Feedback (Rejected Listing)'
+                    : formData.reAuditStatus === 'EDITS_REJECTED'
+                    ? 'Admin Re-Audit Feedback (Proposed Edits Declined)'
+                    : 'Action Required — Admin Requested Changes'}
+                </span>
+              </span>
+              {step !== 8 && (
+                <button
+                  type="button"
+                  onClick={() => navigateToStep(8)}
+                  className="text-[11px] font-black text-amber-900 underline hover:text-amber-950 cursor-pointer"
+                >
+                  Go to Review &amp; Resubmit →
+                </button>
+              )}
+            </div>
+            <p className="text-xs font-semibold text-amber-900 leading-relaxed">
+              {formData.adminFeedback || 'Please review your listing details, documents, or boundary and resubmit for verification.'}
+            </p>
+          </div>
+        )}
       </div>
 
       {/* PROFILE CRITERIA BLOCKING SCREEN / WIZARD STEP CONTAINER */}
@@ -1846,7 +1914,7 @@ export default function PostPropertyWizard({ onComplete, onCancel, onGoToAccount
             ownerId={user?.uid}
             formData={{ ...formData, modifiedSteps: Array.from(modifiedSteps) }}
             referenceId={referenceId}
-            onNavigateStep={(targetStep) => setStep(targetStep)}
+            onNavigateStep={(targetStep) => navigateToStep(targetStep)}
             onSubmissionComplete={() => {
               if (onComplete) onComplete();
             }}

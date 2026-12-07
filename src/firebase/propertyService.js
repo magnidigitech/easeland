@@ -17,6 +17,7 @@ import { db } from './config.js';
 import { ListingStatus, VerificationStatus, BoundaryStatus, MediaStatus } from './schema.js';
 import { formatFirestoreError } from './userService.js';
 import { mockApi } from '../services/mockApi.js';
+import { resolveIsAlreadyLiveProperty } from '../utils/draftResumeUtils.js';
 
 /**
  * Helper to sync property payload to PostgreSQL database (/api/properties)
@@ -1416,22 +1417,13 @@ export async function savePropertyDraftStep(propertyId, ownerId, stepData, lastS
       ...permittedUpdates
     } = stepData;
 
-    // Check if the property is already LIVE / VERIFIED
-    let isAlreadyLive = Boolean(
-      stepData.isAlreadyLive ||
-      currentData.isAlreadyLive ||
-      currentData.hasPendingEdits ||
-      Boolean(currentData.reAuditStatus) ||
-      Boolean(currentData.pendingReauditData) ||
-      currentData.listingStatus === ListingStatus.LIVE ||
-      currentData.status === ListingStatus.LIVE ||
-      currentData.listingStatus === 'LIVE' ||
-      currentData.status === 'LIVE' ||
-      currentData.status === 'APPROVED' ||
-      currentData.listingStatus === 'APPROVED' ||
-      currentData.isPlatformVerified ||
-      currentData.isPublished
-    );
+    // Check if the property is already LIVE / VERIFIED (never misclassify CHANGES_REQUIRED / REJECTED / DRAFT)
+    const isAlreadyLive = resolveIsAlreadyLiveProperty({
+      ...currentData,
+      ...stepData,
+      status: currentData.status || currentData.listingStatus || stepData.listingStatus,
+      listingStatus: currentData.listingStatus || currentData.status || stepData.listingStatus
+    });
 
     if (isAlreadyLive) {
       // The property is already LIVE on the marketplace.
@@ -1509,6 +1501,8 @@ export async function savePropertyDraftStep(propertyId, ownerId, stepData, lastS
     }
     const derived = computeDerivedPropertyFields(merged);
 
+    const nonLiveStatus = currentData.listingStatus || currentData.status || merged.listingStatus || ListingStatus.DRAFT;
+
     const publicPayload = {
       ...permittedUpdates,
       ...derived,
@@ -1516,8 +1510,12 @@ export async function savePropertyDraftStep(propertyId, ownerId, stepData, lastS
       id: propertyId,
       ownerId: ownerId || merged.ownerId,
       lastStep,
-      listingStatus: merged.listingStatus || ListingStatus.DRAFT,
-      status: merged.listingStatus || ListingStatus.DRAFT,
+      listingStatus: nonLiveStatus,
+      status: nonLiveStatus,
+      hasPendingEdits: false,
+      pendingReauditData: null,
+      reAuditStatus: null,
+      isAlreadyLive: false,
       updatedAt: new Date().toISOString()
     };
 
