@@ -6,7 +6,8 @@ import { fileURLToPath } from 'node:url';
 import {
   getPropertyAliasKeys,
   mergeAuthoritativeProperty,
-  shouldIncludeInVerificationQueue
+  shouldIncludeInVerificationQueue,
+  resolveOwnerDashboardDisplayState
 } from '../utils/verificationQueueFilter.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -148,5 +149,45 @@ test('AdminPortal, verificationService, and server.js use shared authoritative q
   assert.match(verSvcSrc, /mergeAuthoritativeProperty/);
   assert.match(verSvcSrc, /shouldIncludeInVerificationQueue/);
   assert.match(serverSrc, /EDITS_REJECTED/);
+});
+
+test('resolveOwnerDashboardDisplayState: CHANGES_REQUIRED overrides stale hasPendingEdits / reAuditStatus while LIVE re-audit stays Live', () => {
+  const changesWithStaleFlags = resolveOwnerDashboardDisplayState({
+    id: '13533',
+    listingStatus: 'CHANGES_REQUIRED',
+    status: 'CHANGES_REQUIRED',
+    isPublished: true,
+    isPlatformVerified: true,
+    hasPendingEdits: true,
+    reAuditStatus: 'PENDING_VERIFICATION',
+    pendingReauditData: { title: 'AGRI' }
+  });
+  assert.equal(changesWithStaleFlags.status, 'CHANGES_REQUIRED');
+  assert.equal(changesWithStaleFlags.isUnderAudit, false);
+  assert.equal(changesWithStaleFlags.isReAuditPending, false);
+  assert.equal(changesWithStaleFlags.isPublished, false);
+  assert.equal(changesWithStaleFlags.isPlatformVerified, false);
+  assert.equal(changesWithStaleFlags.hasPendingEdits, false);
+
+  const liveReAudit = resolveOwnerDashboardDisplayState({
+    id: '2001',
+    listingStatus: 'LIVE',
+    status: 'LIVE',
+    isPublished: true,
+    isPlatformVerified: true,
+    hasPendingEdits: true,
+    reAuditStatus: 'PENDING_VERIFICATION'
+  });
+  assert.equal(liveReAudit.status, 'LIVE');
+  assert.equal(liveReAudit.isReAuditPending, true);
+  assert.equal(liveReAudit.isUnderAudit, false);
+
+  const initialPending = resolveOwnerDashboardDisplayState({
+    id: '2002',
+    listingStatus: 'PENDING_VERIFICATION'
+  });
+  assert.equal(initialPending.status, 'PENDING_VERIFICATION');
+  assert.equal(initialPending.isUnderAudit, true);
+  assert.equal(initialPending.isPlatformVerified, false);
 });
 

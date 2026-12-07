@@ -159,3 +159,163 @@ export function shouldIncludeInVerificationQueue(p, submittedIds = []) {
   );
 }
 
+/**
+ * Resolves canonical owner-dashboard status & verification display flags.
+ * Prevents stale re-audit flags or local/Firestore caches from masking
+ * CHANGES_REQUIRED, REJECTED, or DRAFT listings as Under Audit / Re-Audit Pending.
+ */
+export function resolveOwnerDashboardDisplayState(p = {}) {
+  if (!p || typeof p !== 'object') {
+    return {
+      status: 'DRAFT',
+      isAdminDeleted: false,
+      isReAuditPending: false,
+      isEditsRejected: false,
+      isUnderAudit: false,
+      isPlatformVerified: false,
+      isPublished: false,
+      hasPendingEdits: false,
+      reAuditStatus: null
+    };
+  }
+
+  const rawProp = p.rawProperty || p;
+  const propSt = upper(p.status || p.listingStatus || p.listing_status);
+  const propLst = upper(p.listingStatus || p.listing_status);
+  const reAudit = upper(p.reAuditStatus || rawProp.reAuditStatus);
+
+  const isAdminDeleted = Boolean(
+    p.deletedByAdmin === true ||
+    propSt === 'DELETED_BY_ADMIN' ||
+    propLst === 'DELETED_BY_ADMIN'
+  );
+  if (isAdminDeleted) {
+    return {
+      status: 'DELETED_BY_ADMIN',
+      isAdminDeleted: true,
+      isReAuditPending: false,
+      isEditsRejected: false,
+      isUnderAudit: false,
+      isPlatformVerified: false,
+      isPublished: false,
+      hasPendingEdits: false,
+      reAuditStatus: null
+    };
+  }
+
+  if (
+    propSt === 'CHANGES_REQUIRED' ||
+    propSt === 'CHANGES_REQUESTED' ||
+    propSt === 'REVISION_REQUESTED' ||
+    propLst === 'CHANGES_REQUIRED' ||
+    propLst === 'CHANGES_REQUESTED' ||
+    propLst === 'REVISION_REQUESTED'
+  ) {
+    return {
+      status: 'CHANGES_REQUIRED',
+      isAdminDeleted: false,
+      isReAuditPending: false,
+      isEditsRejected: false,
+      isUnderAudit: false,
+      isPlatformVerified: false,
+      isPublished: false,
+      hasPendingEdits: false,
+      reAuditStatus: null
+    };
+  }
+
+  if (propSt === 'REJECTED' || propLst === 'REJECTED') {
+    return {
+      status: 'REJECTED',
+      isAdminDeleted: false,
+      isReAuditPending: false,
+      isEditsRejected: false,
+      isUnderAudit: false,
+      isPlatformVerified: false,
+      isPublished: false,
+      hasPendingEdits: false,
+      reAuditStatus: null
+    };
+  }
+
+  if (propSt === 'DRAFT' || propLst === 'DRAFT') {
+    return {
+      status: 'DRAFT',
+      isAdminDeleted: false,
+      isReAuditPending: false,
+      isEditsRejected: false,
+      isUnderAudit: false,
+      isPlatformVerified: false,
+      isPublished: false,
+      hasPendingEdits: false,
+      reAuditStatus: null
+    };
+  }
+
+  if (['UNAVAILABLE', 'SOLD', 'RENTED', 'ARCHIVED'].includes(propSt)) {
+    return {
+      status: propSt,
+      isAdminDeleted: false,
+      isReAuditPending: false,
+      isEditsRejected: false,
+      isUnderAudit: false,
+      isPlatformVerified: Boolean(p.isPlatformVerified),
+      isPublished: Boolean(p.isPublished),
+      hasPendingEdits: false,
+      reAuditStatus: p.reAuditStatus || rawProp.reAuditStatus || null
+    };
+  }
+
+  const hasPendingFlags = Boolean(
+    p.hasPendingEdits === true ||
+    rawProp.hasPendingEdits === true ||
+    p.pendingReauditData ||
+    rawProp.pendingReauditData
+  );
+  const isPendingReAuditState = hasPendingFlags && (
+    reAudit === 'PENDING_VERIFICATION' ||
+    reAudit === 'UNDER_REVIEW' ||
+    reAudit === 'PENDING'
+  );
+
+  const isLiveProp = Boolean(
+    propSt === 'LIVE' || propLst === 'LIVE' ||
+    propSt === 'APPROVED' || propLst === 'APPROVED' ||
+    propSt === 'APPROVED_LIVE' || propLst === 'APPROVED_LIVE' ||
+    (p.isPlatformVerified === true && p.isPublished === true)
+  );
+
+  if (isLiveProp) {
+    return {
+      status: 'LIVE',
+      isAdminDeleted: false,
+      isReAuditPending: isPendingReAuditState,
+      isEditsRejected: reAudit === 'EDITS_REJECTED',
+      isUnderAudit: false,
+      isPlatformVerified: true,
+      isPublished: true,
+      hasPendingEdits: isPendingReAuditState || (hasPendingFlags && reAudit === 'DRAFT'),
+      reAuditStatus: p.reAuditStatus || rawProp.reAuditStatus || null
+    };
+  }
+
+  const isPendingInitial = Boolean(
+    PENDING_AUDIT_STATUSES.has(propSt) ||
+    PENDING_AUDIT_STATUSES.has(propLst) ||
+    propSt === 'PENDING' ||
+    propLst === 'PENDING'
+  );
+
+  return {
+    status: isPendingInitial ? 'PENDING_VERIFICATION' : (p.status || p.listingStatus || 'DRAFT'),
+    isAdminDeleted: false,
+    isReAuditPending: false,
+    isEditsRejected: false,
+    isUnderAudit: isPendingInitial,
+    isPlatformVerified: false,
+    isPublished: false,
+    hasPendingEdits: false,
+    reAuditStatus: null
+  };
+}
+

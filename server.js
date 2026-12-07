@@ -684,15 +684,15 @@ function saveLocalProperty(p, existingOverride = null) {
       verifiedBy: isAdminAction ? (p.verifiedBy || existing.verifiedBy || null) : null,
       isOwnerDraftEdit: isAdminAction ? false : Boolean(p.isOwnerDraftEdit ?? existing.isOwnerDraftEdit),
       isOwnerSubmission: isAdminAction ? false : Boolean(p.isOwnerSubmission ?? existing.isOwnerSubmission),
-      hasPendingEdits: (isAdminAction && (p.hasPendingEdits === false || p.isAdminApproval || finalStatus === 'CHANGES_REQUIRED' || finalStatus === 'REJECTED'))
+      hasPendingEdits: (isAdminAction || finalStatus !== 'LIVE')
         ? false
-        : (isExplicitOwnerSubmission ? true : (p.hasPendingEdits ?? existing.hasPendingEdits ?? false)),
-      pendingReauditData: (isAdminAction && (p.hasPendingEdits === false || p.isAdminApproval || finalStatus === 'CHANGES_REQUIRED' || finalStatus === 'REJECTED'))
+        : Boolean(p.hasPendingEdits ?? existing.hasPendingEdits ?? false),
+      pendingReauditData: (isAdminAction || finalStatus !== 'LIVE')
         ? null
         : (p.pendingReauditData ?? existing.pendingReauditData ?? null),
-      reAuditStatus: (isAdminAction && (p.hasPendingEdits === false || p.isAdminApproval || finalStatus === 'CHANGES_REQUIRED' || finalStatus === 'REJECTED'))
+      reAuditStatus: (isAdminAction || finalStatus !== 'LIVE')
         ? (String(p.reAuditStatus || '').toUpperCase() === 'EDITS_REJECTED' ? 'EDITS_REJECTED' : null)
-        : (isExplicitOwnerSubmission ? (p.reAuditStatus || 'PENDING_VERIFICATION') : (p.reAuditStatus ?? existing.reAuditStatus ?? null)),
+        : (p.reAuditStatus ?? existing.reAuditStatus ?? null),
       location: p.location || existing.location || null,
       boundary: p.boundary || p.ownerSubmittedBoundary || existing.boundary || existing.ownerSubmittedBoundary || null,
       ownerSubmittedBoundary: p.ownerSubmittedBoundary || p.boundary || existing.ownerSubmittedBoundary || existing.boundary || null,
@@ -1778,8 +1778,10 @@ app.get('/api/properties', async (req, res) => {
       pgProperties = result.rows.map(row => {
         const raw = row.raw_data || {};
         const listingStatus = row.listing_status || raw.listing_status || raw.listingStatus || 'DRAFT';
+        const listingStatusUpper = String(listingStatus).toUpperCase();
         const isPublished = row.is_published !== null && row.is_published !== undefined ? Boolean(row.is_published) : Boolean(raw.is_published || raw.isPublished);
-        const isAdminDeleted = listingStatus === 'DELETED_BY_ADMIN' || raw.status === 'DELETED_BY_ADMIN' || raw.deletedByAdmin === true;
+        const isAdminDeleted = listingStatusUpper === 'DELETED_BY_ADMIN' || String(raw.status || '').toUpperCase() === 'DELETED_BY_ADMIN' || raw.deletedByAdmin === true;
+        const isNonLiveRow = !isAdminDeleted && listingStatusUpper !== 'LIVE' && listingStatusUpper !== 'APPROVED' && listingStatusUpper !== 'APPROVED_LIVE';
 
         return {
           ...raw,
@@ -1798,12 +1800,16 @@ app.get('/api/properties', async (req, res) => {
           media: (Array.isArray(row.media) && row.media.length > 0) ? row.media : (raw.media || []),
           listing_status: isAdminDeleted ? 'DELETED_BY_ADMIN' : listingStatus,
           listingStatus: isAdminDeleted ? 'DELETED_BY_ADMIN' : listingStatus,
-          status: isAdminDeleted ? 'DELETED_BY_ADMIN' : (raw.status || listingStatus),
+          status: isAdminDeleted ? 'DELETED_BY_ADMIN' : (isNonLiveRow ? listingStatus : (raw.status || listingStatus)),
           deletedByAdmin: Boolean(isAdminDeleted),
           isDeleted: Boolean(isAdminDeleted || raw.isDeleted),
-          is_published: isAdminDeleted ? false : isPublished,
-          isPublished: isAdminDeleted ? false : isPublished,
-          adminFeedback: isAdminDeleted ? 'Notification: Deleted by Admin' : (raw.adminFeedback || raw.verificationNotes || raw.adminNotes)
+          is_published: (isAdminDeleted || isNonLiveRow) ? false : isPublished,
+          isPublished: (isAdminDeleted || isNonLiveRow) ? false : isPublished,
+          isPlatformVerified: (isAdminDeleted || isNonLiveRow) ? false : Boolean(raw.isPlatformVerified),
+          hasPendingEdits: (isAdminDeleted || isNonLiveRow) ? false : Boolean(raw.hasPendingEdits),
+          pendingReauditData: (isAdminDeleted || isNonLiveRow) ? null : (raw.pendingReauditData || null),
+          reAuditStatus: (isAdminDeleted || isNonLiveRow) ? null : (raw.reAuditStatus || null),
+          adminFeedback: isAdminDeleted ? 'Notification: Deleted by Admin' : (raw.adminFeedback || raw.ownerFacingNotes || raw.verificationNotes || raw.adminNotes)
         };
       }).filter(Boolean);
 

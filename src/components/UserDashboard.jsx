@@ -1,6 +1,11 @@
 import React, { useState, useEffect } from 'react';
 import { getCategoryBadgeLabel, getFirstUploadedImage, getCategoryFallbackImage } from '../utils/categoryUtils.js';
 import {
+  getPropertyAliasKeys,
+  mergeAuthoritativeProperty,
+  resolveOwnerDashboardDisplayState
+} from '../utils/verificationQueueFilter.js';
+import {
   LayoutDashboard,
   Building2,
   ShieldCheck,
@@ -493,9 +498,13 @@ export default function UserDashboard({
   const currentUserId = String(user?.uid || user?.id || '').toLowerCase().trim();
   const currentUserEmail = (user?.email || '').toLowerCase().trim();
 
+  const pgSourceSet = new Set(myPropertiesList);
   const combinedPropsMap = new Map();
-  [...myPropertiesList, ...fbOwnerProperties].forEach(p => {
+  const aliasToMapKey = new Map();
+  // Seed Firestore/local fallback first, then overlay PostgreSQL LAST so DB state always wins
+  [...fbOwnerProperties, ...myPropertiesList].forEach(p => {
     if (!p) return;
+    const isFromPostgres = pgSourceSet.has(p);
     const pOwnerId = String(p.ownerId || p.owner?.id || p.userId || p.uid || p.submittedBy || p.createdBy || '').toLowerCase().trim();
     const pOwnerEmail = (p.ownerPrivateEmail || p.ownerPublicEmail || p.owner?.email || p.email || p.userEmail || '').toLowerCase().trim();
 
@@ -565,8 +574,9 @@ export default function UserDashboard({
     const isAdminDeleted = isRecordedAdminDeleted;
 
     if (pId || normTitle) {
-      let existingKey = pId;
-      let existing = combinedPropsMap.get(pId);
+      const aliases = getPropertyAliasKeys(p);
+      let existingKey = aliases.map(a => aliasToMapKey.get(a)).find(Boolean) || pId;
+      let existing = combinedPropsMap.get(existingKey);
 
       if (!existing && normTitle) {
         for (const [k, v] of combinedPropsMap.entries()) {
@@ -586,7 +596,7 @@ export default function UserDashboard({
       );
 
       if (isAdminDeleted || existingIsAdminDeleted) {
-        combinedPropsMap.set(existingKey || pId, {
+        const delObj = {
           ...existing,
           ...p,
           id: existing.id || p.id || p.propertyId,
@@ -598,55 +608,53 @@ export default function UserDashboard({
           isDeleted: true,
           isPlatformVerified: false,
           isPublished: false,
+          hasPendingEdits: false,
+          pendingReauditData: null,
+          reAuditStatus: null,
           adminFeedback: 'Notification: Deleted by Admin. This listing was removed from the marketplace by an EaseLand Admin Auditor.',
           adminNotes: 'Deleted by Admin',
           verificationNotes: 'Deleted by Admin'
-        });
+        };
+        combinedPropsMap.set(existingKey || pId, delObj);
+        aliases.forEach(a => aliasToMapKey.set(a, existingKey || pId));
         return;
       }
 
-      const isLive = Boolean(
-        p.listingStatus === 'LIVE' || p.status === 'LIVE' || p.listing_status === 'LIVE' ||
-        existing.listingStatus === 'LIVE' || existing.status === 'LIVE' || existing.listing_status === 'LIVE' ||
-        p.status === 'APPROVED_LIVE' || p.status === 'APPROVED' || p.listingStatus === 'APPROVED' ||
-        p.isPlatformVerified === true || p.isPublished === true ||
-        p.verificationStatus === 'Platform Verified' || p.verificationStatus === 'PLATFORM VERIFIED' ||
-        p.verificationStatus === 'Approved' || p.verificationStatus === 'VERIFIED'
-      );
-
-      const isPending = !isLive && (pSt === 'PENDING_VERIFICATION' || pLst === 'PENDING_VERIFICATION' || pSt === 'UNDER_REVIEW' || pLst === 'UNDER_REVIEW');
-
-      const statusResolved = isLive
-        ? 'LIVE'
-        : isPending
-        ? 'PENDING_VERIFICATION'
-        : (p.listingStatus === 'REJECTED' || p.status === 'REJECTED')
-        ? 'REJECTED'
-        : (p.listingStatus === 'CHANGES_REQUIRED' || p.status === 'CHANGES_REQUIRED')
-        ? 'CHANGES_REQUIRED'
-        : (p.listingStatus || existing.listingStatus || p.status || existing.status || 'DRAFT');
-
       const noteCandidate = p.verificationNotes || p.ownerFacingNotes || p.adminNotes || p.adminFeedback || p.rejectionReason || p.notes || p.auditorNotes || p.feedback || existing.verificationNotes || existing.ownerFacingNotes || existing.adminNotes || existing.adminFeedback;
+      const mergedRaw = isFromPostgres
+        ? mergeAuthoritativeProperty(existing, p)
+        : {
+            ...existing,
+            ...p,
+            id: existing.id || p.id || p.propertyId,
+            propertyId: existing.propertyId || p.propertyId || p.id
+          };
 
-      combinedPropsMap.set(existingKey || pId, {
-        ...existing,
-        ...p,
-        id: existing.id || p.id || p.propertyId,
-        propertyId: existing.propertyId || p.propertyId || p.id,
-        listingStatus: statusResolved,
-        status: statusResolved,
-        verificationStatus: isLive ? 'Platform Verified' : (p.verificationStatus || existing.verificationStatus || 'Pending Verification'),
-        isPlatformVerified: Boolean(isLive),
-        isPublished: Boolean(isLive),
-        hasPendingEdits: Boolean(p.hasPendingEdits ?? existing.hasPendingEdits ?? false),
-        reAuditStatus: p.reAuditStatus || existing.reAuditStatus || null,
-        pendingReauditData: p.pendingReauditData || existing.pendingReauditData || null,
+      const displayState = resolveOwnerDashboardDisplayState(mergedRaw);
+      const finalCombined = {
+        ...mergedRaw,
+        listingStatus: displayState.status,
+        status: displayState.status,
+        verificationStatus: displayState.status === 'LIVE'
+          ? 'Platform Verified'
+          : displayState.status === 'CHANGES_REQUIRED'
+          ? 'Changes Requested'
+          : displayState.status === 'REJECTED'
+          ? 'Rejected'
+          : (mergedRaw.verificationStatus || 'Pending Verification'),
+        isPlatformVerified: displayState.isPlatformVerified,
+        isPublished: displayState.isPublished,
+        hasPendingEdits: displayState.hasPendingEdits,
+        reAuditStatus: displayState.reAuditStatus,
+        pendingReauditData: displayState.isReAuditPending ? (mergedRaw.pendingReauditData || null) : null,
         verificationNotes: noteCandidate,
         ownerFacingNotes: noteCandidate,
         adminNotes: noteCandidate,
         adminFeedback: noteCandidate,
         auditorNotes: noteCandidate
-      });
+      };
+      combinedPropsMap.set(existingKey || pId, finalCombined);
+      aliases.forEach(a => aliasToMapKey.set(a, existingKey || pId));
     }
   });
 
@@ -670,48 +678,9 @@ export default function UserDashboard({
 
     const thumbImage = getFirstUploadedImage(p);
 
-    const propSt = String(p.status || p.listingStatus || '').toUpperCase();
-    const propLst = String(p.listingStatus || '').toUpperCase();
-
-    const isAdminDeleted = Boolean(
-      p.deletedByAdmin === true ||
-      p.status === 'DELETED_BY_ADMIN' ||
-      p.listingStatus === 'DELETED_BY_ADMIN'
-    );
-
-    const isUnderAudit = !isAdminDeleted && (
-      propSt === 'PENDING_VERIFICATION' || propLst === 'PENDING_VERIFICATION' ||
-      propSt === 'UNDER_REVIEW' || propLst === 'UNDER_REVIEW' ||
-      propSt === 'UNDER_AUDIT' || propLst === 'UNDER_AUDIT' ||
-      propSt === 'PENDING' || propLst === 'PENDING' ||
-      p.reAuditStatus === 'PENDING_VERIFICATION' ||
-      p.reAuditStatus === 'UNDER_REVIEW' ||
-      p.rawProperty?.reAuditStatus === 'PENDING_VERIFICATION' ||
-      p.rawProperty?.reAuditStatus === 'UNDER_REVIEW' ||
-      p.hasPendingEdits === true ||
-      p.rawProperty?.hasPendingEdits === true
-    );
-
-    const isLiveProp = !isAdminDeleted && !isUnderAudit && Boolean(
-      (p.status === 'LIVE' || p.listingStatus === 'LIVE' || p.listing_status === 'LIVE' ||
-      p.status === 'APPROVED_LIVE' || p.status === 'APPROVED' || p.listingStatus === 'APPROVED') &&
-      p.isPlatformVerified === true &&
-      p.isPublished === true
-    );
-
-    const isPendingAudit = isUnderAudit;
-
-    const statusVal = isAdminDeleted
-      ? 'DELETED_BY_ADMIN'
-      : isPendingAudit
-      ? 'PENDING_VERIFICATION'
-      : isLiveProp
-      ? 'LIVE'
-      : (p.status === 'REJECTED' || p.listingStatus === 'REJECTED')
-      ? 'REJECTED'
-      : (p.status === 'CHANGES_REQUIRED' || p.listingStatus === 'CHANGES_REQUIRED')
-      ? 'CHANGES_REQUIRED'
-      : (p.status || p.listingStatus || 'DRAFT');
+    const displayState = resolveOwnerDashboardDisplayState(p);
+    const isAdminDeleted = displayState.isAdminDeleted;
+    const statusVal = displayState.status;
 
     let adminNoteVal = p.verificationNotes || p.ownerFacingNotes || p.adminNotes || p.adminFeedback || p.rejectionReason || p.notes || p.auditorNotes || p.feedback || p.rawProperty?.verificationNotes || p.rawProperty?.ownerFacingNotes || p.rawProperty?.adminNotes || p.rawProperty?.adminFeedback;
     if (isAdminDeleted) {
@@ -735,11 +704,14 @@ export default function UserDashboard({
       facing: p.specs?.facing || p.facing || 'East',
       area: p.areaDisplay || `${p.area || 0} sq ft`,
       status: statusVal,
-      isPlatformVerified: !isAdminDeleted && Boolean(p.isPlatformVerified || statusVal === 'LIVE'),
-      isPublished: !isAdminDeleted && Boolean(p.isPublished || statusVal === 'LIVE'),
-      hasPendingEdits: Boolean(p.hasPendingEdits ?? p.rawProperty?.hasPendingEdits ?? false),
-      reAuditStatus: p.reAuditStatus || p.rawProperty?.reAuditStatus || null,
-      pendingReauditData: p.pendingReauditData || p.rawProperty?.pendingReauditData || null,
+      isPlatformVerified: displayState.isPlatformVerified,
+      isPublished: displayState.isPublished,
+      isReAuditPending: displayState.isReAuditPending,
+      isEditsRejected: displayState.isEditsRejected,
+      isUnderAudit: displayState.isUnderAudit,
+      hasPendingEdits: displayState.hasPendingEdits,
+      reAuditStatus: displayState.reAuditStatus,
+      pendingReauditData: displayState.isReAuditPending ? (p.pendingReauditData || p.rawProperty?.pendingReauditData || null) : null,
       adminNote: adminNoteVal,
       dateListed: p.createdAt ? (p.createdAt.seconds ? new Date(p.createdAt.seconds * 1000).toISOString().split('T')[0] : (typeof p.createdAt === 'string' ? p.createdAt.split('T')[0] : 'Recent')) : 'Recent',
       views: p.views || 0,
@@ -1496,9 +1468,25 @@ export default function UserDashboard({
                         </button>
                       </div>
                       {userProperties.filter(p => p.status === 'CHANGES_REQUIRED').map(p => (
-                        <p key={p.id} className="text-xs text-amber-800 font-medium">
-                          Admin feedback received for <strong>{p.title}</strong>: {p.adminNote}
-                        </p>
+                        <div key={p.id} className="flex flex-wrap items-center justify-between gap-2 text-xs text-amber-800 font-medium">
+                          <span>
+                            Admin feedback received for <strong>{p.title}</strong>: {p.adminNote}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const propToSave = p.rawProperty || p;
+                              try {
+                                sessionStorage.setItem('easeland_editing_property', JSON.stringify(propToSave));
+                              } catch (err) {}
+                              onPostProperty(propToSave);
+                            }}
+                            className="px-3 py-1 bg-amber-600 hover:bg-amber-700 text-white rounded-lg font-extrabold text-[11px] flex items-center gap-1 shadow-xs cursor-pointer shrink-0"
+                          >
+                            <AlertTriangle className="w-3 h-3" />
+                            <span>Edit &amp; Resubmit</span>
+                          </button>
+                        </div>
                       ))}
                     </div>
                   </div>
@@ -1585,12 +1573,12 @@ export default function UserDashboard({
                                   <span>Dismiss</span>
                                 </button>
                               </>
-                            ) : (prop.status === 'LIVE' || prop.status === 'APPROVED') && (prop.hasPendingEdits || prop.rawProperty?.hasPendingEdits) && (prop.reAuditStatus === 'PENDING_VERIFICATION' || prop.reAuditStatus === 'UNDER_REVIEW' || prop.rawProperty?.reAuditStatus === 'PENDING_VERIFICATION' || prop.rawProperty?.reAuditStatus === 'UNDER_REVIEW') ? (
+                            ) : prop.isReAuditPending ? (
                               <span className="bg-purple-100 text-purple-900 text-[10px] font-extrabold px-3 py-1 rounded-full uppercase tracking-wider flex items-center gap-1 border border-purple-300">
                                 <Clock className="w-3 h-3 text-purple-700" />
                                 Live (Re-Audit Pending)
                               </span>
-                            ) : (prop.status === 'PENDING_VERIFICATION' || prop.status === 'UNDER_REVIEW' || prop.status === 'PENDING' || prop.reAuditStatus === 'PENDING_VERIFICATION' || prop.reAuditStatus === 'UNDER_REVIEW' || prop.rawProperty?.reAuditStatus === 'PENDING_VERIFICATION' || prop.rawProperty?.reAuditStatus === 'UNDER_REVIEW' || (prop.hasPendingEdits || prop.rawProperty?.hasPendingEdits)) ? (
+                            ) : prop.isUnderAudit ? (
                               <span className="bg-blue-100 text-blue-800 text-[10px] font-extrabold px-3 py-1 rounded-full uppercase tracking-wider flex items-center gap-1 border border-blue-200">
                                 <Clock className="w-3 h-3 text-blue-600" />
                                 Under Audit
@@ -1606,6 +1594,23 @@ export default function UserDashboard({
                                 Action Required
                               </span>
                             ) : null}
+
+                            {!isDeletedByAdmin && prop.status === 'CHANGES_REQUIRED' && (
+                              <button
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  const propToSave = prop.rawProperty || prop;
+                                  try {
+                                    sessionStorage.setItem('easeland_editing_property', JSON.stringify(propToSave));
+                                  } catch (err) {}
+                                  onPostProperty(propToSave);
+                                }}
+                                className="px-3 py-1.5 bg-amber-500 hover:bg-amber-600 text-white text-xs font-extrabold rounded-lg flex items-center gap-1 transition-all shrink-0 cursor-pointer shadow-xs"
+                              >
+                                <AlertTriangle className="w-3.5 h-3.5" />
+                                <span>Edit & Resubmit</span>
+                              </button>
+                            )}
 
                             {!isDeletedByAdmin && (
                               <button
@@ -1668,20 +1673,19 @@ export default function UserDashboard({
                 </div>
 
                 {/* PROPERTY LIST CARDS WITH CANONICAL OWNER ACTIONS & ADMIN FEEDBACK BANNERS */}
-                {userProperties.filter(p => {
-                  if (propertyFilter === 'ALL') return true;
-                  if (p.status === 'DELETED_BY_ADMIN') return propertyFilter === 'SOLD_RENTED';
-                  if (propertyFilter === 'LIVE') return (p.status === 'LIVE' || p.status === 'APPROVED' || p.isPlatformVerified || p.isPublished) && p.status !== 'DELETED_BY_ADMIN';
-                  if (propertyFilter === 'PENDING_VERIFICATION') return (
-                    ((p.status === 'PENDING_VERIFICATION' || p.status === 'UNDER_REVIEW' || p.status === 'PENDING') && !p.isPlatformVerified && !p.isPublished && p.status !== 'LIVE' && p.status !== 'APPROVED' && p.status !== 'DELETED_BY_ADMIN') ||
-                    Boolean((p.hasPendingEdits || p.rawProperty?.hasPendingEdits) && (p.reAuditStatus === 'PENDING_VERIFICATION' || p.reAuditStatus === 'UNDER_REVIEW' || p.rawProperty?.reAuditStatus === 'PENDING_VERIFICATION' || p.rawProperty?.reAuditStatus === 'UNDER_REVIEW'))
-                  );
-                  if (propertyFilter === 'CHANGES_REQUIRED') return p.status === 'CHANGES_REQUIRED';
-                  if (propertyFilter === 'UNAVAILABLE') return p.status === 'UNAVAILABLE';
-                  if (propertyFilter === 'DRAFT') return p.status === 'DRAFT';
-                  if (propertyFilter === 'SOLD_RENTED') return ['SOLD', 'RENTED', 'ARCHIVED', 'REJECTED', 'DELETED_BY_ADMIN'].includes(p.status);
-                  return true;
-                }).length === 0 ? (
+                {(() => {
+                  const filteredProperties = userProperties.filter(p => {
+                    if (propertyFilter === 'ALL') return true;
+                    if (p.status === 'DELETED_BY_ADMIN') return propertyFilter === 'SOLD_RENTED';
+                    if (propertyFilter === 'LIVE') return (p.status === 'LIVE' || p.status === 'APPROVED' || p.isPlatformVerified || p.isPublished) && p.status !== 'DELETED_BY_ADMIN';
+                    if (propertyFilter === 'PENDING_VERIFICATION') return Boolean(p.isUnderAudit || p.isReAuditPending);
+                    if (propertyFilter === 'CHANGES_REQUIRED') return p.status === 'CHANGES_REQUIRED';
+                    if (propertyFilter === 'UNAVAILABLE') return p.status === 'UNAVAILABLE';
+                    if (propertyFilter === 'DRAFT') return p.status === 'DRAFT';
+                    if (propertyFilter === 'SOLD_RENTED') return ['SOLD', 'RENTED', 'ARCHIVED', 'REJECTED', 'DELETED_BY_ADMIN'].includes(p.status);
+                    return true;
+                  });
+                  return filteredProperties.length === 0 ? (
                   <div className="bg-white rounded-2xl p-12 text-center border border-gray-200 shadow-sm space-y-4">
                     <div className="w-16 h-16 bg-brand-yellow/20 text-brand-charcoal rounded-2xl mx-auto flex items-center justify-center text-2xl font-black">
                       🏡
@@ -1700,20 +1704,7 @@ export default function UserDashboard({
                   </div>
                 ) : (
                   <div className="space-y-4">
-                    {userProperties.filter(p => {
-                      if (propertyFilter === 'ALL') return true;
-                      if (p.status === 'DELETED_BY_ADMIN') return propertyFilter === 'SOLD_RENTED';
-                      if (propertyFilter === 'LIVE') return (p.status === 'LIVE' || p.status === 'APPROVED' || p.isPlatformVerified || p.isPublished) && p.status !== 'DELETED_BY_ADMIN';
-                      if (propertyFilter === 'PENDING_VERIFICATION') return (
-                        ((p.status === 'PENDING_VERIFICATION' || p.status === 'UNDER_REVIEW' || p.status === 'PENDING') && !p.isPlatformVerified && !p.isPublished && p.status !== 'LIVE' && p.status !== 'APPROVED' && p.status !== 'DELETED_BY_ADMIN') ||
-                        Boolean((p.hasPendingEdits || p.rawProperty?.hasPendingEdits) && (p.reAuditStatus === 'PENDING_VERIFICATION' || p.reAuditStatus === 'UNDER_REVIEW' || p.rawProperty?.reAuditStatus === 'PENDING_VERIFICATION' || p.rawProperty?.reAuditStatus === 'UNDER_REVIEW'))
-                      );
-                      if (propertyFilter === 'CHANGES_REQUIRED') return p.status === 'CHANGES_REQUIRED';
-                      if (propertyFilter === 'UNAVAILABLE') return p.status === 'UNAVAILABLE';
-                      if (propertyFilter === 'DRAFT') return p.status === 'DRAFT';
-                      if (propertyFilter === 'SOLD_RENTED') return ['SOLD', 'RENTED', 'ARCHIVED', 'REJECTED', 'DELETED_BY_ADMIN'].includes(p.status);
-                      return true;
-                    }).map((prop) => {
+                    {filteredProperties.map((prop) => {
                       const isDeletedByAdmin = prop.status === 'DELETED_BY_ADMIN';
                       return (
                       <div key={prop.id} className={`rounded-2xl p-4 sm:p-6 border shadow-sm space-y-3 sm:space-y-4 transition-all relative overflow-hidden ${
@@ -1784,12 +1775,12 @@ export default function UserDashboard({
                                 <XCircle className="w-4 h-4 text-red-400" />
                                 <span>Deleted by Admin</span>
                               </span>
-                            ) : (prop.status === 'LIVE' || prop.status === 'APPROVED') && (prop.hasPendingEdits || prop.rawProperty?.hasPendingEdits) && (prop.reAuditStatus === 'PENDING_VERIFICATION' || prop.reAuditStatus === 'UNDER_REVIEW' || prop.rawProperty?.reAuditStatus === 'PENDING_VERIFICATION' || prop.rawProperty?.reAuditStatus === 'UNDER_REVIEW') ? (
+                            ) : prop.isReAuditPending ? (
                               <span className="bg-purple-100 text-purple-900 text-[10px] font-extrabold px-3 py-1 rounded-full uppercase tracking-wider flex items-center gap-1 border border-purple-300">
                                 <Clock className="w-3 h-3 text-purple-700" />
                                 Live (Re-Audit Pending)
                               </span>
-                            ) : (prop.status === 'PENDING_VERIFICATION' || prop.status === 'UNDER_REVIEW' || prop.status === 'PENDING' || prop.reAuditStatus === 'PENDING_VERIFICATION' || prop.reAuditStatus === 'UNDER_REVIEW' || prop.rawProperty?.reAuditStatus === 'PENDING_VERIFICATION' || prop.rawProperty?.reAuditStatus === 'UNDER_REVIEW' || (prop.hasPendingEdits || prop.rawProperty?.hasPendingEdits)) ? (
+                            ) : prop.isUnderAudit ? (
                               <span className="bg-blue-100 text-blue-800 text-xs font-extrabold px-3 py-1.5 rounded-full uppercase tracking-wider flex items-center gap-1.5 border border-blue-200">
                                 <Clock className="w-4 h-4 text-blue-600" />
                                 Under Audit
@@ -1800,7 +1791,7 @@ export default function UserDashboard({
                                 Live & Verified
                               </span>
                             ) : null}
-                            {!isDeletedByAdmin && !((prop.hasPendingEdits || prop.rawProperty?.hasPendingEdits) && (prop.reAuditStatus === 'PENDING_VERIFICATION' || prop.reAuditStatus === 'UNDER_REVIEW' || prop.rawProperty?.reAuditStatus === 'PENDING_VERIFICATION' || prop.rawProperty?.reAuditStatus === 'UNDER_REVIEW')) && (
+                            {!isDeletedByAdmin && !prop.isReAuditPending && (
                               <>
                                 {prop.status === 'CHANGES_REQUIRED' && (
                                   <span className="bg-amber-100 text-amber-800 text-xs font-extrabold px-3 py-1.5 rounded-full uppercase tracking-wider flex items-center gap-1.5 border border-amber-200">
@@ -1854,7 +1845,7 @@ export default function UserDashboard({
                           'p-3 sm:p-4 rounded-xl border text-xs font-medium ' +
                           (isDeletedByAdmin
                             ? 'bg-slate-900/10 dark:bg-slate-900/60 text-slate-800 dark:text-slate-200 border-slate-300 dark:border-slate-800 shadow-inner'
-                            : (prop.hasPendingEdits || prop.rawProperty?.hasPendingEdits) && (prop.reAuditStatus === 'PENDING_VERIFICATION' || prop.reAuditStatus === 'UNDER_REVIEW' || prop.rawProperty?.reAuditStatus === 'PENDING_VERIFICATION' || prop.rawProperty?.reAuditStatus === 'UNDER_REVIEW')
+                            : prop.isReAuditPending
                               ? 'bg-amber-50 text-amber-950 border-amber-300 shadow-sm'
                               : prop.status === 'CHANGES_REQUIRED'
                                 ? 'bg-amber-50 text-amber-900 border-amber-200'
@@ -1875,10 +1866,10 @@ export default function UserDashboard({
                           <p className={`leading-relaxed text-xs ${isDeletedByAdmin ? 'text-slate-600 dark:text-slate-400 font-medium' : ''}`}>
                             {isDeletedByAdmin
                               ? (prop.adminNote || 'Notification: Deleted by Admin. This property listing was removed from the marketplace by an EaseLand Admin. Map pins, search index listings, and buyer inquiry channels have been permanently closed.')
-                              : (prop.hasPendingEdits || prop.rawProperty?.hasPendingEdits) && (prop.reAuditStatus === 'PENDING_VERIFICATION' || prop.reAuditStatus === 'UNDER_REVIEW' || prop.rawProperty?.reAuditStatus === 'PENDING_VERIFICATION' || prop.rawProperty?.reAuditStatus === 'UNDER_REVIEW')
+                              : prop.isReAuditPending
                                 ? 'Your recently modified details have been submitted for Admin Re-Audit. Your previously approved details remain active & LIVE to buyers on the marketplace without interruption. Once verified by the Admin, the updated changes will automatically reflect on the live listing.'
                                 : prop.adminNote || (
-                                (!(prop.status === 'LIVE' || prop.status === 'APPROVED' || prop.isPlatformVerified || prop.isPublished) && (prop.status === 'PENDING_VERIFICATION' || prop.status === 'UNDER_REVIEW'))
+                                prop.isUnderAudit
                                   ? 'Listing is submitted for Admin audit. You can edit property details, files, or media anytime before the audit completes.'
                                   : ((prop.status === 'LIVE' || prop.status === 'APPROVED' || prop.isPlatformVerified || prop.isPublished)
                                       ? 'Property audited and verified live on marketplace. Click "Edit Listing" anytime to update details (new changes will submit for re-audit while old details remain live).'
@@ -2059,7 +2050,8 @@ export default function UserDashboard({
                     );
                   })}
                   </div>
-                )}
+                );
+                })()}
 
               </div>
             )}
