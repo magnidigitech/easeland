@@ -286,3 +286,78 @@ export async function processAdminNewUserNotification({
   };
 }
 
+/**
+ * Detects whether an Admin governance update on `/api/users` warrants notifying the affected user.
+ * Covers SUSPENDED, UNSUSPENDED, and ROLE_UPDATED when initiated by an Admin.
+ */
+export function detectAdminUserActionMailEvent({
+  previousUser = {},
+  nextUser = {},
+  incomingPayload = {}
+} = {}) {
+  const isAdminAction = Boolean(
+    incomingPayload?.isAdminAction === true ||
+    incomingPayload?.isAdmin === true
+  );
+  if (!isAdminAction) return null;
+
+  const prevStatus = String(previousUser.accountStatus || previousUser.status || 'ACTIVE').trim().toUpperCase();
+  const nextStatus = String(nextUser.accountStatus || nextUser.status || 'ACTIVE').trim().toUpperCase();
+  const prevRole = String(previousUser.role || '').trim().toUpperCase();
+  const nextRole = String(nextUser.role || '').trim().toUpperCase();
+
+  const email = String(nextUser.email || previousUser.email || '').trim().toLowerCase();
+  if (!email) return null;
+
+  if (nextStatus === 'SUSPENDED' && (prevStatus !== 'SUSPENDED' || incomingPayload.suspension)) {
+    const susp = nextUser.suspension || incomingPayload.suspension || {};
+    const days = Number(susp.days) || 0;
+    const totalHours = Number(susp.totalHours) || 0;
+    const durationLabel = days > 0
+      ? `${days} day${days === 1 ? '' : 's'}${Number(susp.hours) > 0 ? ` ${susp.hours} hr(s)` : ''}`
+      : (totalHours > 0 ? `${totalHours} hour(s)` : 'Temporary');
+    return {
+      eventType: 'USER_SUSPENDED',
+      actionType: 'SUSPENDED',
+      email,
+      userName: String(nextUser.displayName || nextUser.name || previousUser.displayName || '').trim(),
+      metadata: {
+        reason: String(susp.reason || incomingPayload.reason || 'Policy or compliance review').trim(),
+        durationLabel,
+        suspendedUntilLabel: susp.suspendedUntil ? formatAccountCreatedTimestamp(susp.suspendedUntil) : 'Until further review',
+        actionedAtLabel: formatAccountCreatedTimestamp(new Date().toISOString())
+      }
+    };
+  }
+
+  if (prevStatus === 'SUSPENDED' && nextStatus === 'ACTIVE') {
+    return {
+      eventType: 'USER_UNSUSPENDED',
+      actionType: 'UNSUSPENDED',
+      email,
+      userName: String(nextUser.displayName || nextUser.name || previousUser.displayName || '').trim(),
+      metadata: {
+        reason: 'Your suspension has been lifted by an EaseLand administrator.',
+        actionedAtLabel: formatAccountCreatedTimestamp(new Date().toISOString())
+      }
+    };
+  }
+
+  if (incomingPayload.role && prevRole && nextRole && prevRole !== nextRole) {
+    return {
+      eventType: 'USER_ROLE_UPDATED',
+      actionType: 'ROLE_UPDATED',
+      email,
+      userName: String(nextUser.displayName || nextUser.name || previousUser.displayName || '').trim(),
+      metadata: {
+        previousRole: prevRole,
+        nextRole,
+        actionedAtLabel: formatAccountCreatedTimestamp(new Date().toISOString())
+      }
+    };
+  }
+
+  return null;
+}
+
+

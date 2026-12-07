@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   claimAndSendAdminNewUserNotification,
+  detectAdminUserActionMailEvent,
   evaluateAdminNewUserNotification,
   formatUserAccountSummary,
   processAdminNewUserNotification,
@@ -12,8 +13,10 @@ import {
 } from '../utils/adminNewUserNotification.js';
 import {
   buildAdminNewUserEmailPayload,
+  buildUserGovernanceActionEmailPayload,
   clearJmapContextCache,
-  sendStalwartAdminNewUserNotification
+  sendStalwartAdminNewUserNotification,
+  sendStalwartUserGovernanceEmail
 } from './stalwartMail.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -453,4 +456,76 @@ test('server.js, AuthContext.jsx, userService.js & authService.js wire Google OA
   assert.match(authServiceSource, /isNewRegistration: isNewUser/);
   assert.match(authServiceSource, /export async function registerUser\(email, password, displayName = '', phone = ''\)/);
   assert.match(userServiceSource, /await syncUserToPostgres\(/);
+});
+
+test('detectAdminUserActionMailEvent & sendStalwartUserGovernanceEmail cover SUSPENDED, UNSUSPENDED, REMOVED & ROLE_UPDATED', async () => {
+  const suspEvt = detectAdminUserActionMailEvent({
+    previousUser: { accountStatus: 'ACTIVE', email: 'member@example.com', displayName: 'Arjun' },
+    nextUser: {
+      accountStatus: 'SUSPENDED',
+      email: 'member@example.com',
+      displayName: 'Arjun',
+      suspension: { days: 7, totalHours: 168, reason: 'Unverified documents', suspendedUntil: '2026-12-14T12:00:00.000Z' }
+    },
+    incomingPayload: { isAdminAction: true, accountStatus: 'SUSPENDED' }
+  });
+  assert.equal(suspEvt?.eventType, 'USER_SUSPENDED');
+  assert.equal(suspEvt?.actionType, 'SUSPENDED');
+  assert.match(suspEvt.metadata.durationLabel, /7 days/);
+
+  const unsuspEvt = detectAdminUserActionMailEvent({
+    previousUser: { accountStatus: 'SUSPENDED', email: 'member@example.com', displayName: 'Arjun' },
+    nextUser: { accountStatus: 'ACTIVE', email: 'member@example.com', displayName: 'Arjun' },
+    incomingPayload: { isAdminAction: true, accountStatus: 'ACTIVE' }
+  });
+  assert.equal(unsuspEvt?.eventType, 'USER_UNSUSPENDED');
+
+  const nonAdminEdit = detectAdminUserActionMailEvent({
+    previousUser: { accountStatus: 'ACTIVE', email: 'member@example.com' },
+    nextUser: { accountStatus: 'ACTIVE', email: 'member@example.com', displayName: 'Updated Name' },
+    incomingPayload: { displayName: 'Updated Name' }
+  });
+  assert.equal(nonAdminEdit, null);
+
+  const removedPayload = buildUserGovernanceActionEmailPayload({
+    accountId: 'a1',
+    draftsMailboxId: 'd1',
+    identityId: 'i1',
+    fromEmail: 'admin@easeland.in',
+    fromName: 'EaseLand',
+    replyTo: 'support@easeland.in',
+    toEmail: 'member@example.com',
+    userName: 'Arjun',
+    actionType: 'REMOVED',
+    metadata: { reason: 'Duplicate spam account' }
+  });
+  const remEmail = removedPayload.methodCalls[0][1].create.m1;
+  assert.match(remEmail.subject, /account has been removed/i);
+  assert.match(remEmail.bodyValues.bHtml.value, /Duplicate spam account/);
+
+  clearJmapContextCache();
+  const dispatched = [];
+  const mockFetch = async (_url, init = {}) => {
+    if (init.method === 'GET') {
+      return { ok: true, status: 200, json: async () => ({ apiUrl: 'https://mail.easeland.in/jmap/', primaryAccounts: { 'urn:ietf:params:jmap:mail': 'acc1' } }) };
+    }
+    const parsed = JSON.parse(init.body || '{}');
+    if (parsed.methodCalls?.some(([m]) => m === 'Mailbox/get')) {
+      return { ok: true, status: 200, json: async () => ({ methodResponses: [['Mailbox/get', { list: [{ id: 'mb-d', role: 'drafts' }] }, 'mb'], ['Identity/get', { list: [{ id: 'id-1', email: 'admin@easeland.in' }] }, 'id']] }) };
+    }
+    dispatched.push(parsed.methodCalls[0][1].create.m1);
+    return { ok: true, status: 200, json: async () => ({ methodResponses: [['Email/set', { created: { m1: { id: 'e1' } } }, 'e'], ['EmailSubmission/set', { created: { s1: { id: 's1' } } }, 's']] }) };
+  };
+
+  const mailRes = await sendStalwartUserGovernanceEmail({
+    email: 'member@example.com',
+    userName: 'Arjun',
+    actionType: 'SUSPENDED',
+    metadata: suspEvt.metadata,
+    env: { STALWART_PASS: 'test-pass' },
+    fetchImpl: mockFetch
+  });
+  assert.equal(mailRes.ok, true);
+  assert.match(dispatched[0].subject, /temporarily suspended/i);
+  clearJmapContextCache();
 });

@@ -3296,6 +3296,7 @@ export default function AdminPortal({ onNavigate }) {
           accountStatus: 'SUSPENDED',
           status: 'SUSPENDED',
           suspension: suspensionPayload,
+          isAdminAction: true,
           suspensionReason: reasonText
         };
       }
@@ -3330,7 +3331,8 @@ export default function AdminPortal({ onNavigate }) {
           displayName: targetUser.name || targetUser.displayName || 'EaseLand User',
           accountStatus: 'SUSPENDED',
           status: 'SUSPENDED',
-          suspension: suspensionPayload
+          suspension: suspensionPayload,
+          isAdminAction: true
         })
       });
     } catch (apiErr) { }
@@ -3375,6 +3377,7 @@ export default function AdminPortal({ onNavigate }) {
           accountStatus: 'ACTIVE',
           status: 'ACTIVE',
           suspension: null,
+          isAdminAction: true,
           suspensionReason: null
         };
       }
@@ -3407,7 +3410,8 @@ export default function AdminPortal({ onNavigate }) {
           displayName: targetUser.name || targetUser.displayName || 'EaseLand User',
           accountStatus: 'ACTIVE',
           status: 'ACTIVE',
-          suspension: null
+          suspension: null,
+          isAdminAction: true
         })
       });
     } catch (apiErr) { }
@@ -3535,8 +3539,9 @@ export default function AdminPortal({ onNavigate }) {
     // 6. Delete from PostgreSQL backend
     try {
       const uidParam = encodeURIComponent(targetUser.uid || targetUser.id || targetEmail);
-      const emailParam = targetUser.email ? ('?email=' + encodeURIComponent(targetUser.email)) : '';
-      await fetch('/api/users/' + uidParam + emailParam, { method: 'DELETE' });
+      const emailParam = targetUser.email ? ('?email=' + encodeURIComponent(targetUser.email) + '&isAdmin=true') : '?isAdmin=true';
+      const reasonParam = removalReason ? ('&reason=' + encodeURIComponent(removalReason)) : '';
+      await fetch('/api/users/' + uidParam + emailParam + reasonParam, { method: 'DELETE' });
     } catch (apiErr) { }
 
     // 7. Broadcast cross-tab events after authoritative deletion has completed

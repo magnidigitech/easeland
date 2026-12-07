@@ -18,13 +18,18 @@ import {
   sendStalwartAdminVisitorLeadNotification,
   sendStalwartEmailVerification,
   sendStalwartOwnerPropertyDecisionNotification,
-  sendStalwartPasswordReset
+  sendStalwartPasswordReset,
+  sendStalwartUserGovernanceEmail
 } from './src/services/stalwartMail.js';
 import {
   detectVerificationMailEvent,
   extractOwnerEmailCandidates
 } from './src/utils/verificationNotifications.js';
-import { processAdminNewUserNotification } from './src/utils/adminNewUserNotification.js';
+import {
+  detectAdminUserActionMailEvent,
+  formatAccountCreatedTimestamp,
+  processAdminNewUserNotification
+} from './src/utils/adminNewUserNotification.js';
 let PAN_INDIA_ADMINISTRATIVE_HIERARCHY = {};
 let getIndiaStates = () => Object.keys(PAN_INDIA_ADMINISTRATIVE_HIERARCHY);
 let getIndiaDistricts = (stateName) => PAN_INDIA_ADMINISTRATIVE_HIERARCHY[stateName] || [];
@@ -488,6 +493,29 @@ function recordAdminDeletedItem(item) {
 
 
 
+function resolveIsAdminPropertyAction(p = {}) {
+  if (!p || typeof p !== 'object') return false;
+  const incomingStatusUpper = String(p.status || p.listing_status || p.listingStatus || '').toUpperCase();
+  const isExplicitDeleteByAdmin = Boolean(
+    p.deletedByAdmin === true ||
+    incomingStatusUpper === 'DELETED_BY_ADMIN'
+  );
+  return Boolean(
+    p.isAdminAction === true ||
+    p.isAdminApproval === true ||
+    p.adminVerified === true ||
+    (p.isAdmin === true && (
+      incomingStatusUpper === 'LIVE' ||
+      incomingStatusUpper === 'APPROVED' ||
+      incomingStatusUpper === 'CHANGES_REQUIRED' ||
+      incomingStatusUpper === 'CHANGES_REQUESTED' ||
+      incomingStatusUpper === 'REJECTED' ||
+      isExplicitDeleteByAdmin
+    )) ||
+    (p.verifiedBy && incomingStatusUpper !== 'PENDING_VERIFICATION')
+  );
+}
+
 function saveLocalProperty(p, existingOverride = null) {
   if (!p || (!p.propertyId && !p.id)) return;
   const pId = String(p.propertyId || p.id).trim();
@@ -503,13 +531,7 @@ function saveLocalProperty(p, existingOverride = null) {
     existing.deletedByAdmin === true
   );
 
-  const isAdminAction = Boolean(
-    p.isAdminAction === true ||
-    p.isAdminApproval === true ||
-    p.adminVerified === true ||
-    (p.isAdmin === true && (incomingStatusUpper === 'LIVE' || incomingStatusUpper === 'APPROVED' || incomingStatusUpper === 'CHANGES_REQUIRED' || incomingStatusUpper === 'REJECTED' || isExplicitDeleteByAdmin)) ||
-    (p.verifiedBy && incomingStatusUpper !== 'PENDING_VERIFICATION')
-  );
+  const isAdminAction = resolveIsAdminPropertyAction(p) || (p.isAdmin === true && existing.deletedByAdmin === true);
 
   const isExplicitOwnerSubmission = !isAdminAction && Boolean(
     p.isOwnerSubmission === true ||
@@ -1679,6 +1701,8 @@ const handlePropertyUpsert = async (req, res) => {
         "  raw_data = EXCLUDED.raw_data, " +
         "  updated_at = NOW();";
 
+      const isAdminAction = resolveIsAdminPropertyAction(p);
+      const finalIsVerified = Boolean(savedLocal.isPlatformVerified);
       const finalStatus = savedLocal.listing_status || savedLocal.listingStatus || savedLocal.status || 'DRAFT';
       const finalIsPublished = Boolean(savedLocal.is_published !== undefined ? savedLocal.is_published : savedLocal.isPublished);
 
@@ -2035,6 +2059,16 @@ app.delete('/api/properties/:id', async (req, res) => {
     const extraRef = String(req.body?.referenceId || req.body?.property?.referenceId || req.query.referenceId || '').toLowerCase().trim();
 
     const isAdmin = req.query.isAdmin === 'true' || req.body?.isAdmin === true;
+    const deletionReason = String(
+      req.body?.reason ||
+      req.query.reason ||
+      'Listing removed by an EaseLand Admin Auditor.'
+    ).trim();
+
+    // Snapshot property & owner details prior to deletion so Admin action email reaches owner
+    let preDeletePropertySnapshot = (req.body?.property && typeof req.body.property === 'object')
+      ? { ...req.body.property }
+      : { ...(localPropsMap.get(targetId) || {}) };
 
     // 1. PostgreSQL Authoritative Update / Delete FIRST
     try {
@@ -2043,6 +2077,29 @@ app.delete('/api/properties/:id', async (req, res) => {
       const ph3 = String.fromCharCode(36) + '3';
       const ph4 = String.fromCharCode(36) + '4';
       const ph5 = String.fromCharCode(36) + '5';
+
+      try {
+        const preRes = await pgPool.query(
+          "SELECT property_id, reference_id, owner_id, title, raw_data FROM properties " +
+          "WHERE LOWER(property_id) = LOWER(" + ph1 + ") " +
+          "   OR LOWER(COALESCE(reference_id, '')) = LOWER(" + ph1 + ") " +
+          "   OR (" + ph2 + " <> '' AND LOWER(property_id) = LOWER(" + ph2 + ")) " +
+          "LIMIT 1;",
+          [tLower, cleanNum]
+        );
+        if (preRes.rows.length > 0) {
+          const row = preRes.rows[0];
+          preDeletePropertySnapshot = {
+            ...(row.raw_data || {}),
+            ...preDeletePropertySnapshot,
+            propertyId: row.property_id || preDeletePropertySnapshot.propertyId || targetId,
+            id: row.property_id || preDeletePropertySnapshot.id || targetId,
+            referenceId: row.reference_id || preDeletePropertySnapshot.referenceId || refWithPrefix || targetId,
+            ownerId: row.owner_id || preDeletePropertySnapshot.ownerId || null,
+            title: row.title || preDeletePropertySnapshot.title || 'Property Listing'
+          };
+        }
+      } catch (ePreFetch) { }
 
       if (isAdmin) {
         const ledgerItem = recordAdminDeletedItem({
@@ -2226,7 +2283,42 @@ app.delete('/api/properties/:id', async (req, res) => {
     });
 
 
-    return res.json({ success: true, message: 'Property deleted successfully' });
+    let mailNotification = null;
+    if (isAdmin) {
+      try {
+        const ownerContact = await resolveOwnerContactForMail(preDeletePropertySnapshot, {});
+        if (ownerContact.email) {
+          const delMailRes = await sendStalwartOwnerPropertyDecisionNotification({
+            email: ownerContact.email,
+            ownerName: ownerContact.name,
+            decision: 'DELETED_BY_ADMIN',
+            notes: deletionReason,
+            property: {
+              ...preDeletePropertySnapshot,
+              propertyId: preDeletePropertySnapshot.propertyId || targetId,
+              id: preDeletePropertySnapshot.id || targetId,
+              referenceId: preDeletePropertySnapshot.referenceId || refWithPrefix || targetId,
+              title: preDeletePropertySnapshot.title || reqTitle || 'Property Listing'
+            }
+          });
+          mailNotification = {
+            triggered: true,
+            decision: 'DELETED_BY_ADMIN',
+            ok: Boolean(delMailRes?.ok),
+            error: delMailRes?.ok ? null : (delMailRes?.error || 'Dispatch failed')
+          };
+          if (!delMailRes?.ok) {
+            console.error('[EaseLand Verification Mail] Admin delete notification failed:', ownerContact.email, delMailRes?.error);
+          } else {
+            console.log('[EaseLand Verification Mail] Owner deletion alert sent to:', ownerContact.email, targetId);
+          }
+        }
+      } catch (delMailErr) {
+        console.error('[EaseLand Verification Mail] Unexpected delete notification error:', delMailErr.message);
+      }
+    }
+
+    return res.json({ success: true, message: 'Property deleted successfully', mailNotification });
   } catch (err) {
     console.error('Property delete handler error:', err.message);
     return res.status(500).json({ success: false, error: err.message });
@@ -4565,6 +4657,7 @@ app.post('/api/users', async (req, res) => {
       updatedAt: nowIso
     };
     delete fullPayload.isNewRegistration;
+    delete fullPayload.isAdminAction;
 
     saveLocalUser(fullPayload);
 
@@ -4656,7 +4749,46 @@ app.post('/api/users', async (req, res) => {
       console.error('[EaseLand Account Mail] Unexpected notification error:', mailErr.message);
     }
 
-    return res.json({ success: true, uid: uUid, user: fullPayload, mailNotification });
+    let userActionMailNotification = null;
+    try {
+      const prevUserSnapshot = {
+        ...existingPgRaw,
+        ...existing,
+        accountStatus: existingPg.account_status || existingPgRaw.accountStatus || existing.accountStatus || existing.status || 'ACTIVE',
+        status: existingPg.account_status || existingPgRaw.status || existing.status || 'ACTIVE',
+        role: existingPg.role || existingPgRaw.role || existing.role || 'USER',
+        email: existingPg.email || existingPgRaw.email || existing.email || fullPayload.email
+      };
+      const cleanGovInput = { ...userData };
+      const govEvent = detectAdminUserActionMailEvent({
+        previousUser: prevUserSnapshot,
+        nextUser: fullPayload,
+        incomingPayload: cleanGovInput
+      });
+      if (govEvent && govEvent.email) {
+        const govRes = await sendStalwartUserGovernanceEmail({
+          email: govEvent.email,
+          userName: govEvent.userName,
+          actionType: govEvent.actionType,
+          metadata: govEvent.metadata
+        });
+        userActionMailNotification = {
+          triggered: true,
+          eventType: govEvent.eventType,
+          ok: Boolean(govRes?.ok),
+          error: govRes?.ok ? null : (govRes?.error || 'Dispatch failed')
+        };
+        if (!govRes?.ok) {
+          console.error('[EaseLand Governance Mail] Admin action email failed:', govEvent.eventType, govEvent.email, govRes?.error);
+        } else {
+          console.log('[EaseLand Governance Mail] Admin action email sent:', govEvent.eventType, govEvent.email);
+        }
+      }
+    } catch (govErr) {
+      console.error('[EaseLand Governance Mail] Unexpected error:', govErr.message);
+    }
+
+    return res.json({ success: true, uid: uUid, user: fullPayload, mailNotification, userActionMailNotification });
   } catch (err) {
     return res.status(500).json({ success: false, error: err.message });
   }
@@ -4670,21 +4802,28 @@ app.delete('/api/users/:uid', async (req, res) => {
       return res.status(400).json({ success: false, error: 'User ID is required.' });
     }
 
+    const isAdminRemoval = req.query.isAdmin === 'true' || req.body?.isAdmin === true || req.body?.isAdminAction === true;
+    const removalReason = String(req.query.reason || req.body?.reason || 'Account permanently removed by EaseLand administrator.').trim();
+
     let targetEmail = String(req.query.email || req.body?.email || '').trim().toLowerCase();
-    if (!targetEmail) {
-      const cached = localUsersMap.get(uUid);
-      if (cached?.email) targetEmail = String(cached.email).trim().toLowerCase();
+    let targetUserName = '';
+    const cachedUser = localUsersMap.get(uUid);
+    if (cachedUser) {
+      if (!targetEmail && cachedUser.email) targetEmail = String(cachedUser.email).trim().toLowerCase();
+      targetUserName = String(cachedUser.displayName || cachedUser.name || '').trim();
     }
 
     const ph1 = String.fromCharCode(36) + '1';
     const ph2 = String.fromCharCode(36) + '2';
     const ph3 = String.fromCharCode(36) + '3';
 
-    if (!targetEmail) {
+    if (!targetEmail || !targetUserName) {
       try {
-        const uRes = await pgPool.query('SELECT email FROM users WHERE LOWER(uid) = LOWER(' + ph1 + ') LIMIT 1;', [uUid]);
-        if (uRes.rows.length && uRes.rows[0].email) {
-          targetEmail = String(uRes.rows[0].email).trim().toLowerCase();
+        const uRes = await pgPool.query('SELECT email, display_name, raw_data FROM users WHERE LOWER(uid) = LOWER(' + ph1 + ') LIMIT 1;', [uUid]);
+        if (uRes.rows.length) {
+          const r = uRes.rows[0];
+          if (!targetEmail && r.email) targetEmail = String(r.email).trim().toLowerCase();
+          if (!targetUserName) targetUserName = String(r.display_name || r.raw_data?.displayName || r.raw_data?.name || '').trim();
         }
       } catch (e) { }
     }
@@ -4887,7 +5026,35 @@ app.delete('/api/users/:uid', async (req, res) => {
       console.warn('Firebase Admin Auth deletion note:', authDeleteErr.message);
     }
 
-    return res.json({ success: true, message: 'User account and all posted properties cascade deleted successfully.' });
+    let mailNotification = null;
+    if (isAdminRemoval && targetEmail) {
+      try {
+        const remRes = await sendStalwartUserGovernanceEmail({
+          email: targetEmail,
+          userName: targetUserName,
+          actionType: 'REMOVED',
+          metadata: {
+            reason: removalReason,
+            actionedAtLabel: formatAccountCreatedTimestamp(new Date().toISOString())
+          }
+        });
+        mailNotification = {
+          triggered: true,
+          eventType: 'USER_REMOVED',
+          ok: Boolean(remRes?.ok),
+          error: remRes?.ok ? null : (remRes?.error || 'Dispatch failed')
+        };
+        if (!remRes?.ok) {
+          console.error('[EaseLand Governance Mail] Admin user removal email failed:', targetEmail, remRes?.error);
+        } else {
+          console.log('[EaseLand Governance Mail] Admin user removal email sent:', targetEmail);
+        }
+      } catch (remMailErr) {
+        console.error('[EaseLand Governance Mail] Unexpected removal mail error:', remMailErr.message);
+      }
+    }
+
+    return res.json({ success: true, message: 'User account and all posted properties cascade deleted successfully.', mailNotification });
   } catch (err) {
     return res.status(500).json({ success: false, error: err.message });
   }

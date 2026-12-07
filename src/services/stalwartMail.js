@@ -475,6 +475,18 @@ const OWNER_DECISION_CONFIG = {
     ctaLabel: 'Review Feedback in Dashboard',
     securityNote: 'Your previously approved listing remains LIVE and visible on EaseLand without interruption.',
     buildSubject: (summary) => `Proposed listing updates declined: ${summary.title} (${summary.referenceId})`
+  },
+  DELETED_BY_ADMIN: {
+    eyebrow: 'Listing Removed',
+    heading: 'Your property listing was removed by Admin',
+    intro: 'An EaseLand administrator has removed your property listing from the platform. Details and notes are provided below:',
+    badgeText: 'REMOVED BY ADMIN',
+    badgeBg: '#fff1f2',
+    badgeBorder: '#f43f5e',
+    badgeTextColor: '#9f1239',
+    ctaLabel: 'Open Owner Dashboard',
+    securityNote: 'If you believe this removal was made in error or need clarification, reply to this email or contact our support desk.',
+    buildSubject: (summary) => `Listing removed by Admin: ${summary.title} (${summary.referenceId})`
   }
 };
 
@@ -952,8 +964,202 @@ export async function sendStalwartAdminPropertySubmissionNotification({
   });
 }
 
+const USER_GOVERNANCE_CONFIG = {
+  SUSPENDED: {
+    eyebrow: 'Account Governance Notice',
+    heading: 'Your EaseLand account has been temporarily suspended',
+    intro: 'An EaseLand administrator has temporarily suspended access to your account. Please review the details below:',
+    badgeText: 'ACCOUNT SUSPENDED',
+    badgeBg: '#fff1f2',
+    badgeBorder: '#f43f5e',
+    badgeTextColor: '#9f1239',
+    ctaLabel: 'Contact EaseLand Support',
+    useSupportCta: true,
+    securityNote: 'During suspension, publishing and account actions are restricted. Reply to this email if you would like to appeal or submit clarifications.',
+    buildSubject: () => 'Notice: Your EaseLand account has been temporarily suspended'
+  },
+  UNSUSPENDED: {
+    eyebrow: 'Account Restored',
+    heading: 'Your EaseLand account suspension has been lifted',
+    intro: 'Good news — an EaseLand administrator has lifted the suspension on your account. Your full platform access is now active again:',
+    badgeText: 'ACCOUNT ACTIVE',
+    badgeBg: '#ecfdf5',
+    badgeBorder: '#10b981',
+    badgeTextColor: '#065f46',
+    ctaLabel: 'Open Your EaseLand Dashboard',
+    useSupportCta: false,
+    securityNote: 'Thank you for your cooperation. You can log in immediately to manage your listings and enquiries.',
+    buildSubject: () => 'Good news: Your EaseLand account has been restored'
+  },
+  REMOVED: {
+    eyebrow: 'Account Removal Notice',
+    heading: 'Your EaseLand account has been permanently removed',
+    intro: 'An EaseLand administrator has permanently removed your EaseLand account and associated platform records. Details are below:',
+    badgeText: 'ACCOUNT REMOVED',
+    badgeBg: '#fff1f2',
+    badgeBorder: '#f43f5e',
+    badgeTextColor: '#9f1239',
+    ctaLabel: 'Contact EaseLand Support',
+    useSupportCta: true,
+    securityNote: 'If you think this action was taken in error, reply to this email with your account details so our compliance team can review.',
+    buildSubject: () => 'Important: Your EaseLand account has been removed'
+  },
+  ROLE_UPDATED: {
+    eyebrow: 'Account Privileges Updated',
+    heading: 'Your EaseLand account role was updated',
+    intro: 'An EaseLand administrator has updated the access role on your EaseLand account:',
+    badgeText: 'ROLE UPDATED',
+    badgeBg: '#fffbeb',
+    badgeBorder: '#f59e0b',
+    badgeTextColor: '#92400e',
+    ctaLabel: 'Open EaseLand',
+    useSupportCta: false,
+    securityNote: 'If you did not expect this privilege update, please contact our support team immediately.',
+    buildSubject: (meta) => `Your EaseLand account role was updated to ${meta.nextRole || 'Updated Role'}`
+  }
+};
+
 /**
- * Sends Property Owner email alert when Admin approves, requests changes, or rejects.
+ * Builds a branded user email notification for Admin governance actions
+ * (SUSPENDED, UNSUSPENDED, REMOVED, ROLE_UPDATED).
+ */
+export function buildUserGovernanceActionEmailPayload({
+  accountId,
+  draftsMailboxId,
+  identityId,
+  fromEmail,
+  fromName,
+  replyTo,
+  toEmail,
+  userName = '',
+  actionType = 'SUSPENDED',
+  metadata = {},
+  appUrl = DEFAULT_APP_URL
+}) {
+  const safeReplyTo = normalizeEmailAddress(replyTo) || DEFAULT_REPLY_TO;
+  const cfg = USER_GOVERNANCE_CONFIG[actionType] || USER_GOVERNANCE_CONFIG.SUSPENDED;
+  const baseApp = String(appUrl || DEFAULT_APP_URL).replace(/\/+$/, '');
+  const ctaUrl = cfg.useSupportCta
+    ? `mailto:${safeReplyTo}`
+    : (normalizeActionUrl(`${baseApp}/dashboard`) || `${DEFAULT_APP_URL}/dashboard`);
+
+  const rows = [
+    { label: 'Member Name', value: String(userName || '').trim() || 'EaseLand Member' },
+    { label: 'Account Email', value: toEmail },
+    { label: 'Account Action', value: cfg.badgeText }
+  ];
+  if (actionType === 'SUSPENDED') {
+    if (metadata.durationLabel) rows.push({ label: 'Duration', value: metadata.durationLabel });
+    if (metadata.suspendedUntilLabel) rows.push({ label: 'Suspended Until', value: metadata.suspendedUntilLabel });
+    if (metadata.reason) rows.push({ label: 'Reason', value: metadata.reason });
+  } else if (actionType === 'REMOVED') {
+    if (metadata.reason) rows.push({ label: 'Reason', value: metadata.reason });
+  } else if (actionType === 'ROLE_UPDATED') {
+    if (metadata.previousRole) rows.push({ label: 'Previous Role', value: metadata.previousRole });
+    if (metadata.nextRole) rows.push({ label: 'New Role', value: metadata.nextRole });
+  }
+  rows.push({
+    label: 'Actioned At',
+    value: metadata.actionedAtLabel || formatAccountCreatedTimestamp(new Date().toISOString())
+  });
+
+  const cleanName = String(userName || '').trim();
+  const greetingPrefix = cleanName && cleanName !== 'EaseLand User' ? `Hi ${cleanName}, ` : '';
+
+  const plainTextLines = [
+    'Hello,',
+    '',
+    `${greetingPrefix}${cfg.intro}`,
+    '',
+    ...rows.map(r => `${r.label}: ${r.value}`),
+    '',
+    `${cfg.ctaLabel}: ${ctaUrl}`,
+    '',
+    cfg.securityNote,
+    '',
+    `Questions? Contact ${safeReplyTo}.`,
+    '',
+    'EaseLand',
+    baseApp
+  ];
+
+  const primaryBlockHtml = `<div style="margin:0 0 16px 0;">
+          <span style="display:inline-block;padding:6px 12px;border-radius:999px;background-color:${cfg.badgeBg};border:1px solid ${cfg.badgeBorder};color:${cfg.badgeTextColor};font-size:11px;font-weight:800;letter-spacing:0.8px;text-transform:uppercase;">${escapeHtml(cfg.badgeText)}</span>
+        </div>
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:0 0 18px 0;background-color:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;overflow:hidden;">
+          ${renderSummaryRowsHtml(rows)}
+        </table>
+        <table role="presentation" cellspacing="0" cellpadding="0" style="margin:0 0 16px 0;">
+          <tr>
+            <td align="center" style="border-radius:10px;background-color:#071026;border:2px solid #f59e0b;">
+              <a href="${escapeHtml(ctaUrl)}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:13px 26px;font-size:14px;font-weight:700;color:#f59e0b;text-decoration:none;">${escapeHtml(cfg.ctaLabel)}</a>
+            </td>
+          </tr>
+        </table>`;
+
+  const htmlBody = renderEaseLandEmailHtml({
+    eyebrow: cfg.eyebrow,
+    heading: cfg.heading,
+    intro: `${greetingPrefix}${cfg.intro}`,
+    primaryBlockHtml,
+    securityNote: escapeHtml(cfg.securityNote),
+    secondaryNoteHtml: `Questions or appeals? Contact our governance team at <a href="mailto:${escapeHtml(safeReplyTo)}" style="color:#0b2545;font-weight:600;text-decoration:underline;">${escapeHtml(safeReplyTo)}</a>.`,
+    replyTo: safeReplyTo
+  });
+
+  return buildJmapEmailPayload({
+    accountId,
+    draftsMailboxId,
+    identityId,
+    fromEmail,
+    fromName,
+    replyTo: safeReplyTo,
+    toEmail,
+    subject: cfg.buildSubject(metadata),
+    plainTextBody: plainTextLines.join('\n'),
+    htmlBody
+  });
+}
+
+/**
+ * Sends a branded user governance notification email (SUSPENDED, UNSUSPENDED, REMOVED, ROLE_UPDATED).
+ */
+export async function sendStalwartUserGovernanceEmail({
+  email,
+  userName = '',
+  actionType = 'SUSPENDED',
+  metadata = {},
+  env = process.env,
+  fetchImpl = fetch
+}) {
+  const toEmail = normalizeEmailAddress(email);
+  if (!toEmail) {
+    return { ok: false, status: 400, error: 'A valid user email address is required.' };
+  }
+
+  const appUrl = resolveAppBaseUrl(env);
+  return dispatchStalwartJmap({
+    env,
+    fetchImpl,
+    buildPayload: (ctx, config) =>
+      buildUserGovernanceActionEmailPayload({
+        accountId: ctx.accountId,
+        draftsMailboxId: ctx.draftsMailboxId,
+        identityId: ctx.identityId,
+        fromEmail: config.fromEmail,
+        fromName: config.fromName,
+        replyTo: config.replyTo,
+        toEmail,
+        userName,
+        actionType,
+        metadata,
+        appUrl
+      })
+  });
+}
+
+/**
+ * Sends Property Owner email alert when Admin approves, requests changes, rejects, or deletes a property.
  */
 export async function sendStalwartOwnerPropertyDecisionNotification({
   email,

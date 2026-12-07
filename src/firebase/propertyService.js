@@ -834,7 +834,8 @@ export async function updateOwnerProperty(propertyId, ownerId, updates) {
         isPublished: true,
         isPlatformVerified: true,
         updatedAt: new Date().toISOString(),
-        isOwnerDraftEdit: true
+        isOwnerDraftEdit: true,
+        isExplicitVerificationSubmit: true
       };
 
       await syncPropertyToPostgres(payload);

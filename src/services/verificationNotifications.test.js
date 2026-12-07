@@ -297,10 +297,56 @@ test('sendStalwartAdminPropertySubmissionNotification & sendStalwartOwnerPropert
   assert.match(dispatchedSubjects[1], /Your EaseLand property is now LIVE/);
 });
 
-test('server.js wires dispatchVerificationWorkflowEmail into handlePropertyUpsert', () => {
+test('server.js defines resolveIsAdminPropertyAction in handlePropertyUpsert and notifies owners on DELETED_BY_ADMIN', () => {
   const serverSrc = fs.readFileSync(path.resolve(__dirname, '../../server.js'), 'utf8');
+  assert.match(serverSrc, /function resolveIsAdminPropertyAction/);
+  assert.match(serverSrc, /const isAdminAction = resolveIsAdminPropertyAction\(p\);/);
   assert.match(serverSrc, /detectVerificationMailEvent/);
   assert.match(serverSrc, /dispatchVerificationWorkflowEmail/);
   assert.match(serverSrc, /resolveOwnerContactForMail/);
+  assert.match(serverSrc, /decision: 'DELETED_BY_ADMIN'/);
+
+  const delPayload = buildOwnerPropertyDecisionEmailPayload({
+    accountId: 'a1',
+    draftsMailboxId: 'd1',
+    identityId: 'i1',
+    fromEmail: 'admin@easeland.in',
+    fromName: 'EaseLand',
+    replyTo: 'support@easeland.in',
+    toEmail: 'owner@example.com',
+    ownerName: 'Srinivas',
+    decision: 'DELETED_BY_ADMIN',
+    notes: 'Duplicate or policy violation',
+    property: { propertyId: 'p99', referenceId: 'EL-PROP-99', title: 'East Avenue Plot' }
+  });
+  const delEmail = delPayload.methodCalls[0][1].create.m1;
+  assert.match(delEmail.subject, /Listing removed by Admin/);
+  assert.match(delEmail.bodyValues.bHtml.value, /REMOVED BY ADMIN/);
+  assert.match(delEmail.bodyValues.bText.value, /Duplicate or policy violation/);
+
+  // Re-submitting after EDITS_REJECTED triggers ADMIN_NEW_SUBMISSION (REAUDIT)
+  const reauditAfterReject = detectVerificationMailEvent({
+    previousProperty: { listingStatus: 'LIVE', hasPendingEdits: false, reAuditStatus: 'EDITS_REJECTED' },
+    nextProperty: {
+      propertyId: 'p55',
+      referenceId: 'EL-PROP-55',
+      listingStatus: 'LIVE',
+      hasPendingEdits: true,
+      reAuditStatus: 'PENDING_VERIFICATION',
+      pendingReauditData: { title: 'Fixed Corner Plot' }
+    },
+    incomingPayload: { isExplicitVerificationSubmit: true, reAuditStatus: 'PENDING_VERIFICATION' }
+  });
+  assert.equal(reauditAfterReject?.eventType, 'ADMIN_NEW_SUBMISSION');
+  assert.equal(reauditAfterReject?.submissionKind, 'REAUDIT');
+
+  // Editing an already PENDING_VERIFICATION submission and hitting Submit triggers RESUBMISSION
+  const editPendingResubmit = detectVerificationMailEvent({
+    previousProperty: { listingStatus: 'PENDING_VERIFICATION' },
+    nextProperty: { propertyId: 'p56', referenceId: 'EL-PROP-56', listingStatus: 'PENDING_VERIFICATION', title: 'Updated Plot 56' },
+    incomingPayload: { listingStatus: 'PENDING_VERIFICATION', isExplicitVerificationSubmit: true }
+  });
+  assert.equal(editPendingResubmit?.eventType, 'ADMIN_NEW_SUBMISSION');
+  assert.equal(editPendingResubmit?.submissionKind, 'RESUBMISSION');
 });
 
