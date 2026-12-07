@@ -590,7 +590,7 @@ function saveLocalProperty(p, existingOverride = null) {
       'ownerId', 'owner_id', 'listingStatus', 'listing_status', 'status',
       'isPublished', 'is_published', 'isPlatformVerified', 'verificationStatus',
       'createdAt', 'created_at', 'views', 'enquiriesCount', 'isAlreadyLive',
-      'isAdmin', 'isAdminApproval', 'adminVerified', 'verifiedBy'
+      'isAdmin', 'isAdminApproval', 'adminVerified', 'verifiedBy', 'isExplicitVerificationSubmit'
     ];
     for (const [k, v] of Object.entries(incomingProposed)) {
       if (!protectedKeys.includes(k) && v !== undefined && v !== null && v !== '') {
@@ -715,6 +715,9 @@ function saveLocalProperty(p, existingOverride = null) {
       updated.verificationStatus = 'Pending Verification';
     }
   }
+
+  // Strip transient submit trigger flag so it is never persisted across subsequent draft saves
+  delete updated.isExplicitVerificationSubmit;
 
   localPropsMap.set(pId, updated);
 

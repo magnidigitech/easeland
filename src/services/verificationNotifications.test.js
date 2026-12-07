@@ -70,6 +70,39 @@ test('detectVerificationMailEvent: resubmission and live re-audit trigger ADMIN_
   assert.equal(reAudit?.eventType, 'ADMIN_NEW_SUBMISSION');
   assert.equal(reAudit?.submissionKind, 'REAUDIT');
   assert.equal(reAudit?.propertySnapshot.title, 'Revised Corner Plot');
+
+  // Explicit resubmission when status was ALREADY PENDING_VERIFICATION (e.g. Edit Listing -> Submit again)
+  const repeatPendingSubmit = detectVerificationMailEvent({
+    previousProperty: { listingStatus: 'PENDING_VERIFICATION' },
+    nextProperty: { propertyId: 'p3', listingStatus: 'PENDING_VERIFICATION', title: 'Edited Pending Plot' },
+    incomingPayload: { listingStatus: 'PENDING_VERIFICATION', isExplicitVerificationSubmit: true }
+  });
+  assert.equal(repeatPendingSubmit?.eventType, 'ADMIN_NEW_SUBMISSION');
+  assert.equal(repeatPendingSubmit?.submissionKind, 'RESUBMISSION');
+
+  // Explicit re-audit submit after /api/upload pre-flagged reAuditStatus='PENDING_VERIFICATION'
+  const repeatReAuditSubmit = detectVerificationMailEvent({
+    previousProperty: { listingStatus: 'LIVE', hasPendingEdits: true, reAuditStatus: 'PENDING_VERIFICATION' },
+    nextProperty: {
+      propertyId: 'p4',
+      listingStatus: 'LIVE',
+      hasPendingEdits: true,
+      reAuditStatus: 'PENDING_VERIFICATION',
+      pendingReauditData: { title: 'New Photo + Price' }
+    },
+    incomingPayload: {
+      hasPendingEdits: true,
+      reAuditStatus: 'PENDING_VERIFICATION',
+      isOwnerSubmission: true,
+      isExplicitVerificationSubmit: true
+    }
+  });
+  assert.equal(repeatReAuditSubmit?.eventType, 'ADMIN_NEW_SUBMISSION');
+  assert.equal(repeatReAuditSubmit?.submissionKind, 'REAUDIT');
+  assert.equal(repeatReAuditSubmit?.propertySnapshot.title, 'New Photo + Price');
+
+  const propSvcSrc = fs.readFileSync(path.resolve(__dirname, '../firebase/propertyService.js'), 'utf8');
+  assert.match(propSvcSrc, /isExplicitVerificationSubmit:\s*true/);
 });
 
 test('detectVerificationMailEvent: admin approve, request changes, reject, and reject edits fire once cleanly', () => {

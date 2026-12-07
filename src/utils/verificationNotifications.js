@@ -138,10 +138,17 @@ export function detectVerificationMailEvent({
     ''
   ).trim();
 
+  const isExplicitVerificationSubmit = incoming.isExplicitVerificationSubmit === true;
+
   if (!isAdminAction) {
-    // 1a. Initial submission or resubmission after CHANGES_REQUIRED / REJECTED
-    if (nextStatus === 'PENDING_VERIFICATION' && prevStatus !== 'PENDING_VERIFICATION') {
-      const isResubmission = prevStatus === 'CHANGES_REQUIRED' || prevStatus === 'CHANGES_REQUESTED' || prevStatus === 'REJECTED';
+    // 1a. Initial submission or explicit resubmission (even if status was already PENDING_VERIFICATION)
+    if (nextStatus === 'PENDING_VERIFICATION' && (prevStatus !== 'PENDING_VERIFICATION' || isExplicitVerificationSubmit)) {
+      const isResubmission = (
+        prevStatus === 'CHANGES_REQUIRED' ||
+        prevStatus === 'CHANGES_REQUESTED' ||
+        prevStatus === 'REJECTED' ||
+        prevStatus === 'PENDING_VERIFICATION'
+      );
       return {
         eventType: 'ADMIN_NEW_SUBMISSION',
         submissionKind: isResubmission ? 'RESUBMISSION' : 'INITIAL',
@@ -151,10 +158,10 @@ export function detectVerificationMailEvent({
       };
     }
 
-    // 1b. Re-audit submission on an already LIVE property
+    // 1b. Re-audit submission on an already LIVE property (fires on first transition OR explicit re-submit)
     const prevWasPendingReaudit = Boolean(prev.hasPendingEdits) && prevReAudit === 'PENDING_VERIFICATION';
     const nextIsPendingReaudit = nextStatus === 'LIVE' && Boolean(next.hasPendingEdits) && nextReAudit === 'PENDING_VERIFICATION';
-    if (nextIsPendingReaudit && !prevWasPendingReaudit) {
+    if (nextIsPendingReaudit && (!prevWasPendingReaudit || isExplicitVerificationSubmit)) {
       const pendingProposed = next.pendingReauditData && typeof next.pendingReauditData === 'object'
         ? next.pendingReauditData
         : {};

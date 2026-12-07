@@ -990,7 +990,8 @@ export async function submitPropertyForVerification(propertyId, ownerId, formDat
         verifiedBy: null,
         updatedAt: new Date().toISOString(),
         isOwnerDraftEdit: true,
-        isOwnerSubmission: true
+        isOwnerSubmission: true,
+        isExplicitVerificationSubmit: true
       };
     } else {
       const mergedData = {
@@ -1026,7 +1027,9 @@ export async function submitPropertyForVerification(propertyId, ownerId, formDat
         pendingReauditData: null,
         reAuditStatus: null,
         submittedAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString()
+        updatedAt: new Date().toISOString(),
+        isOwnerSubmission: true,
+        isExplicitVerificationSubmit: true
       };
     }
 
