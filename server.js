@@ -13,6 +13,7 @@ import { fileURLToPath } from 'url';
 import {
   normalizeEmailAddress,
   sendStalwart2FAOtp,
+  sendStalwartAdminGeneralContactNotification,
   sendStalwartAdminNewUserNotification,
   sendStalwartAdminPropertySubmissionNotification,
   sendStalwartAdminVisitorLeadNotification,
@@ -30,6 +31,10 @@ import {
   formatAccountCreatedTimestamp,
   processAdminNewUserNotification
 } from './src/utils/adminNewUserNotification.js';
+import {
+  buildGeneralContactWhatsAppUrl,
+  normalizeGeneralContactPayload
+} from './src/utils/generalContactMessage.js';
 let PAN_INDIA_ADMINISTRATIVE_HIERARCHY = {};
 let getIndiaStates = () => Object.keys(PAN_INDIA_ADMINISTRATIVE_HIERARCHY);
 let getIndiaDistricts = (stateName) => PAN_INDIA_ADMINISTRATIVE_HIERARCHY[stateName] || [];
@@ -1001,6 +1006,21 @@ async function initPgDb() {
         raw_data JSONB,
         created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
         updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+      );
+    `);
+
+    // 12. General Contact Inquiries Table
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS contact_inquiries (
+        inquiry_id VARCHAR(100) PRIMARY KEY,
+        name TEXT NOT NULL,
+        email VARCHAR(255) NOT NULL,
+        phone VARCHAR(50),
+        subject TEXT NOT NULL,
+        message TEXT NOT NULL,
+        status VARCHAR(50) DEFAULT 'NEW',
+        raw_data JSONB,
+        created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
       );
     `);
 
@@ -4063,6 +4083,114 @@ app.post('/api/visitors', async (req, res) => {
     });
   } catch (err) {
     return res.status(500).json({ success: false, error: 'Database save failed: ' + err.message });
+  }
+});
+
+// Submit General Contact Inquiry -> PostgreSQL + CRM Lead + Stalwart Mail + Formatted WhatsApp payload
+app.post('/api/contact', async (req, res) => {
+  try {
+    const check = normalizeGeneralContactPayload(req.body || {});
+    if (!check.valid) {
+      return res.status(400).json({ success: false, error: check.error });
+    }
+
+    const inquiryId = 'INQ-' + Date.now().toString().slice(-6) + '-' + Math.random().toString(36).substring(2, 5).toUpperCase();
+    const nowIso = new Date().toISOString();
+    const inquiry = {
+      id: inquiryId,
+      inquiryId,
+      ...check.payload,
+      status: 'NEW',
+      createdAt: nowIso
+    };
+
+    const P = String.fromCharCode(36);
+    await pgPool.query(
+      'INSERT INTO contact_inquiries (inquiry_id, name, email, phone, subject, message, status, raw_data, created_at) ' +
+      'VALUES (' + P + '1, ' + P + '2, ' + P + '3, ' + P + '4, ' + P + '5, ' + P + '6, \'NEW\', ' + P + '7, NOW());',
+      [
+        inquiryId,
+        inquiry.name,
+        inquiry.email,
+        inquiry.phone,
+        inquiry.subject,
+        inquiry.message,
+        JSON.stringify(inquiry)
+      ]
+    );
+
+    const leadId = 'lead-' + inquiryId.toLowerCase();
+    let crmSynced = false;
+    try {
+      await pgPool.query(
+        'INSERT INTO crm_leads (' +
+        'lead_id, name, phone, email, source, score, status, preferred_location, ' +
+        'preferred_property_type, budget_min, budget_max, budget_display, assigned_agent, ' +
+        'notes, tags, raw_data, created_at, updated_at' +
+        ') VALUES (' +
+        P + '1, ' + P + '2, ' + P + '3, ' + P + '4, \'WEBSITE_CONTACT_FORM\', \'WARM\', \'NEW\', ' +
+        '\'General Inquiry\', \'Platform Assistance\', 0, 0, \'Contact Form\', \'EaseLand Admin\', ' +
+        P + '5, \'["General Inquiry", "Contact Form"]\'::jsonb, ' + P + '6, NOW(), NOW()' +
+        ') ON CONFLICT (lead_id) DO UPDATE SET updated_at = NOW();',
+        [
+          leadId,
+          inquiry.name,
+          inquiry.phone,
+          inquiry.email,
+          '[' + inquiry.subject + '] ' + inquiry.message,
+          JSON.stringify(inquiry)
+        ]
+      );
+      broadcastCrmEvent('LEAD_CREATED', {
+        id: leadId,
+        leadId,
+        name: inquiry.name,
+        phone: inquiry.phone,
+        email: inquiry.email
+      });
+      crmSynced = true;
+    } catch (crmErr) {
+      console.warn('[EaseLand Contact CRM] Note:', crmErr.message);
+    }
+
+    let mailNotification = { triggered: true, ok: false, error: null };
+    try {
+      const mailRes = await sendStalwartAdminGeneralContactNotification({
+        inquiry,
+        recipientEmail: req.body?.recipientEmail || ''
+      });
+      mailNotification = {
+        triggered: true,
+        ok: Boolean(mailRes?.ok),
+        error: mailRes?.ok ? null : (mailRes?.error || 'Failed to dispatch email')
+      };
+      if (!mailRes?.ok) {
+        console.error('[EaseLand Contact Mail] Admin dispatch failed:', inquiryId, mailRes?.error);
+      } else {
+        console.log('[EaseLand Contact Mail] Admin email sent for contact inquiry:', inquiryId);
+      }
+    } catch (mailErr) {
+      mailNotification = { triggered: true, ok: false, error: mailErr.message };
+    }
+
+    const { formattedText, whatsappUrl } = buildGeneralContactWhatsAppUrl(
+      inquiry,
+      req.body?.supportPhone || ''
+    );
+
+    return res.json({
+      success: true,
+      inquiryId,
+      leadId,
+      crmSynced,
+      inquiry,
+      formattedWhatsAppText: formattedText,
+      whatsappUrl,
+      mailNotification
+    });
+  } catch (err) {
+    console.error('CRITICAL: General contact inquiry failed:', err.message);
+    return res.status(500).json({ success: false, error: 'Failed to submit contact inquiry: ' + err.message });
   }
 });
 

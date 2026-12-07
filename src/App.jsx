@@ -32,7 +32,8 @@ import { getFirstUploadedImage, getCategoryFallbackImage } from './utils/categor
 import { trackPageView } from './utils/metaPixel.js';
 import { parseRouteFromUrl } from './utils/routeUtils.js';
 import { EASELAND_SUPPORT_DISPLAY_LABEL, getEaselandTelHref, getEaselandWhatsAppHref } from './utils/easelandContact.js';
-import { ShieldCheck, Search, Building2, MapPin, Heart, ChevronRight, Send, CheckCircle2, ChevronDown, ChevronUp, AlertTriangle, X, Settings, User, Sparkles, PlusCircle, Facebook, Instagram } from 'lucide-react';
+import { buildGeneralContactWhatsAppUrl, formatInquiryTimestamp } from './utils/generalContactMessage.js';
+import { ShieldCheck, Search, Building2, MapPin, Heart, ChevronRight, Send, CheckCircle2, ChevronDown, ChevronUp, AlertTriangle, X, Settings, User, Sparkles, PlusCircle, Facebook, Instagram, MessageCircle, Copy, Check, Phone } from 'lucide-react';
 import { DEFAULT_SHOWCASE_PROPERTIES } from './services/showcaseProperties.js';
 import AnimatedPromotionBanner from './components/AnimatedPromotionBanner.jsx';
 import RegionalHubsSection from './components/RegionalHubsSection.jsx';
@@ -234,6 +235,9 @@ export default function App() {
   const [generalContact, setGeneralContact] = useState({ name: '', email: '', phone: '', subject: '', message: '' });
   const [generalContactSubmitted, setGeneralContactSubmitted] = useState(false);
   const [generalContactLoading, setGeneralContactLoading] = useState(false);
+  const [generalContactError, setGeneralContactError] = useState('');
+  const [generalContactReceipt, setGeneralContactReceipt] = useState(null);
+  const [generalContactCopied, setGeneralContactCopied] = useState(false);
 
   // Fetch properties based on active filters (Live PostgreSQL + Firestore + LocalStorage)
   const loadProperties = async () => {
@@ -870,13 +874,62 @@ export default function App() {
     changeActivePage('home');
   };
 
-  const handleGeneralContactSubmit = (e) => {
+  const handleGeneralContactSubmit = async (e) => {
     e.preventDefault();
+    setGeneralContactError('');
     setGeneralContactLoading(true);
-    setTimeout(() => {
-      setGeneralContactLoading(false);
+    try {
+      const res = await fetch('/api/contact', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...generalContact,
+          recipientEmail: siteConfig?.contact?.recipientEmail || '',
+          supportPhone: siteConfig?.footer?.supportPhone || ''
+        })
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) {
+        setGeneralContactError(json?.error || `Unable to submit inquiry (HTTP ${res.status}). Please try again.`);
+        return;
+      }
+
+      const fallbackFmt = buildGeneralContactWhatsAppUrl(
+        { ...generalContact, inquiryId: json.inquiryId },
+        siteConfig?.footer?.supportPhone || ''
+      );
+
+      setGeneralContactReceipt({
+        inquiryId: json.inquiryId,
+        inquiry: json.inquiry || { ...generalContact, createdAt: new Date().toISOString() },
+        formattedWhatsAppText: json.formattedWhatsAppText || fallbackFmt.formattedText,
+        whatsappUrl: json.whatsappUrl || fallbackFmt.whatsappUrl,
+        mailNotification: json.mailNotification || { ok: false }
+      });
       setGeneralContactSubmitted(true);
-    }, 600);
+      setGeneralContactCopied(false);
+    } catch (err) {
+      setGeneralContactError(err?.message || 'Network error sending your message. Please check your connection.');
+    } finally {
+      setGeneralContactLoading(false);
+    }
+  };
+
+  const handleCopyFormattedContact = async () => {
+    if (!generalContactReceipt?.formattedWhatsAppText) return;
+    try {
+      await navigator.clipboard.writeText(generalContactReceipt.formattedWhatsAppText);
+      setGeneralContactCopied(true);
+      setTimeout(() => setGeneralContactCopied(false), 2500);
+    } catch (e) {}
+  };
+
+  const handleResetGeneralContact = () => {
+    setGeneralContact({ name: '', email: '', phone: '', subject: '', message: '' });
+    setGeneralContactReceipt(null);
+    setGeneralContactSubmitted(false);
+    setGeneralContactError('');
+    setGeneralContactCopied(false);
   };
 
   const faqs = safeArray(siteConfig?.faqs || siteConfig?.faq).map(f => ({
@@ -1333,14 +1386,112 @@ export default function App() {
                 <h3 className="text-xl font-extrabold text-slate-900 mb-1">{siteConfig?.contact?.heading || 'Have Questions? Contact EaseLand Admin'}</h3>
                 <p className="text-xs text-slate-600 font-medium mb-6">{siteConfig?.contact?.subheading || 'Website inquiries, platform feedback, or support assistance.'}</p>
 
-                {generalContactSubmitted ? (
-                  <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-5 text-center text-emerald-900 space-y-2">
-                    <CheckCircle2 className="w-8 h-8 text-emerald-600 mx-auto" />
-                    <h4 className="text-base font-bold text-emerald-950">Message Delivered to EaseLand Support!</h4>
-                    <p className="text-xs text-emerald-800">Our platform team will review your message and reach out shortly.</p>
+                {generalContactSubmitted && generalContactReceipt ? (
+                  <div className="bg-emerald-50/70 border border-emerald-200 rounded-2xl p-5 sm:p-6 text-slate-900 space-y-5">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-emerald-200/80 pb-4">
+                      <div className="flex items-start gap-3">
+                        <div className="w-10 h-10 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
+                          <CheckCircle2 className="w-6 h-6" />
+                        </div>
+                        <div>
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <h4 className="text-base font-extrabold text-emerald-950">
+                              {generalContactReceipt.mailNotification?.ok
+                                ? 'Formatted Inquiry Emailed to EaseLand!'
+                                : 'Formatted Inquiry Saved — Send on WhatsApp'}
+                            </h4>
+                            <span className="px-2 py-0.5 rounded-full bg-slate-900 text-amber-300 text-[10px] font-black tracking-wider">
+                              {generalContactReceipt.inquiryId}
+                            </span>
+                          </div>
+                          <p className="text-xs text-emerald-900/90 mt-0.5 font-medium">
+                            {generalContactReceipt.mailNotification?.ok
+                              ? 'Your formatted message was delivered to EaseLand Mail & CRM. You can also send it directly to EaseLand WhatsApp below.'
+                              : 'Your inquiry was saved to EaseLand CRM. Click below to send this formatted message straight to EaseLand WhatsApp.'}
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* CLEAN FORMATTED MESSAGE PREVIEW CARD */}
+                    <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+                      <div className="bg-slate-900 text-white px-4 py-2.5 flex items-center justify-between">
+                        <span className="text-[11px] font-black uppercase tracking-wider text-amber-300">
+                          Formatted Inquiry Summary
+                        </span>
+                        <span className="text-[10px] font-semibold text-slate-300">
+                          {formatInquiryTimestamp(generalContactReceipt.inquiry?.createdAt)}
+                        </span>
+                      </div>
+                      <div className="p-4 text-xs space-y-2.5">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pb-2.5 border-b border-slate-100">
+                          <div>
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">From</span>
+                            <span className="font-extrabold text-slate-900">{generalContactReceipt.inquiry?.name}</span>
+                          </div>
+                          <div>
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">Email</span>
+                            <span className="font-bold text-slate-800">{generalContactReceipt.inquiry?.email}</span>
+                          </div>
+                          {generalContactReceipt.inquiry?.phone && (
+                            <div>
+                              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">Mobile / WhatsApp</span>
+                              <span className="font-bold text-slate-800">{generalContactReceipt.inquiry.phone}</span>
+                            </div>
+                          )}
+                          <div>
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">Subject</span>
+                            <span className="font-extrabold text-slate-900">{generalContactReceipt.inquiry?.subject}</span>
+                          </div>
+                        </div>
+                        <div>
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block mb-1">Message</span>
+                          <p className="text-slate-700 font-medium whitespace-pre-line leading-relaxed bg-slate-50 rounded-lg p-3 border border-slate-100">
+                            {generalContactReceipt.inquiry?.message}
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* ACTION ROW: SEND ON WHATSAPP + COPY + NEW INQUIRY */}
+                    <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+                      <a
+                        href={generalContactReceipt.whatsappUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs py-3.5 px-5 rounded-xl shadow-md flex items-center justify-center gap-2 transition-all"
+                      >
+                        <MessageCircle className="w-4 h-4 fill-current" />
+                        <span>Send Formatted Inquiry to WhatsApp →</span>
+                      </a>
+
+                      <button
+                        type="button"
+                        onClick={handleCopyFormattedContact}
+                        className="px-4 py-3.5 bg-white hover:bg-slate-50 text-slate-800 font-extrabold text-xs rounded-xl border border-slate-300 flex items-center justify-center gap-1.5 transition-all cursor-pointer"
+                      >
+                        {generalContactCopied ? <Check className="w-4 h-4 text-emerald-600" /> : <Copy className="w-4 h-4 text-slate-500" />}
+                        <span>{generalContactCopied ? 'Copied!' : 'Copy Text'}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={handleResetGeneralContact}
+                        className="px-4 py-3.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs rounded-xl transition-all cursor-pointer"
+                      >
+                        New Message
+                      </button>
+                    </div>
                   </div>
                 ) : (
                   <form onSubmit={handleGeneralContactSubmit} className="space-y-4">
+                    {generalContactError && (
+                      <div className="p-3 bg-red-50 border border-red-200 text-red-700 text-xs font-bold rounded-xl flex items-center gap-2">
+                        <AlertTriangle className="w-4 h-4 shrink-0" />
+                        <span>{generalContactError}</span>
+                      </div>
+                    )}
+
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       <div>
                         <label className="block text-xs font-bold text-slate-700 mb-1">Your Name</label>
@@ -1366,16 +1517,33 @@ export default function App() {
                       </div>
                     </div>
 
-                    <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-1">Subject</label>
-                      <input
-                        type="text"
-                        required
-                        placeholder="Inquiry about platform verification"
-                        value={generalContact.subject}
-                        onChange={(e) => setGeneralContact({ ...generalContact, subject: e.target.value })}
-                        className="w-full p-3 bg-gray-50 border border-gray-300 rounded-xl text-xs font-bold text-slate-900 focus:bg-white focus:ring-2 focus:ring-amber-400 focus:outline-none"
-                      />
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">Subject</label>
+                        <input
+                          type="text"
+                          required
+                          placeholder="Inquiry about platform verification"
+                          value={generalContact.subject}
+                          onChange={(e) => setGeneralContact({ ...generalContact, subject: e.target.value })}
+                          className="w-full p-3 bg-gray-50 border border-gray-300 rounded-xl text-xs font-bold text-slate-900 focus:bg-white focus:ring-2 focus:ring-amber-400 focus:outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">
+                          Phone / WhatsApp <span className="text-slate-400 font-normal">(Optional)</span>
+                        </label>
+                        <div className="relative">
+                          <Phone className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-3.5" />
+                          <input
+                            type="tel"
+                            placeholder="10-digit mobile number"
+                            value={generalContact.phone}
+                            onChange={(e) => setGeneralContact({ ...generalContact, phone: e.target.value })}
+                            className="w-full pl-8 pr-3 py-3 bg-gray-50 border border-gray-300 rounded-xl text-xs font-bold text-slate-900 focus:bg-white focus:ring-2 focus:ring-amber-400 focus:outline-none"
+                          />
+                        </div>
+                      </div>
                     </div>
 
                     <div>
@@ -1393,10 +1561,10 @@ export default function App() {
                     <button
                       type="submit"
                       disabled={generalContactLoading}
-                      className="w-full bg-metallic-gold hover:bg-amber-400 text-slate-950 font-extrabold text-sm py-3.5 rounded-xl shadow-lg flex items-center justify-center gap-2 transition-all border border-amber-300"
+                      className="w-full bg-metallic-gold hover:bg-amber-400 text-slate-950 font-extrabold text-sm py-3.5 rounded-xl shadow-lg flex items-center justify-center gap-2 transition-all border border-amber-300 cursor-pointer disabled:opacity-60"
                     >
                       <Send className="w-4 h-4 text-slate-950" />
-                      <span>{generalContactLoading ? 'Sending Message...' : 'Send Message'}</span>
+                      <span>{generalContactLoading ? 'Formatting & Sending to Mail...' : 'Send Message to Mail & WhatsApp'}</span>
                     </button>
                   </form>
                 )}

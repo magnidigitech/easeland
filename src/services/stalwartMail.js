@@ -16,6 +16,7 @@ import {
   formatAccountCreatedTimestamp,
   formatUserAccountSummary
 } from '../utils/adminNewUserNotification.js';
+import { formatInquiryTimestamp } from '../utils/generalContactMessage.js';
 
 const DEFAULT_JMAP_URL = 'https://mail.easeland.in/jmap/';
 const DEFAULT_FROM_EMAIL = 'admin@easeland.in';
@@ -164,6 +165,7 @@ export function buildJmapEmailPayload({
   fromEmail,
   fromName,
   replyTo,
+  replyToName = 'EaseLand Support',
   toEmail,
   subject,
   plainTextBody,
@@ -186,7 +188,7 @@ export function buildJmapEmailPayload({
             m1: {
               mailboxIds: { [draftsMailboxId]: true },
               from: [{ name: fromName || DEFAULT_FROM_NAME, email: fromEmail }],
-              replyTo: [{ name: 'EaseLand Support', email: safeReplyTo }],
+              replyTo: [{ name: replyToName || 'EaseLand Support', email: safeReplyTo }],
               to: toRecipients.length > 0 ? toRecipients : [{ email: toEmail }],
               subject,
               'header:Auto-Submitted': 'auto-generated',
@@ -226,6 +228,7 @@ export function build2FAOtpEmailPayload({
   fromEmail,
   fromName,
   replyTo,
+  replyToName = 'EaseLand Support',
   toEmail,
   otpCode
 }) {
@@ -297,6 +300,7 @@ export function buildActionLinkEmailPayload({
   fromEmail,
   fromName,
   replyTo,
+  replyToName = 'EaseLand Support',
   toEmail,
   subject,
   eyebrow,
@@ -585,6 +589,7 @@ export function buildOwnerPropertyDecisionEmailPayload({
   fromEmail,
   fromName,
   replyTo,
+  replyToName = 'EaseLand Support',
   toEmail,
   ownerName = '',
   decision = 'APPROVED',
@@ -901,6 +906,137 @@ export function buildAdminVisitorLeadEmailPayload({
 }
 
 /**
+ * Builds an Admin notification email when a user submits the General Contact ("Get in Touch") form.
+ */
+export function buildAdminGeneralContactEmailPayload({
+  accountId,
+  draftsMailboxId,
+  identityId,
+  fromEmail,
+  fromName,
+  toEmails,
+  inquiry = {},
+  appUrl = DEFAULT_APP_URL
+}) {
+  const senderEmail = normalizeEmailAddress(inquiry.email);
+  const senderName = String(inquiry.name || '').trim() || 'EaseLand Visitor';
+  const senderPhone = String(inquiry.phone || '').trim() || 'Not provided';
+  const subjectText = String(inquiry.subject || '').trim() || 'Platform Inquiry';
+  const messageText = String(inquiry.message || '').trim();
+  const inquiryId = String(inquiry.inquiryId || inquiry.id || '').trim() || `INQ-${Date.now()}`;
+  const submittedAt = formatInquiryTimestamp(inquiry.createdAt || '');
+  const baseApp = String(appUrl || DEFAULT_APP_URL).replace(/\/+$/, '');
+  const crmUrl = normalizeActionUrl(`${baseApp}/crm`) || `${DEFAULT_APP_URL}/crm`;
+
+  const effectiveReplyTo = senderEmail || DEFAULT_REPLY_TO;
+  const effectiveReplyName = senderEmail ? senderName : 'EaseLand Support';
+  const mailtoReplyHref = senderEmail
+    ? `mailto:${senderEmail}?subject=${encodeURIComponent(`Re: ${subjectText}`)}`
+    : crmUrl;
+
+  const rows = [
+    { label: 'Inquiry Ref', value: inquiryId },
+    { label: 'Sender Name', value: senderName },
+    { label: 'Sender Email', value: senderEmail || 'Not provided' },
+    { label: 'Mobile / WhatsApp', value: senderPhone },
+    { label: 'Subject', value: subjectText },
+    { label: 'Submitted At', value: submittedAt }
+  ];
+
+  const plainTextBody = [
+    'Hello EaseLand Team,',
+    '',
+    'A new message was submitted through the "Get in Touch with EaseLand" contact form:',
+    '',
+    ...rows.map(r => `${r.label}: ${r.value}`),
+    '',
+    'Message:',
+    messageText,
+    '',
+    senderEmail ? `Reply directly to sender: ${senderEmail}` : '',
+    `Open EaseLand CRM: ${crmUrl}`,
+    '',
+    'EaseLand Support Desk'
+  ].filter(Boolean).join('\n');
+
+  const safeMessageHtml = escapeHtml(messageText).replace(/\r?\n/g, '<br />');
+  const primaryBlockHtml = `<div style="margin:0 0 16px 0;">
+          <span style="display:inline-block;padding:6px 12px;border-radius:999px;background-color:#fffbeb;border:1px solid #f59e0b;color:#92400e;font-size:11px;font-weight:800;letter-spacing:0.8px;text-transform:uppercase;">GENERAL CONTACT INQUIRY</span>
+        </div>
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:0 0 18px 0;background-color:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;overflow:hidden;">
+          ${renderSummaryRowsHtml(rows)}
+        </table>
+        <div style="margin:0 0 18px 0;padding:16px;background-color:#ffffff;border:1px solid #cbd5e1;border-left:4px solid #f59e0b;border-radius:8px;">
+          <p style="margin:0 0 6px 0;font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:0.8px;color:#64748b;">Message</p>
+          <p style="margin:0;font-size:14px;line-height:1.65;color:#0f172a;">${safeMessageHtml}</p>
+        </div>
+        <table role="presentation" cellspacing="0" cellpadding="0" style="margin:0 0 16px 0;">
+          <tr>
+            <td align="center" style="border-radius:10px;background-color:#071026;border:2px solid #f59e0b;">
+              <a href="${escapeHtml(mailtoReplyHref)}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:13px 26px;font-size:14px;font-weight:700;color:#f59e0b;text-decoration:none;">${senderEmail ? `Reply to ${escapeHtml(senderName)}` : 'Open EaseLand CRM'}</a>
+            </td>
+          </tr>
+        </table>`;
+
+  const htmlBody = renderEaseLandEmailHtml({
+    eyebrow: 'Get in Touch Form',
+    heading: `New Support Inquiry: ${subjectText}`,
+    intro: 'A visitor sent a message using the EaseLand homepage contact form. Full details and message are formatted cleanly below:',
+    primaryBlockHtml,
+    securityNote: 'Hit Reply in your inbox to respond directly to the sender, or view all inbound leads in EaseLand CRM.',
+    secondaryNoteHtml: `Manage inquiries in <a href="${escapeHtml(crmUrl)}" style="color:#0b2545;font-weight:600;text-decoration:underline;">EaseLand CRM</a>.`,
+    replyTo: effectiveReplyTo
+  });
+
+  return buildJmapEmailPayload({
+    accountId,
+    draftsMailboxId,
+    identityId,
+    fromEmail,
+    fromName,
+    replyTo: effectiveReplyTo,
+    replyToName: effectiveReplyName,
+    toEmail: toEmails,
+    subject: `[Contact Inquiry ${inquiryId}] ${subjectText} — ${senderName}`,
+    plainTextBody,
+    htmlBody
+  });
+}
+
+/**
+ * Dispatches Admin notification email when the General Contact form is submitted.
+ */
+export async function sendStalwartAdminGeneralContactNotification({
+  inquiry = {},
+  recipientEmail = '',
+  env = process.env,
+  fetchImpl = fetch
+}) {
+  const baseAdmins = resolveAdminNotificationEmails(env);
+  const customRecipient = normalizeEmailAddress(recipientEmail);
+  const recipients = customRecipient && !baseAdmins.includes(customRecipient)
+    ? [customRecipient, ...baseAdmins]
+    : baseAdmins;
+  const appUrl = resolveAppBaseUrl(env);
+
+  return dispatchStalwartJmap({
+    env,
+    fetchImpl,
+    buildPayload: (ctx, config) =>
+      buildAdminGeneralContactEmailPayload({
+        accountId: ctx.accountId,
+        draftsMailboxId: ctx.draftsMailboxId,
+        identityId: ctx.identityId,
+        fromEmail: config.fromEmail,
+        fromName: config.fromName,
+        toEmails: recipients,
+        inquiry,
+        appUrl
+      })
+  });
+}
+
+/**
  * Sends Admin email alert whenever a visitor submits the Free VIP Assistance popup form.
  */
 export async function sendStalwartAdminVisitorLeadNotification({
@@ -1030,6 +1166,7 @@ export function buildUserGovernanceActionEmailPayload({
   fromEmail,
   fromName,
   replyTo,
+  replyToName = 'EaseLand Support',
   toEmail,
   userName = '',
   actionType = 'SUSPENDED',
