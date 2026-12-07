@@ -407,8 +407,8 @@ describe('EaseLand Paid Promotions & Admin Showcase Management Suite', () => {
       'utf8'
     );
 
-    assert.match(bannerSource, /adminPhone\s*\|\|\s*'6300691560'/);
-    assert.match(bannerSource, /href=\{'tel:' \+ sanitizedPhone\}/);
+    assert.match(bannerSource, /resolveEaselandSupportPhoneDigits\(adminPhone\)/);
+    assert.match(bannerSource, /href=\{telHref\}/);
     assert.match(bannerSource, /Promote Your Property/);
     assert.match(appSource, /<AnimatedPromotionBanner[\s\S]*adminPhone=\{siteConfig\?\.footer\?\.supportPhone\}/);
   });

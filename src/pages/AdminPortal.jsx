@@ -64,6 +64,7 @@ import {
   Download
 } from 'lucide-react';
 import { mockApi, applySiteTheme, safeArray, isFakeProperty, DEFAULT_SITE_CONFIG } from '../services/mockApi';
+import { EASELAND_SUPPORT_DISPLAY_LABEL } from '../utils/easelandContact.js';
 import {
   getPropertyAliasKeys,
   mergeAuthoritativeProperty,
@@ -4727,7 +4728,7 @@ export default function AdminPortal({ onNavigate }) {
                           <label className="block text-xs font-bold text-gray-700 mb-1">Support Phone Display</label>
                           <input
                             type="text"
-                            value={siteConfig.contact?.phoneDisplay || siteConfig.contact?.phone || '+91 98765 43210'}
+                            value={siteConfig.contact?.phoneDisplay || siteConfig.contact?.phone || EASELAND_SUPPORT_DISPLAY_LABEL}
                             onChange={(e) => updateCmsConfig(prev => ({ ...prev, contact: { ...prev.contact, phoneDisplay: e.target.value } }))}
                             className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3.5 py-2.5 text-sm font-semibold"
                           />

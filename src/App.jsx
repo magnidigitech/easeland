@@ -31,6 +31,7 @@ import { getUserWishlistProperties, removeWishlistProperty } from './firebase/wi
 import { getFirstUploadedImage, getCategoryFallbackImage } from './utils/categoryUtils.js';
 import { trackPageView } from './utils/metaPixel.js';
 import { parseRouteFromUrl } from './utils/routeUtils.js';
+import { EASELAND_SUPPORT_DISPLAY_LABEL, getEaselandTelHref, getEaselandWhatsAppHref } from './utils/easelandContact.js';
 import { ShieldCheck, Search, Building2, MapPin, Heart, ChevronRight, Send, CheckCircle2, ChevronDown, ChevronUp, AlertTriangle, X, Settings, User, Sparkles, PlusCircle, Facebook, Instagram } from 'lucide-react';
 import { DEFAULT_SHOWCASE_PROPERTIES } from './services/showcaseProperties.js';
 import AnimatedPromotionBanner from './components/AnimatedPromotionBanner.jsx';
@@ -1646,7 +1647,25 @@ export default function App() {
               <ul className="space-y-2 text-gray-400 text-xs">
                 <li><button onClick={() => changeActivePage('privacy-policy')} className="hover:text-white font-bold text-brand-yellow underline">Privacy Policy</button></li>
                 <li><span>{siteConfig?.footer?.officeAddress}</span></li>
-                <li><span>Phone: {siteConfig?.footer?.supportPhone}</span></li>
+                <li>
+                  <a
+                    href={getEaselandTelHref(siteConfig?.footer?.supportPhone)}
+                    className="hover:text-white font-semibold underline inline-flex items-center gap-1.5"
+                    aria-label={EASELAND_SUPPORT_DISPLAY_LABEL}
+                  >
+                    <span>{EASELAND_SUPPORT_DISPLAY_LABEL}</span>
+                  </a>
+                  {' · '}
+                  <a
+                    href={getEaselandWhatsAppHref('Hello EaseLand Team, I need assistance on EaseLand.', siteConfig?.footer?.supportPhone)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="hover:text-emerald-300 font-semibold underline inline-flex items-center gap-1"
+                    aria-label="WhatsApp EaseLand Support"
+                  >
+                    <span>WhatsApp Support</span>
+                  </a>
+                </li>
                 <li><span>Email: {siteConfig?.footer?.supportEmail}</span></li>
               </ul>
             </div>

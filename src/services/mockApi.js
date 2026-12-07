@@ -3,6 +3,12 @@ import { extractCoordinates } from './locationProvider.js';
 import { getCategoryBadgeLabel, NO_PHOTO_PLACEHOLDER } from '../utils/categoryUtils.js';
 import { parseNaturalLanguageQuery, REAL_ESTATE_STOPWORDS, getSemanticSynonyms } from '../firebase/searchParser.js';
 import { normalizeFurnishing, normalizeFacing } from '../utils/filterMatchingUtils.js';
+import {
+  EASELAND_SUPPORT_DISPLAY_LABEL,
+  EASELAND_SUPPORT_PHONE_RAW,
+  isLegacyEaselandSupportText,
+  resolveEaselandSupportPhoneDigits
+} from '../utils/easelandContact.js';
 
 export const safeArray = (val) => {
   if (Array.isArray(val)) return val;
@@ -349,7 +355,7 @@ export const DEFAULT_SITE_CONFIG = {
   footer: {
     tagline: 'EaseLand is India\'s premier property discovery and verification marketplace. 100% physically inspected listings, crystal-clear land titles, and zero boundary disputes.',
     officeAddress: 'Door No. 4-12-89, 4th Line Main, Brodipet, Guntur Central Mandal, Guntur, AP - 522002, India',
-    supportPhone: '+91 98765 43210',
+    supportPhone: EASELAND_SUPPORT_PHONE_RAW,
     supportEmail: 'support@easeland.in',
     copyrightText: '© 2026 EaseLand Platform India Private Limited. All Rights Reserved.',
     socialFacebook: 'https://www.facebook.com/easeland.in',
@@ -390,7 +396,7 @@ export const DEFAULT_SITE_CONFIG = {
     heading: 'Get in Touch with EaseLand',
     subheading: 'Have questions about property verification, land titles, or platform features? Our team is available 24/7.',
     recipientEmail: 'leads@easeland.in',
-    phoneDisplay: '+91 98765 43210',
+    phoneDisplay: EASELAND_SUPPORT_DISPLAY_LABEL,
     emailDisplay: 'support@easeland.in'
   },
   branding: {
@@ -570,6 +576,18 @@ export const sanitizeSiteConfig = (cfg) => {
   if (!sanitized.media?.heroBannerUrl || (typeof sanitized.media.heroBannerUrl === 'string' && sanitized.media.heroBannerUrl.includes('photo-1500382017468-9049fed747ef'))) {
     if (!sanitized.media) sanitized.media = {};
     sanitized.media.heroBannerUrl = DEFAULT_SITE_CONFIG.media.heroBannerUrl;
+  }
+
+  // 10. Upgrade legacy EaseLand support hotline references & ensure private click-to-call label
+  if (sanitized.footer) {
+    if (isLegacyEaselandSupportText(sanitized.footer.supportPhone)) {
+      sanitized.footer.supportPhone = EASELAND_SUPPORT_PHONE_RAW;
+    } else {
+      sanitized.footer.supportPhone = resolveEaselandSupportPhoneDigits(sanitized.footer.supportPhone);
+    }
+  }
+  if (sanitized.contact && isLegacyEaselandSupportText(sanitized.contact.phoneDisplay)) {
+    sanitized.contact.phoneDisplay = EASELAND_SUPPORT_DISPLAY_LABEL;
   }
 
   return sanitized;
@@ -2113,7 +2131,7 @@ export const mockApi = {
           id: 'admin-101',
           name: 'EaseLand Admin',
           email: 'admin@easeland.in',
-          phone: '+91 98765 00000',
+          phone: EASELAND_SUPPORT_PHONE_RAW,
           role: 'ADMIN',
           token: 'jwt-admin-token-' + Date.now()
         };

@@ -5266,7 +5266,7 @@ app.get('/api/crm/bootstrap', async (req, res) => {
 
     if (agents.length === 0) {
       agents = [
-        { id: 'agent-1', name: 'EaseLand Admin', role: 'Principal Broker / Administrator', email: 'admin@easeland.in', phone: '+91 98765 00000' }
+        { id: 'agent-1', name: 'EaseLand Admin', role: 'Principal Broker / Administrator', email: 'admin@easeland.in', phone: '9777044459' }
       ];
     }
 

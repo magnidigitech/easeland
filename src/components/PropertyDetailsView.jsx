@@ -4,6 +4,7 @@ import { mockApi } from '../services/mockApi';
 import { getFirstUploadedImage, getCategoryFallbackImage, getPropertyMediaList, getVideoThumbnailUrl } from '../utils/categoryUtils.js';
 import { trackPropertyView, trackContactInitiated } from '../utils/metaPixel.js';
 import PropertyMediaZoomViewer from './PropertyMediaZoomViewer.jsx';
+import { getEaselandTelHref, getEaselandWhatsAppHref } from '../utils/easelandContact.js';
 
 export default function PropertyDetailsView({ property, onBack, isWishlisted, onWishlistToggle, activeRole, onViewOnMap }) {
   const mediaList = getPropertyMediaList(property);
@@ -32,9 +33,8 @@ export default function PropertyDetailsView({ property, onBack, isWishlisted, on
   if (!property) return null;
 
   const getEaselandWhatsAppUrl = () => {
-    const phone = '916300691560';
     const msg = `Hi EaseLand Team, I am interested in property "${property?.title || 'Listing'}" (Ref: ${property?.referenceId || ''}) listed on EaseLand. Please assist me with property details and scheduling.`;
-    return `https://wa.me/${phone}?text=${encodeURIComponent(msg)}`;
+    return getEaselandWhatsAppHref(msg);
   };
 
   const formatPlaceCategory = (types, defaultLabel) => {
@@ -570,7 +570,7 @@ export default function PropertyDetailsView({ property, onBack, isWishlisted, on
                   </a>
 
                   <a
-                    href="tel:6300691560"
+                    href={getEaselandTelHref()}
                     onClick={() => trackContactInitiated('phone', property)}
                     className="w-full bg-brand-charcoal hover:bg-black text-white font-extrabold text-sm py-3.5 px-4 rounded-xl shadow-md flex items-center justify-center gap-2 transition-all text-center"
                   >

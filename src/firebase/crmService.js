@@ -257,7 +257,7 @@ export function getCrmPropertyTypes(customTypes = []) {
 }
 
 export const DEFAULT_CRM_AGENTS = [
-  { id: 'agent-1', name: 'EaseLand Admin', role: 'Principal Broker / Administrator', email: 'admin@easeland.in', phone: '+91 98765 00000' }
+  { id: 'agent-1', name: 'EaseLand Admin', role: 'Principal Broker / Administrator', email: 'admin@easeland.in', phone: '9777044459' }
 ];
 
 let activeCrmAgents = [...DEFAULT_CRM_AGENTS];

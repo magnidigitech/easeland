@@ -27,6 +27,7 @@ import {
   Route
 } from 'lucide-react';
 import { getPublicPropertyById } from '../firebase/propertyService.js';
+import { getEaselandTelHref, getEaselandWhatsAppHref } from '../utils/easelandContact.js';
 import {
   loadGoogleMapsScript,
   extractCoordinates,
@@ -265,9 +266,8 @@ export default function PropertyDetailPage({ propertyId: propIdFromProps, onNavi
   };
 
   const getEaselandWhatsAppUrl = () => {
-    const phone = '916300691560';
     const msg = `Hi EaseLand Team, I am interested in property "${property?.title || 'Listing'}" (Ref: ${property?.referenceId || ''}) listed on EaseLand. Please assist me with property details and scheduling.`;
-    return `https://wa.me/${phone}?text=${encodeURIComponent(msg)}`;
+    return getEaselandWhatsAppHref(msg);
   };
 
   const handleContactAction = async (method = 'WhatsApp') => {
@@ -1193,7 +1193,7 @@ export default function PropertyDetailPage({ propertyId: propIdFromProps, onNavi
                   </a>
 
                   <a
-                    href="tel:6300691560"
+                    href={getEaselandTelHref()}
                     onClick={() => handleContactAction('Phone')}
                     className="w-full bg-brand-charcoal hover:bg-black text-white font-extrabold text-sm py-3.5 px-4 rounded-xl shadow-md flex items-center justify-center gap-2 transition-all text-center"
                   >
@@ -1250,7 +1250,7 @@ export default function PropertyDetailPage({ propertyId: propIdFromProps, onNavi
           </a>
 
           <a
-            href="tel:6300691560"
+            href={getEaselandTelHref()}
             onClick={() => handleContactAction('Phone')}
             className="bg-brand-charcoal hover:bg-black text-white font-extrabold text-xs px-3 py-2.5 rounded-xl shadow flex items-center gap-1.5 transition-all"
             title="Call EaseLand"

@@ -1,8 +1,10 @@
 import React, { useState, useEffect } from 'react';
 import { Sparkles, ChevronRight, ShieldCheck, TrendingUp, MapPin, Phone } from 'lucide-react';
+import { getEaselandTelHref, resolveEaselandSupportPhoneDigits } from '../utils/easelandContact.js';
 
 export default function AnimatedPromotionBanner({ adminPhone, onExploreMap }) {
-  const sanitizedPhone = String(adminPhone || '6300691560').replace(/[^+\d]/g, '') || '6300691560';
+  const sanitizedPhone = resolveEaselandSupportPhoneDigits(adminPhone);
+  const telHref = getEaselandTelHref(adminPhone);
   const animatedPhrases = [
     {
       badge: 'PRE-SCREENED BUYER NETWORK',
@@ -73,7 +75,7 @@ export default function AnimatedPromotionBanner({ adminPhone, onExploreMap }) {
 
           <div className="flex flex-col sm:flex-row md:flex-col gap-3 shrink-0 self-start md:self-center">
             <a
-              href={'tel:' + sanitizedPhone}
+              href={telHref}
               aria-label="Promote Your Property - Call EaseLand Admin"
               className="bg-metallic-gold hover:bg-amber-400 text-slate-950 font-black text-xs px-6 py-3.5 rounded-xl shadow-lg transition-all flex items-center justify-center gap-2 cursor-pointer transform hover:-translate-y-0.5 border border-amber-300"
             >
