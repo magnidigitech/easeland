@@ -140,6 +140,52 @@ export function extractGoogleLocationHierarchy(geocodedResult) {
 }
 
 /**
+ * Merges multiple reverse-geocoded Google results so rural/open-plot pins still
+ * inherit postal_code, locality, mandal, district, and a readable street address.
+ */
+export function extractMergedGoogleLocationHierarchy(results = []) {
+  if (!Array.isArray(results) || results.length === 0) {
+    return buildEmptyLocationHierarchy();
+  }
+
+  const parsedList = results.slice(0, 6).map(r => extractGoogleLocationHierarchy(r));
+  const pickFirst = (key) => {
+    for (const item of parsedList) {
+      if (item && item[key]) return item[key];
+    }
+    return '';
+  };
+
+  const isPlusCodeAddress = (addr) => /^[A-Z0-9]{4,8}\+[A-Z0-9]{2,4}\b/i.test(String(addr || '').trim());
+  let bestAddress = '';
+  for (const item of parsedList) {
+    if (item.address && !isPlusCodeAddress(item.address)) {
+      bestAddress = item.address;
+      break;
+    }
+  }
+  if (!bestAddress) {
+    bestAddress = pickFirst('address');
+  }
+
+  return {
+    country: pickFirst('country') || 'India',
+    state: pickFirst('state'),
+    district: pickFirst('district'),
+    city: pickFirst('city'),
+    mandal: pickFirst('mandal'),
+    locality: pickFirst('locality'),
+    subLocality: pickFirst('subLocality'),
+    village: pickFirst('village'),
+    road: pickFirst('road'),
+    colony: pickFirst('colony'),
+    landmark: pickFirst('landmark'),
+    postalCode: pickFirst('postalCode'),
+    address: bestAddress
+  };
+}
+
+/**
  * Retrieve cached device location from sessionStorage if available
  */
 export function getCachedDeviceLocation() {
@@ -250,8 +296,8 @@ export async function reverseGeocodeLocation(lat, lng) {
     return new Promise((resolve) => {
       const geocoder = new window.google.maps.Geocoder();
       geocoder.geocode({ location: { lat, lng } }, (results, status) => {
-        if (status === 'OK' && results && results[0]) {
-          resolve(extractGoogleLocationHierarchy(results[0]));
+        if (status === 'OK' && results && results.length > 0) {
+          resolve(extractMergedGoogleLocationHierarchy(results));
         } else {
           resolve(buildEmptyLocationHierarchy(lat, lng));
         }
@@ -270,7 +316,7 @@ export async function reverseGeocodeLocation(lat, lng) {
     const response = await fetch(url);
     const data = await response.json();
     if (data.status === 'OK' && Array.isArray(data.results) && data.results.length > 0) {
-      return extractGoogleLocationHierarchy(data.results[0]);
+      return extractMergedGoogleLocationHierarchy(data.results);
     }
   } catch (err) {
     console.warn('Google Maps Geocoding API network request error:', err.message);

@@ -15,6 +15,7 @@ import {
 } from '../services/locationProvider.js';
 import { encodeGeohash } from '../utils/geohash.js';
 import { isLocationLinkOrCoordinates, resolveLocationLink, parseLocationInput } from '../utils/locationLinkParser.js';
+import { resolveLocationDropdownState } from '../utils/locationHierarchyAutofill.js';
 import {
   getStatesList,
   getDistrictsList,
@@ -104,9 +105,86 @@ export default function PropertyLocationStep({ locationData, onLocationConfirmed
 
   const [addressResolving, setAddressResolving] = useState(false);
   const [addressResolveSuccess, setAddressResolveSuccess] = useState(false);
+  const [pinResolving, setPinResolving] = useState(false);
   const addressDebounceTimerRef = useRef(null);
+  const pinGeocodeSeqRef = useRef(0);
 
   const [isConfirmed, setIsConfirmed] = useState(!!locationData?.confirmed);
+
+  // Shared helper: match geocoded hierarchy into dropdown options + custom inputs + address
+  const applyResolvedLocation = ({
+    hierarchy: rawHierarchy = {},
+    displayName = '',
+    placeName = '',
+    lat: nextLat = null,
+    lng: nextLng = null,
+    preserveTypedAddress = '',
+    fillOnlyEmpty = false
+  }) => {
+    const { hierarchy: matched, customMode: nextCustomMode } = resolveLocationDropdownState(rawHierarchy);
+    const resolvedAddress = preserveTypedAddress || matched.address || displayName || '';
+
+    setCustomMode(prev => (fillOnlyEmpty ? {
+      state: prev.state || nextCustomMode.state,
+      district: prev.district || nextCustomMode.district,
+      city: prev.city || nextCustomMode.city,
+      mandal: prev.mandal || nextCustomMode.mandal,
+      locality: prev.locality || nextCustomMode.locality
+    } : nextCustomMode));
+
+    setHierarchy(prev => {
+      if (fillOnlyEmpty) {
+        return {
+          ...prev,
+          country: prev.country || matched.country || 'India',
+          state: prev.state || matched.state,
+          district: prev.district || matched.district,
+          city: prev.city || matched.city,
+          mandal: prev.mandal || matched.mandal,
+          locality: prev.locality || matched.locality,
+          subLocality: prev.subLocality || matched.subLocality,
+          village: prev.village || matched.village,
+          road: prev.road || matched.road,
+          colony: prev.colony || matched.colony,
+          landmark: prev.landmark || matched.landmark,
+          postalCode: prev.postalCode || matched.postalCode,
+          address: prev.address || resolvedAddress
+        };
+      }
+
+      const fallbackCoords = (nextLat != null && nextLng != null && !isNaN(Number(nextLat)) && !isNaN(Number(nextLng)))
+        ? `${Number(nextLat).toFixed(5)}, ${Number(nextLng).toFixed(5)}`
+        : '';
+
+      return {
+        ...prev,
+        country: matched.country || 'India',
+        state: matched.state,
+        district: matched.district,
+        city: matched.city,
+        mandal: matched.mandal,
+        locality: matched.locality,
+        subLocality: matched.subLocality,
+        village: matched.village,
+        road: matched.road,
+        colony: matched.colony,
+        landmark: matched.landmark,
+        postalCode: matched.postalCode,
+        address: resolvedAddress || fallbackCoords || prev.address
+      };
+    });
+
+    if (!fillOnlyEmpty) {
+      const label = placeName || matched.locality || matched.city || matched.district || matched.state || 'Selected Location';
+      const fallbackCoords = (nextLat != null && nextLng != null && !isNaN(Number(nextLat)) && !isNaN(Number(nextLng)))
+        ? `${Number(nextLat).toFixed(5)}, ${Number(nextLng).toFixed(5)}`
+        : '';
+      setSelectedPlaceInfo({
+        name: label,
+        address: displayName || resolvedAddress || fallbackCoords
+      });
+    }
+  };
 
   // Dynamic lists from India Location dataset
   const statesList = getStatesList();
@@ -183,11 +261,32 @@ export default function PropertyLocationStep({ locationData, onLocationConfirmed
     marker.bindPopup('Drag pin or click map to set exact property location');
 
     const handlePinPositionChange = async (newLat, newLng) => {
+      const seq = ++pinGeocodeSeqRef.current;
       isPropertyLocationSetRef.current = true;
       setIsPropertyLocationSet(true);
       setLat(newLat);
       setLng(newLng);
       setIsConfirmed(false);
+      setErrorMsg(null);
+      setPinResolving(true);
+
+      try {
+        const res = await reverseGeocodeLocation(newLat, newLng);
+        if (pinGeocodeSeqRef.current !== seq) return;
+        applyResolvedLocation({
+          hierarchy: res,
+          displayName: res.address,
+          lat: newLat,
+          lng: newLng
+        });
+      } catch (revErr) {
+        if (pinGeocodeSeqRef.current !== seq) return;
+        console.warn('Reverse geocode on map pin move notice:', revErr);
+      } finally {
+        if (pinGeocodeSeqRef.current === seq) {
+          setPinResolving(false);
+        }
+      }
     };
 
     marker.on('dragend', (e) => {
@@ -254,17 +353,13 @@ export default function PropertyLocationStep({ locationData, onLocationConfirmed
         try {
           const res = await reverseGeocodeLocation(pos.lat, pos.lng);
           if (!isMounted || isPropertyLocationSetRef.current) return;
-          setHierarchy(prev => ({
-            ...prev,
-            country: prev.country || res.country || 'India',
-            state: prev.state || res.state || '',
-            district: prev.district || res.district || '',
-            city: prev.city || res.city || '',
-            mandal: prev.mandal || res.mandal || '',
-            locality: prev.locality || res.locality || '',
-            postalCode: prev.postalCode || res.postalCode || '',
-            address: prev.address || res.address || ''
-          }));
+          applyResolvedLocation({
+            hierarchy: res,
+            displayName: res.address,
+            lat: pos.lat,
+            lng: pos.lng,
+            fillOnlyEmpty: true
+          });
         } catch (revErr) {
           console.warn('Reverse geocode on auto device location notice:', revErr);
         }
@@ -517,77 +612,12 @@ export default function PropertyLocationStep({ locationData, onLocationConfirmed
         }
 
         const h = placeDetails.hierarchy || {};
-        const extractedState = h.state || '';
-        const extractedDistrict = h.district || '';
-        const extractedCity = h.city || '';
-        const extractedMandal = h.mandal || '';
-        const extractedLocality = h.locality || '';
-
-        // Match against dynamic India Location Dataset
-        const allStates = getStatesList();
-        const matchedState = allStates.find(s => s.toLowerCase() === extractedState.toLowerCase()) || extractedState;
-
-        const currentDistricts = getDistrictsList(matchedState);
-        const matchedDistrict = currentDistricts.find(d =>
-          d.toLowerCase() === extractedDistrict.toLowerCase() ||
-          extractedDistrict.toLowerCase().includes(d.toLowerCase()) ||
-          d.toLowerCase().includes(extractedDistrict.toLowerCase())
-        ) || extractedDistrict;
-
-        const currentCities = getCitiesList(matchedState, matchedDistrict);
-        const matchedCity = currentCities.find(c =>
-          c.toLowerCase() === extractedCity.toLowerCase() ||
-          extractedCity.toLowerCase().includes(c.toLowerCase()) ||
-          c.toLowerCase().includes(extractedCity.toLowerCase())
-        ) || extractedCity;
-
-        const currentMandals = getMandalsList(matchedState, matchedDistrict, matchedCity);
-        const matchedMandal = currentMandals.find(m =>
-          m.toLowerCase() === extractedMandal.toLowerCase() ||
-          extractedMandal.toLowerCase().includes(m.toLowerCase())
-        ) || extractedMandal;
-
-        const currentLocalities = getLocalitiesList(matchedState, matchedDistrict, matchedCity, matchedMandal);
-        const matchedLocality = currentLocalities.find(l =>
-          l.toLowerCase() === extractedLocality.toLowerCase() ||
-          extractedLocality.toLowerCase().includes(l.toLowerCase())
-        ) || extractedLocality;
-
-        // Custom mode auto-activation if non-empty and not present in static lists
-        const needCustomState = extractedState && !allStates.includes(matchedState);
-        const needCustomDistrict = extractedDistrict && !currentDistricts.includes(matchedDistrict);
-        const needCustomCity = extractedCity && !currentCities.includes(matchedCity);
-        const needCustomMandal = extractedMandal && !currentMandals.includes(matchedMandal);
-        const needCustomLocality = extractedLocality && !currentLocalities.includes(matchedLocality);
-
-        setCustomMode({
-          state: !!needCustomState,
-          district: !!needCustomDistrict,
-          city: !!needCustomCity,
-          mandal: !!needCustomMandal,
-          locality: !!needCustomLocality
-        });
-
-        setHierarchy(prev => ({
-          ...prev,
-          country: h.country || 'India',
-          state: matchedState || prev.state,
-          district: matchedDistrict || prev.district,
-          city: matchedCity || prev.city,
-          mandal: matchedMandal || prev.mandal,
-          locality: matchedLocality || prev.locality,
-          subLocality: h.subLocality || prev.subLocality,
-          village: h.village || prev.village,
-          road: h.road || prev.road,
-          colony: h.colony || prev.colony,
-          landmark: h.landmark || prev.landmark,
-          postalCode: h.postalCode || prev.postalCode,
-          address: placeDetails.displayName || h.address || prev.address
-        }));
-
-        setSelectedPlaceInfo({
-          name: item.mainText,
-          address: placeDetails.displayName || item.secondaryText
+        applyResolvedLocation({
+          hierarchy: h,
+          displayName: placeDetails.displayName || item.secondaryText,
+          placeName: item.mainText,
+          lat: nextLat,
+          lng: nextLng
         });
         setIsConfirmed(false); // Owner should review & confirm
       } else {
@@ -719,13 +749,12 @@ export default function PropertyLocationStep({ locationData, onLocationConfirmed
       }
 
       const res = await reverseGeocodeLocation(pos.lat, pos.lng);
-      setHierarchy(prev => ({
-        ...prev,
-        ...res
-      }));
-      setSelectedPlaceInfo({
-        name: res.locality || res.city || 'Current GPS Location',
-        address: res.address || `${pos.lat.toFixed(5)}, ${pos.lng.toFixed(5)}`
+      applyResolvedLocation({
+        hierarchy: res,
+        displayName: res.address || `${pos.lat.toFixed(5)}, ${pos.lng.toFixed(5)}`,
+        placeName: res.locality || res.city || 'Current GPS Location',
+        lat: pos.lat,
+        lng: pos.lng
       });
       setIsConfirmed(false); // Must re-confirm
     } catch (err) {
@@ -821,79 +850,13 @@ export default function PropertyLocationStep({ locationData, onLocationConfirmed
         }
 
         const h = placeDetails.hierarchy || {};
-        const extractedState = h.state || '';
-        const extractedDistrict = h.district || '';
-        const extractedCity = h.city || '';
-        const extractedMandal = h.mandal || '';
-        const extractedLocality = h.locality || '';
-        const extractedPostalCode = h.postalCode || '';
-
-        // Match against master dynamic India location dataset
-        const allStates = getStatesList();
-        const matchedState = allStates.find(s => s.toLowerCase() === extractedState.toLowerCase()) || extractedState;
-
-        const currentDistricts = getDistrictsList(matchedState);
-        const matchedDistrict = currentDistricts.find(d =>
-          d.toLowerCase() === extractedDistrict.toLowerCase() ||
-          extractedDistrict.toLowerCase().includes(d.toLowerCase()) ||
-          d.toLowerCase().includes(extractedDistrict.toLowerCase())
-        ) || extractedDistrict;
-
-        const currentCities = getCitiesList(matchedState, matchedDistrict);
-        const matchedCity = currentCities.find(c =>
-          c.toLowerCase() === extractedCity.toLowerCase() ||
-          extractedCity.toLowerCase().includes(c.toLowerCase()) ||
-          c.toLowerCase().includes(extractedCity.toLowerCase())
-        ) || extractedCity;
-
-        const currentMandals = getMandalsList(matchedState, matchedDistrict, matchedCity);
-        const matchedMandal = currentMandals.find(m =>
-          m.toLowerCase() === extractedMandal.toLowerCase() ||
-          extractedMandal.toLowerCase().includes(m.toLowerCase())
-        ) || extractedMandal;
-
-        const currentLocalities = getLocalitiesList(matchedState, matchedDistrict, matchedCity, matchedMandal);
-        const matchedLocality = currentLocalities.find(l =>
-          l.toLowerCase() === extractedLocality.toLowerCase() ||
-          extractedLocality.toLowerCase().includes(l.toLowerCase())
-        ) || extractedLocality;
-
-        // Custom mode auto-activation if non-empty and not present in static lists
-        const needCustomState = extractedState && !allStates.includes(matchedState);
-        const needCustomDistrict = extractedDistrict && !currentDistricts.includes(matchedDistrict);
-        const needCustomCity = extractedCity && !currentCities.includes(matchedCity);
-        const needCustomMandal = extractedMandal && !currentMandals.includes(matchedMandal);
-        const needCustomLocality = extractedLocality && !currentLocalities.includes(matchedLocality);
-
-        setCustomMode(prev => ({
-          ...prev,
-          state: !!needCustomState,
-          district: !!needCustomDistrict,
-          city: !!needCustomCity,
-          mandal: !!needCustomMandal,
-          locality: !!needCustomLocality
-        }));
-
-        setHierarchy(prev => ({
-          ...prev,
-          country: h.country || prev.country || 'India',
-          state: matchedState || prev.state,
-          district: matchedDistrict || prev.district,
-          city: matchedCity || prev.city,
-          mandal: matchedMandal || prev.mandal,
-          locality: matchedLocality || prev.locality,
-          subLocality: h.subLocality || prev.subLocality,
-          village: h.village || prev.village,
-          road: h.road || prev.road,
-          colony: h.colony || prev.colony,
-          landmark: h.landmark || prev.landmark,
-          postalCode: extractedPostalCode || prev.postalCode,
-          address: cleanAddress // Preserve user's typed street address
-        }));
-
-        setSelectedPlaceInfo({
-          name: matchedLocality || matchedCity || matchedDistrict || cleanAddress.split(',')[0],
-          address: placeDetails.displayName || cleanAddress
+        applyResolvedLocation({
+          hierarchy: h,
+          displayName: placeDetails.displayName || cleanAddress,
+          placeName: h.locality || h.city || h.district || cleanAddress.split(',')[0],
+          lat: nextLat,
+          lng: nextLng,
+          preserveTypedAddress: cleanAddress
         });
 
         setAddressResolveSuccess(true);
@@ -1527,12 +1490,23 @@ export default function PropertyLocationStep({ locationData, onLocationConfirmed
         {/* LOCATION CONFIRMATION ACTION */}
         <div className="pt-2 flex flex-col sm:flex-row items-center justify-between gap-3 border-t border-gray-100">
           <div>
-            <span className="block text-xs font-bold text-brand-charcoal">
-              {hierarchy.locality ? `${hierarchy.locality}, ${hierarchy.city}` : hierarchy.city || 'Selected Location'}
-            </span>
-            <span className="block text-[11px] text-gray-500 font-medium">
-              {hierarchy.state ? `${hierarchy.state}, India` : 'India'} {hierarchy.postalCode ? `— ${hierarchy.postalCode}` : ''}
-            </span>
+            {pinResolving ? (
+              <span className="inline-flex items-center gap-1.5 text-xs font-bold text-blue-700 animate-pulse">
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-600" />
+                <span>Auto-filling dropdowns & address from pinned location...</span>
+              </span>
+            ) : (
+              <>
+                <span className="block text-xs font-bold text-brand-charcoal">
+                  {hierarchy.locality && hierarchy.city && hierarchy.locality !== hierarchy.city
+                    ? `${hierarchy.locality}, ${hierarchy.city}`
+                    : hierarchy.locality || hierarchy.city || 'Selected Location'}
+                </span>
+                <span className="block text-[11px] text-gray-500 font-medium">
+                  {hierarchy.state ? `${hierarchy.state}, India` : 'India'} {hierarchy.postalCode ? `— ${hierarchy.postalCode}` : ''}
+                </span>
+              </>
+            )}
           </div>
 
           <button

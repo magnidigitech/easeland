@@ -586,16 +586,24 @@ Object.entries(PAN_INDIA_ADMINISTRATIVE_HIERARCHY).forEach(([state, districts]) 
   }
   districts.forEach(district => {
     // If district not already present in detailed dataset, initialize with official subdivisions
+    // and merge any legacy parenthetical alias (e.g. 'NTR (Vijayawada)' -> 'NTR')
     if (!INDIA_LOCATION_DATA[state].districts[district]) {
+      const aliasEntry = Object.entries(INDIA_LOCATION_DATA[state].districts).find(([k]) => {
+        const stripped = k.replace(/\s*\([^)]*\)\s*/g, '').trim().toLowerCase();
+        return stripped === district.toLowerCase();
+      });
+
       const { cities, mandals } = getDistrictSubdivisions(state, district);
-      const citiesMap = {};
+      const citiesMap = aliasEntry?.[1]?.cities ? { ...aliasEntry[1].cities } : {};
       const targetCities = (cities && cities.length > 0) ? cities : [district];
       const targetMandals = (mandals && mandals.length > 0) ? mandals : [district + ' Urban', district + ' Rural'];
 
       targetCities.forEach(cty => {
-        const mandalsMap = {};
+        const mandalsMap = { ...(citiesMap[cty]?.mandals || {}) };
         targetMandals.forEach(mdl => {
-          mandalsMap[mdl] = [cty + ' Center', cty + ' Main Road', cty + ' Market Area'];
+          if (!mandalsMap[mdl]) {
+            mandalsMap[mdl] = [cty + ' Center', cty + ' Main Road', cty + ' Market Area'];
+          }
         });
         citiesMap[cty] = { mandals: mandalsMap };
       });
