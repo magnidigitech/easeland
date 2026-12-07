@@ -15,6 +15,11 @@ import {
 import { db } from './config.js';
 import { ListingStatus, VerificationStatus, MediaStatus } from './schema.js';
 import { formatFirestoreError } from './userService.js';
+import {
+  getPropertyAliasKeys,
+  mergeAuthoritativeProperty,
+  shouldIncludeInVerificationQueue
+} from '../utils/verificationQueueFilter.js';
 
 /**
  * Log Administrative Action to activityLogs collection
@@ -62,30 +67,37 @@ export async function getVerificationQueue({
     const snap = await getDocs(q);
     let properties = snap.docs.map(doc => ({ id: doc.id, propertyId: doc.id, ...doc.data() }));
 
-    // Also include PostgreSQL properties with pending verification or pending re-audit
+    // Authoritative PostgreSQL properties ALWAYS override stale Firestore docs (including non-pending closures)
     if (typeof window !== 'undefined') {
       try {
         const pgRes = await fetch('/api/properties');
         if (pgRes.ok) {
           const pgData = await pgRes.json();
           if (pgData.success && Array.isArray(pgData.properties)) {
-            const pgQueue = pgData.properties.filter(p => {
-              if (!p) return false;
-              const st = String(p.status || p.listingStatus || '').toUpperCase();
-              const lst = String(p.listingStatus || '').toUpperCase();
-              const isPending = st === 'PENDING_VERIFICATION' || lst === 'PENDING_VERIFICATION' || st === 'UNDER_REVIEW' || lst === 'UNDER_REVIEW';
-              const hasPendingReaudit = Boolean(
-                (p.hasPendingEdits === true || Boolean(p.pendingReauditData)) &&
-                (p.reAuditStatus === 'PENDING_VERIFICATION' || p.reAuditStatus === 'UNDER_REVIEW' || !p.reAuditStatus)
-              );
-              return isPending || hasPendingReaudit;
-            });
             const pMap = new Map();
-            [...properties, ...pgQueue].forEach(p => {
+            const aliasToKey = new Map();
+
+            properties.forEach(p => {
               const id = String(p.propertyId || p.id || '');
-              if (id) pMap.set(id, { ...pMap.get(id), ...p });
+              if (!id) return;
+              pMap.set(id, p);
+              getPropertyAliasKeys(p).forEach(a => aliasToKey.set(a, id));
             });
-            properties = Array.from(pMap.values());
+
+            pgData.properties.forEach(p => {
+              if (!p) return;
+              const id = String(p.propertyId || p.id || '');
+              if (!id) return;
+              const existingKey = aliasToKey.get(id.toLowerCase()) ||
+                getPropertyAliasKeys(p).map(a => aliasToKey.get(a)).find(Boolean) ||
+                id;
+              const prev = pMap.get(existingKey) || {};
+              const merged = mergeAuthoritativeProperty(prev, p);
+              pMap.set(existingKey, merged);
+              getPropertyAliasKeys(merged).forEach(a => aliasToKey.set(a, existingKey));
+            });
+
+            properties = Array.from(pMap.values()).filter(p => shouldIncludeInVerificationQueue(p));
           }
         }
       } catch (e) {}
@@ -548,6 +560,13 @@ export async function requestVerificationChanges(propertyId, adminUid, adminName
       const propRef = doc(db, 'properties', propertyId);
       await updateDoc(propRef, {
         listingStatus: ListingStatus.CHANGES_REQUIRED,
+        status: ListingStatus.CHANGES_REQUIRED,
+        isPublished: false,
+        isPlatformVerified: false,
+        hasPendingEdits: false,
+        pendingReauditData: null,
+        reAuditStatus: null,
+        verificationStatus: 'Changes Requested',
         verificationNotes: notes,
         ownerFacingNotes: notes,
         adminNotes: notes,
@@ -648,7 +667,13 @@ export async function rejectPropertyVerification(propertyId, adminUid, adminName
       const propRef = doc(db, 'properties', propertyId);
       await updateDoc(propRef, {
         listingStatus: ListingStatus.REJECTED,
+        status: ListingStatus.REJECTED,
+        isPublished: false,
         isPlatformVerified: false,
+        hasPendingEdits: false,
+        pendingReauditData: null,
+        reAuditStatus: null,
+        verificationStatus: 'Rejected',
         verificationNotes: notes,
         ownerFacingNotes: notes,
         adminNotes: notes,

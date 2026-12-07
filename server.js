@@ -684,14 +684,14 @@ function saveLocalProperty(p, existingOverride = null) {
       verifiedBy: isAdminAction ? (p.verifiedBy || existing.verifiedBy || null) : null,
       isOwnerDraftEdit: isAdminAction ? false : Boolean(p.isOwnerDraftEdit ?? existing.isOwnerDraftEdit),
       isOwnerSubmission: isAdminAction ? false : Boolean(p.isOwnerSubmission ?? existing.isOwnerSubmission),
-      hasPendingEdits: (isAdminAction && (p.hasPendingEdits === false || p.isAdminApproval))
+      hasPendingEdits: (isAdminAction && (p.hasPendingEdits === false || p.isAdminApproval || finalStatus === 'CHANGES_REQUIRED' || finalStatus === 'REJECTED'))
         ? false
         : (isExplicitOwnerSubmission ? true : (p.hasPendingEdits ?? existing.hasPendingEdits ?? false)),
-      pendingReauditData: (isAdminAction && (p.hasPendingEdits === false || p.isAdminApproval))
+      pendingReauditData: (isAdminAction && (p.hasPendingEdits === false || p.isAdminApproval || finalStatus === 'CHANGES_REQUIRED' || finalStatus === 'REJECTED'))
         ? null
         : (p.pendingReauditData ?? existing.pendingReauditData ?? null),
-      reAuditStatus: (isAdminAction && (p.hasPendingEdits === false || p.isAdminApproval))
-        ? null
+      reAuditStatus: (isAdminAction && (p.hasPendingEdits === false || p.isAdminApproval || finalStatus === 'CHANGES_REQUIRED' || finalStatus === 'REJECTED'))
+        ? (String(p.reAuditStatus || '').toUpperCase() === 'EDITS_REJECTED' ? 'EDITS_REJECTED' : null)
         : (isExplicitOwnerSubmission ? (p.reAuditStatus || 'PENDING_VERIFICATION') : (p.reAuditStatus ?? existing.reAuditStatus ?? null)),
       location: p.location || existing.location || null,
       boundary: p.boundary || p.ownerSubmittedBoundary || existing.boundary || existing.ownerSubmittedBoundary || null,
@@ -1699,6 +1699,33 @@ const handlePropertyUpsert = async (req, res) => {
 
       await pgPool.query(queryText, values);
       localPropsMap.set(canonicalPropertyId, savedLocal);
+
+      // Keep Firestore in sync for admin decisions so getVerificationQueue() never reads stale PENDING docs
+      if (isAdminAction && hasAdminCredential) {
+        try {
+          const adminDb = getAdminDb();
+          if (adminDb) {
+            await adminDb.collection('properties').doc(canonicalPropertyId).set({
+              listingStatus: finalStatus,
+              status: finalStatus,
+              listing_status: finalStatus,
+              isPublished: finalIsPublished,
+              isPlatformVerified: finalIsVerified,
+              verificationStatus: savedLocal.verificationStatus || '',
+              hasPendingEdits: Boolean(savedLocal.hasPendingEdits),
+              pendingReauditData: savedLocal.pendingReauditData || null,
+              reAuditStatus: savedLocal.reAuditStatus || null,
+              adminFeedback: savedLocal.adminFeedback || '',
+              ownerFacingNotes: savedLocal.ownerFacingNotes || '',
+              verificationNotes: savedLocal.verificationNotes || '',
+              updatedAt: new Date().toISOString()
+            }, { merge: true });
+          }
+        } catch (fsAdminSyncErr) {
+          console.warn('Firestore admin sync notice:', fsAdminSyncErr.message);
+        }
+      }
+
       const mailNotification = await dispatchVerificationWorkflowEmail({
         previousProperty: previousSnapshot,
         nextProperty: savedLocal,

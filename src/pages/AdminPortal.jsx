@@ -64,6 +64,11 @@ import {
   Download
 } from 'lucide-react';
 import { mockApi, applySiteTheme, safeArray, isFakeProperty, DEFAULT_SITE_CONFIG } from '../services/mockApi';
+import {
+  getPropertyAliasKeys,
+  mergeAuthoritativeProperty,
+  shouldIncludeInVerificationQueue
+} from '../utils/verificationQueueFilter.js';
 import { DEFAULT_SHOWCASE_PROPERTIES } from '../services/showcaseProperties.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import {
@@ -1419,64 +1424,53 @@ export default function AdminPortal({ onNavigate }) {
       } catch (lErr) { }
 
       const queueMap = new Map();
+      const aliasToKey = new Map();
 
-      // 1. Seed fallback from local and firebase props
+      // 1. Seed fallback from local and firebase props (indexed across id/propertyId/referenceId aliases)
       [...localProps, ...firebaseProps].forEach(p => {
         if (!p || typeof p !== 'object') return;
         const pId = String(p.id || p.propertyId || p.referenceId || '');
-        if (pId) {
-          queueMap.set(pId, { ...p, id: pId, propertyId: pId });
-        }
+        if (!pId) return;
+        const aliases = getPropertyAliasKeys(p);
+        const existingKey = aliases.map(a => aliasToKey.get(a)).find(Boolean) || pId;
+        queueMap.set(existingKey, { ...(queueMap.get(existingKey) || {}), ...p, id: existingKey, propertyId: existingKey });
+        aliases.forEach(a => aliasToKey.set(a, existingKey));
       });
 
       // 2. Authoritative PostgreSQL properties overlay: PostgreSQL ALWAYS takes precedence!
       postgresProps.forEach(p => {
         if (!p || typeof p !== 'object') return;
         const pId = String(p.id || p.propertyId || p.referenceId || '');
-        if (pId) {
-          const prev = queueMap.get(pId) || {};
-          const mergedMedia = [
-            ...(Array.isArray(prev.media) ? prev.media : []),
-            ...(Array.isArray(p.media) ? p.media : []),
-            ...(Array.isArray(p.photos) ? p.photos : [])
-          ];
-          const mergedDocs = [
-            ...(Array.isArray(prev.documents) ? prev.documents : []),
-            ...(Array.isArray(p.documents) ? p.documents : []),
-            ...(Array.isArray(p.propertyDocuments) ? p.propertyDocuments : [])
-          ];
+        if (!pId) return;
+        const aliases = getPropertyAliasKeys(p);
+        const existingKey = aliases.map(a => aliasToKey.get(a)).find(Boolean) || pId;
+        const prev = queueMap.get(existingKey) || {};
+        const mergedMedia = [
+          ...(Array.isArray(prev.media) ? prev.media : []),
+          ...(Array.isArray(p.media) ? p.media : []),
+          ...(Array.isArray(p.photos) ? p.photos : [])
+        ];
+        const mergedDocs = [
+          ...(Array.isArray(prev.documents) ? prev.documents : []),
+          ...(Array.isArray(p.documents) ? p.documents : []),
+          ...(Array.isArray(p.propertyDocuments) ? p.propertyDocuments : [])
+        ];
 
-          queueMap.set(pId, {
-            ...prev,
-            ...p,
-            id: pId,
-            propertyId: pId,
-            status: prev.hasPendingEdits || prev.reAuditStatus === 'PENDING_VERIFICATION' ? prev.status : (p.status || p.listingStatus || prev.status),
-            listingStatus: prev.hasPendingEdits || prev.reAuditStatus === 'PENDING_VERIFICATION' ? prev.listingStatus : (p.listingStatus || p.status || prev.listingStatus),
-            listing_status: prev.hasPendingEdits || prev.reAuditStatus === 'PENDING_VERIFICATION' ? prev.listing_status : (p.listing_status || p.listingStatus || p.status || prev.listing_status),
-            isPublished: (prev.hasPendingEdits || prev.reAuditStatus === 'PENDING_VERIFICATION' || p.reAuditStatus === 'PENDING_VERIFICATION' || p.status === 'PENDING_VERIFICATION') ? false : Boolean(p.isPublished || p.is_published),
-            is_published: (prev.hasPendingEdits || prev.reAuditStatus === 'PENDING_VERIFICATION' || p.reAuditStatus === 'PENDING_VERIFICATION' || p.status === 'PENDING_VERIFICATION') ? false : Boolean(p.is_published || p.isPublished),
-            isPlatformVerified: (prev.hasPendingEdits || prev.reAuditStatus === 'PENDING_VERIFICATION' || p.reAuditStatus === 'PENDING_VERIFICATION' || p.status === 'PENDING_VERIFICATION') ? false : Boolean(p.isPlatformVerified),
-            hasPendingEdits: Boolean(p.hasPendingEdits ?? prev.hasPendingEdits ?? false),
-            pendingReauditData: p.pendingReauditData || prev.pendingReauditData || null,
-            reAuditStatus: p.reAuditStatus || prev.reAuditStatus || null,
-            deletedByAdmin: Boolean(p.deletedByAdmin || p.status === 'DELETED_BY_ADMIN' || p.listingStatus === 'DELETED_BY_ADMIN'),
-            isDeleted: Boolean(p.isDeleted || p.deletedByAdmin || p.status === 'DELETED_BY_ADMIN'),
-            media: (Array.isArray(p.media) && p.media.length > 0) ? p.media : (mergedMedia.length > 0 ? mergedMedia : prev.media || []),
-            photos: (Array.isArray(p.photos) && p.photos.length > 0) ? p.photos : (prev.photos || []),
-            documents: (Array.isArray(p.documents) && p.documents.length > 0) ? p.documents : (mergedDocs.length > 0 ? mergedDocs : prev.documents || []),
-            videoUrl: p.videoUrl || prev.videoUrl || null,
-            videoLink: p.videoLink || prev.videoLink || null,
-            embeddedVideoUrl: p.embeddedVideoUrl || prev.embeddedVideoUrl || null,
-            owner: {
-              ...(prev.owner || {}),
-              ...(p.owner || {}),
-              name: p.ownerPublicName || p.owner?.name || prev.owner?.name,
-              phone: p.ownerPrivatePhone || p.ownerPublicPhone || p.owner?.phone || prev.owner?.phone,
-              email: p.ownerPrivateEmail || p.owner?.email || prev.owner?.email
-            }
-          });
-        }
+        const merged = mergeAuthoritativeProperty(prev, {
+          ...p,
+          id: existingKey,
+          propertyId: existingKey,
+          deletedByAdmin: Boolean(p.deletedByAdmin || p.status === 'DELETED_BY_ADMIN' || p.listingStatus === 'DELETED_BY_ADMIN'),
+          isDeleted: Boolean(p.isDeleted || p.deletedByAdmin || p.status === 'DELETED_BY_ADMIN'),
+          media: (Array.isArray(p.media) && p.media.length > 0) ? p.media : (mergedMedia.length > 0 ? mergedMedia : prev.media || []),
+          photos: (Array.isArray(p.photos) && p.photos.length > 0) ? p.photos : (prev.photos || []),
+          documents: (Array.isArray(p.documents) && p.documents.length > 0) ? p.documents : (mergedDocs.length > 0 ? mergedDocs : prev.documents || []),
+          videoUrl: p.videoUrl || prev.videoUrl || null,
+          videoLink: p.videoLink || prev.videoLink || null,
+          embeddedVideoUrl: p.embeddedVideoUrl || prev.embeddedVideoUrl || null
+        });
+        queueMap.set(existingKey, merged);
+        aliases.forEach(a => aliasToKey.set(a, existingKey));
       });
       let deletedIds = [];
       let submittedIds = [];
@@ -1549,41 +1543,7 @@ export default function AdminPortal({ onNavigate }) {
         }
       }
 
-      queue = allMergedProps.filter(p => {
-        if (!p) return false;
-        const pId = String(p.id || p.propertyId || p.referenceId || '');
-        const st = String(p.status || p.listingStatus || '').toUpperCase();
-        const lst = String(p.listingStatus || '').toUpperCase();
-
-        const isClosed = st === 'REJECTED' || st === 'DELETED' || st === 'REJECTED_CLOSED' || st === 'CLOSED' || st === 'ARCHIVED' || lst === 'REJECTED' || lst === 'DELETED' || lst === 'REJECTED_CLOSED' || lst === 'CLOSED' || lst === 'ARCHIVED';
-        if (isClosed) return false;
-
-        const isChangesRequired = st === 'CHANGES_REQUIRED' || st === 'CHANGES_REQUESTED' || st === 'REVISION_REQUESTED' || lst === 'CHANGES_REQUIRED' || lst === 'CHANGES_REQUESTED' || lst === 'REVISION_REQUESTED';
-        const isDraft = st === 'DRAFT' || lst === 'DRAFT' || p.isDraft === true;
-
-        // Check if property is actively pending verification audit or re-audit
-        const isPendingAudit = st === 'PENDING_VERIFICATION' || lst === 'PENDING_VERIFICATION' ||
-          st === 'UNDER_REVIEW' || lst === 'UNDER_REVIEW' ||
-          st === 'UNDER_AUDIT' || lst === 'UNDER_AUDIT' ||
-          st === 'SUBMITTED' || lst === 'SUBMITTED' ||
-          p.auditStatus === 'pending' ||
-          p.verificationStatus === 'Pending Verification' ||
-          p.verificationStatus === 'Under Review' ||
-          p.reAuditStatus === 'PENDING_VERIFICATION' ||
-          p.reAuditStatus === 'UNDER_REVIEW' ||
-          p.reAuditStatus === 'PENDING' ||
-          ((p.hasPendingEdits === true || Boolean(p.pendingReauditData)) && p.reAuditStatus !== 'EDITS_REJECTED') ||
-          submittedIds.includes(pId);
-
-        if (isPendingAudit) return true;
-
-        const isLive = st === 'LIVE' || st === 'APPROVED_LIVE' || st === 'APPROVED' || lst === 'LIVE' || lst === 'APPROVED_LIVE' || lst === 'APPROVED' || (p.isPlatformVerified === true && p.isPublished === true);
-
-        // If verified Live, rejected, changes requested, or draft, never show in queue
-        if (isLive || isChangesRequired || isDraft) return false;
-
-        return false;
-      });
+      queue = allMergedProps.filter(p => shouldIncludeInVerificationQueue(p, submittedIds));
 
       // PROGRESSIVE STEP 1: Immediately render properties and verification queue with instant known-user enrichment!
       const initialEnrichedQueue = enrichPropertiesWithOwnerDetails(queue, registeredUsersList, verificationQueue);
@@ -1718,6 +1678,8 @@ export default function AdminPortal({ onNavigate }) {
           }
           return enrichedQueue[0];
         });
+      } else {
+        setSelectedProperty(null);
       }
 
       // Enquiries
