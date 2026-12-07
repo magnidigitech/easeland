@@ -1814,7 +1814,6 @@ export default function App() {
               <h4 className="font-extrabold text-brand-yellow uppercase tracking-wider mb-3">Legal & Support</h4>
               <ul className="space-y-2 text-gray-400 text-xs">
                 <li><button onClick={() => changeActivePage('privacy-policy')} className="hover:text-white font-bold text-brand-yellow underline">Privacy Policy</button></li>
-                <li><span>{siteConfig?.footer?.officeAddress}</span></li>
                 <li>
                   <a
                     href={getEaselandTelHref(siteConfig?.footer?.supportPhone)}

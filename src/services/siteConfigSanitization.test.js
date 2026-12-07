@@ -151,8 +151,8 @@ describe('EaseLand Site Config Sanitization & Zero-Claims Scrubbing Suite', () =
     assert.ok(appSource.includes('getEaselandTelHref(siteConfig?.footer?.supportPhone)'));
   });
 
-  it('replaces legacy Door No. 4-12-89 / Brodipet office address with "Guntur, Andhra Pradesh"', () => {
-    assert.strictEqual(DEFAULT_SITE_CONFIG.footer.officeAddress, 'Guntur, Andhra Pradesh');
+  it('removes officeAddress completely from footer UI and default CMS config', () => {
+    assert.strictEqual(DEFAULT_SITE_CONFIG.footer.officeAddress, '');
 
     const staleAddrConfig = {
       footer: {
@@ -160,12 +160,14 @@ describe('EaseLand Site Config Sanitization & Zero-Claims Scrubbing Suite', () =
       }
     };
     const cleaned = sanitizeSiteConfig(staleAddrConfig);
-    assert.strictEqual(cleaned.footer.officeAddress, 'Guntur, Andhra Pradesh');
+    assert.strictEqual(cleaned.footer.officeAddress, '');
 
     const rootDir = process.cwd();
     const indexHtml = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf8');
+    const appSource = fs.readFileSync(path.join(rootDir, 'src/App.jsx'), 'utf8');
     assert.ok(!indexHtml.includes('4-12-89'));
     assert.ok(!indexHtml.includes('4th Line Main'));
     assert.ok(!indexHtml.includes('Guntur Central Mandal'));
+    assert.ok(!appSource.includes('siteConfig?.footer?.officeAddress'));
   });
 });

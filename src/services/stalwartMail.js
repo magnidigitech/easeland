@@ -145,8 +145,6 @@ export function renderEaseLandEmailHtml({
           <a href="${DEFAULT_APP_URL}" style="color:#cbd5e1;text-decoration:none;">easeland.in</a>
           &nbsp;&middot;&nbsp;
           <a href="mailto:${escapedReplyTo}" style="color:#cbd5e1;text-decoration:none;">${escapedReplyTo}</a>
-          &nbsp;&middot;&nbsp;
-          Guntur, Andhra Pradesh, India
         </p>
       </td>
     </tr>

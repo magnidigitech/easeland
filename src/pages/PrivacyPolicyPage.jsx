@@ -154,7 +154,6 @@ export default function PrivacyPolicyPage({ onBackToHome }) {
               <div>Official Website: <a href="https://easeland.in" className="text-blue-600 font-bold underline">https://easeland.in</a></div>
               <div>Privacy Policy Page: <a href="https://easeland.in/privacy-policy" className="text-blue-600 font-bold underline">https://easeland.in/privacy-policy</a></div>
               <div>Official Support Email: <a href="mailto:admin@easeland.in" className="text-blue-600 font-bold underline">admin@easeland.in</a></div>
-              <div>Location: Guntur, Andhra Pradesh, India</div>
             </div>
           </section>
 
