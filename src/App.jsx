@@ -31,7 +31,7 @@ import { getUserWishlistProperties, removeWishlistProperty } from './firebase/wi
 import { getFirstUploadedImage, getCategoryFallbackImage } from './utils/categoryUtils.js';
 import { trackPageView } from './utils/metaPixel.js';
 import { parseRouteFromUrl } from './utils/routeUtils.js';
-import { EASELAND_SUPPORT_DISPLAY_LABEL, getEaselandTelHref, getEaselandWhatsAppHref } from './utils/easelandContact.js';
+import { formatEaselandFooterPhoneDisplay, getEaselandTelHref, getEaselandWhatsAppHref } from './utils/easelandContact.js';
 import { buildGeneralContactWhatsAppUrl, formatInquiryTimestamp } from './utils/generalContactMessage.js';
 import { ShieldCheck, Search, Building2, MapPin, Heart, ChevronRight, Send, CheckCircle2, ChevronDown, ChevronUp, AlertTriangle, X, Settings, User, Sparkles, PlusCircle, Facebook, Instagram, MessageCircle, Copy, Check, Phone } from 'lucide-react';
 import { DEFAULT_SHOWCASE_PROPERTIES } from './services/showcaseProperties.js';
@@ -1815,22 +1815,23 @@ export default function App() {
               <ul className="space-y-2 text-gray-400 text-xs">
                 <li><button onClick={() => changeActivePage('privacy-policy')} className="hover:text-white font-bold text-brand-yellow underline">Privacy Policy</button></li>
                 <li>
+                  <span>Phone: </span>
                   <a
                     href={getEaselandTelHref(siteConfig?.footer?.supportPhone)}
-                    className="hover:text-white font-semibold underline inline-flex items-center gap-1.5"
-                    aria-label={EASELAND_SUPPORT_DISPLAY_LABEL}
+                    className="hover:text-white font-semibold underline"
+                    aria-label="Call EaseLand Support"
                   >
-                    <span>{EASELAND_SUPPORT_DISPLAY_LABEL}</span>
+                    <span>{formatEaselandFooterPhoneDisplay(siteConfig?.footer?.supportPhone)}</span>
                   </a>
                   {' · '}
                   <a
                     href={getEaselandWhatsAppHref('Hello EaseLand Team, I need assistance on EaseLand.', siteConfig?.footer?.supportPhone)}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="hover:text-emerald-300 font-semibold underline inline-flex items-center gap-1"
+                    className="hover:text-emerald-300 font-semibold underline"
                     aria-label="WhatsApp EaseLand Support"
                   >
-                    <span>WhatsApp Support</span>
+                    <span>WhatsApp</span>
                   </a>
                 </li>
                 <li><span>Email: {siteConfig?.footer?.supportEmail}</span></li>

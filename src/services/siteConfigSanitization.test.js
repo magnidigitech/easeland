@@ -6,6 +6,7 @@ import { sanitizeSiteConfig, mergeSiteConfigWithDefaults, DEFAULT_SITE_CONFIG } 
 import {
   EASELAND_SUPPORT_DISPLAY_LABEL,
   EASELAND_SUPPORT_PHONE_RAW,
+  formatEaselandFooterPhoneDisplay,
   getEaselandTelHref,
   getEaselandWhatsAppHref,
   resolveEaselandSupportPhoneDigits
@@ -109,10 +110,12 @@ describe('EaseLand Site Config Sanitization & Zero-Claims Scrubbing Suite', () =
     assert.strictEqual(sanitized.footer.socialInstagram, 'https://www.instagram.com/easeland.in');
   });
 
-  it('updates EaseLand contact to 9777044459 across tel/wa helpers and hides raw digits from public UI text', () => {
+  it('updates EaseLand contact to 9777044459 and displays visible number ONLY in the footer', () => {
     assert.strictEqual(EASELAND_SUPPORT_PHONE_RAW, '9777044459');
     assert.strictEqual(DEFAULT_SITE_CONFIG.footer.supportPhone, '9777044459');
     assert.strictEqual(DEFAULT_SITE_CONFIG.contact.phoneDisplay, EASELAND_SUPPORT_DISPLAY_LABEL);
+    assert.strictEqual(formatEaselandFooterPhoneDisplay(''), '+91 97770 44459');
+    assert.strictEqual(formatEaselandFooterPhoneDisplay('6300691560'), '+91 97770 44459');
 
     // Upgrades all legacy EaseLand contact numbers cleanly
     assert.strictEqual(resolveEaselandSupportPhoneDigits(''), '9777044459');
@@ -130,24 +133,24 @@ describe('EaseLand Site Config Sanitization & Zero-Claims Scrubbing Suite', () =
     assert.strictEqual(cleanedCfg.footer.supportPhone, '9777044459');
     assert.strictEqual(cleanedCfg.contact.phoneDisplay, EASELAND_SUPPORT_DISPLAY_LABEL);
 
-    // Public UI components and index.html must never print legacy or new phone numbers directly
+    // Non-footer public components and index.html must never print legacy or new phone numbers directly
     const rootDir = process.cwd();
-    const publicFiles = [
+    const nonFooterFiles = [
       'index.html',
-      'src/App.jsx',
       'src/components/AnimatedPromotionBanner.jsx',
       'src/components/PropertyDetailsView.jsx',
       'src/pages/PropertyDetailPage.jsx'
     ];
-    for (const rel of publicFiles) {
+    for (const rel of nonFooterFiles) {
       const content = fs.readFileSync(path.join(rootDir, rel), 'utf8');
       assert.ok(!content.includes('6300691560'), `${rel} must not contain stale 6300691560`);
       assert.ok(!content.includes('98765-43210'), `${rel} must not contain stale 98765-43210`);
-      assert.ok(!content.includes('9777044459'), `${rel} must not hardcode raw 9777044459 directly in view JSX/HTML`);
+      assert.ok(!content.includes('9777044459'), `${rel} must not expose raw 9777044459 directly`);
+      assert.ok(!content.includes('formatEaselandFooterPhoneDisplay'), `${rel} must not display footer phone text`);
     }
 
     const appSource = fs.readFileSync(path.join(rootDir, 'src/App.jsx'), 'utf8');
-    assert.ok(!appSource.includes('Phone: {siteConfig?.footer?.supportPhone}'));
+    assert.ok(appSource.includes('formatEaselandFooterPhoneDisplay(siteConfig?.footer?.supportPhone)'));
     assert.ok(appSource.includes('getEaselandTelHref(siteConfig?.footer?.supportPhone)'));
   });
 

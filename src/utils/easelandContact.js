@@ -33,6 +33,11 @@ export function getEaselandTelHref(rawPhone = '') {
   return `tel:${resolveEaselandSupportPhoneDigits(rawPhone)}`;
 }
 
+export function formatEaselandFooterPhoneDisplay(rawPhone = '') {
+  const ten = resolveEaselandSupportPhoneDigits(rawPhone);
+  return `+91 ${ten.slice(0, 5)} ${ten.slice(5)}`;
+}
+
 export function getEaselandWhatsAppHref(message = '', rawPhone = '') {
   const tenDigits = resolveEaselandSupportPhoneDigits(rawPhone);
   const base = `https://wa.me/91${tenDigits}`;
