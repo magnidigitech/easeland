@@ -12,7 +12,10 @@ const JMAP_USING = [
 ];
 
 import { formatPropertyEmailSummary } from '../utils/verificationNotifications.js';
-import { formatUserAccountSummary } from '../utils/adminNewUserNotification.js';
+import {
+  formatAccountCreatedTimestamp,
+  formatUserAccountSummary
+} from '../utils/adminNewUserNotification.js';
 
 const DEFAULT_JMAP_URL = 'https://mail.easeland.in/jmap/';
 const DEFAULT_FROM_EMAIL = 'admin@easeland.in';
@@ -783,6 +786,136 @@ export async function sendStalwartAdminNewUserNotification({
         replyTo: config.replyTo,
         toEmails: adminEmails,
         user,
+        appUrl
+      })
+  });
+}
+
+/**
+ * Builds an Admin notification email when a visitor submits the "Free VIP Assistance" popup form.
+ */
+export function buildAdminVisitorLeadEmailPayload({
+  accountId,
+  draftsMailboxId,
+  identityId,
+  fromEmail,
+  fromName,
+  replyTo,
+  toEmails,
+  visitor = {},
+  leadId = '',
+  dealId = '',
+  appUrl = DEFAULT_APP_URL
+}) {
+  const safeReplyTo = normalizeEmailAddress(replyTo) || DEFAULT_REPLY_TO;
+  const baseApp = String(appUrl || DEFAULT_APP_URL).replace(/\/+$/, '');
+  const crmUrl = normalizeActionUrl(`${baseApp}/crm`) || `${DEFAULT_APP_URL}/crm`;
+  const adminUrl = normalizeActionUrl(`${baseApp}/admin`) || `${DEFAULT_APP_URL}/admin`;
+
+  const leadName = String(visitor.name || '').trim() || 'Site Visitor';
+  const leadPhone = String(visitor.phone || '').trim() || 'Not provided';
+  const leadEmail = normalizeEmailAddress(visitor.email) || String(visitor.email || '').trim() || 'Not provided';
+  const preferredLocation = String(visitor.preferredLocation || '').trim() || 'Not specified';
+  const preferredPropertyType = String(visitor.preferredPropertyType || '').trim() || 'Open Plot Ventures';
+  const submittedAt = formatAccountCreatedTimestamp(visitor.createdAt || visitor.updatedAt || '');
+  const staySecs = Number(visitor.stayDurationSeconds) || 0;
+  const engagementLabel = staySecs > 0 ? `Free VIP Assistance Popup (${Math.round(staySecs)}s on site)` : 'Free VIP Assistance Popup';
+
+  const rows = [
+    { label: 'Full Name', value: leadName },
+    { label: 'Mobile Number', value: leadPhone },
+    { label: 'Email Address', value: leadEmail },
+    { label: 'Location / Address', value: preferredLocation },
+    { label: 'Property Type', value: preferredPropertyType },
+    { label: 'CRM Lead ID', value: leadId || (visitor.visitorId ? `lead-${visitor.visitorId}` : 'Created in CRM') },
+    { label: 'CRM Deal ID', value: dealId || (visitor.visitorId ? `deal-${visitor.visitorId}` : 'Added to Pipeline') },
+    { label: 'Capture Source', value: engagementLabel },
+    { label: 'Submitted At', value: submittedAt }
+  ];
+
+  const introText = 'A visitor submitted the Free VIP Assistance form on EaseLand requesting plot recommendations. Their details have also been added to the EaseLand CRM Leads Directory & Pipeline:';
+
+  const plainTextBody = [
+    'Hello Admin,',
+    '',
+    introText,
+    '',
+    ...rows.map(r => `${r.label}: ${r.value}`),
+    '',
+    `Open EaseLand CRM Pipeline: ${crmUrl}`,
+    `Open Admin Console: ${adminUrl}`,
+    '',
+    'EaseLand VIP Lead Concierge'
+  ].join('\n');
+
+  const primaryBlockHtml = `<div style="margin:0 0 16px 0;">
+          <span style="display:inline-block;padding:6px 12px;border-radius:999px;background-color:#fffbeb;border:1px solid #f59e0b;color:#92400e;font-size:11px;font-weight:800;letter-spacing:0.8px;text-transform:uppercase;">NEW VIP ASSISTANCE LEAD</span>
+        </div>
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:0 0 18px 0;background-color:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;overflow:hidden;">
+          ${renderSummaryRowsHtml(rows)}
+        </table>
+        <table role="presentation" cellspacing="0" cellpadding="0" style="margin:0 0 16px 0;">
+          <tr>
+            <td align="center" style="border-radius:10px;background-color:#071026;border:2px solid #f59e0b;">
+              <a href="${escapeHtml(crmUrl)}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:13px 26px;font-size:14px;font-weight:700;color:#f59e0b;text-decoration:none;">Open EaseLand CRM</a>
+            </td>
+          </tr>
+        </table>`;
+
+  const htmlBody = renderEaseLandEmailHtml({
+    eyebrow: 'Free VIP Assistance Request',
+    heading: 'New VIP plot assistance lead captured',
+    intro: introText,
+    primaryBlockHtml,
+    securityNote: 'This lead was automatically persisted in PostgreSQL, synced to CRM Leads & Deals, and emailed to Admin.',
+    secondaryNoteHtml: `You can also manage all visitor leads in the <a href="${escapeHtml(adminUrl)}" style="color:#0b2545;font-weight:600;text-decoration:underline;">Admin Console</a> or reply via <a href="mailto:${escapeHtml(safeReplyTo)}" style="color:#0b2545;font-weight:600;text-decoration:underline;">${escapeHtml(safeReplyTo)}</a>.`,
+    replyTo: safeReplyTo
+  });
+
+  const subject = `New VIP Assistance Lead: ${leadName} (${leadPhone})`;
+
+  return buildJmapEmailPayload({
+    accountId,
+    draftsMailboxId,
+    identityId,
+    fromEmail,
+    fromName,
+    replyTo: safeReplyTo,
+    toEmail: toEmails,
+    subject,
+    plainTextBody,
+    htmlBody
+  });
+}
+
+/**
+ * Sends Admin email alert whenever a visitor submits the Free VIP Assistance popup form.
+ */
+export async function sendStalwartAdminVisitorLeadNotification({
+  visitor = {},
+  leadId = '',
+  dealId = '',
+  env = process.env,
+  fetchImpl = fetch
+}) {
+  const adminEmails = resolveAdminNotificationEmails(env);
+  const appUrl = resolveAppBaseUrl(env);
+
+  return dispatchStalwartJmap({
+    env,
+    fetchImpl,
+    buildPayload: (ctx, config) =>
+      buildAdminVisitorLeadEmailPayload({
+        accountId: ctx.accountId,
+        draftsMailboxId: ctx.draftsMailboxId,
+        identityId: ctx.identityId,
+        fromEmail: config.fromEmail,
+        fromName: config.fromName,
+        replyTo: config.replyTo,
+        toEmails: adminEmails,
+        visitor,
+        leadId,
+        dealId,
         appUrl
       })
   });

@@ -15,6 +15,7 @@ import {
   sendStalwart2FAOtp,
   sendStalwartAdminNewUserNotification,
   sendStalwartAdminPropertySubmissionNotification,
+  sendStalwartAdminVisitorLeadNotification,
   sendStalwartEmailVerification,
   sendStalwartOwnerPropertyDecisionNotification,
   sendStalwartPasswordReset
@@ -3772,26 +3773,39 @@ app.post('/api/send-email-verification', async (req, res) => {
 // SITE VISITORS API ENDPOINTS (1-Minute Engaged Visitors)
 // ============================================================================
 
-// Submit 1-Minute Site Visitor Lead to PostgreSQL DB
+// Submit Free VIP Assistance / Engaged Site Visitor Lead to PostgreSQL DB + CRM + Admin Mail
 app.post('/api/visitors', async (req, res) => {
   try {
     const visitorData = req.body || {};
+    const cleanName = String(visitorData.name || '').trim();
+    const cleanPhone = String(visitorData.phone || '').trim();
+    const cleanPhoneDigits = cleanPhone.replace(/\D/g, '');
+
+    if (!cleanName || cleanName.length < 2) {
+      return res.status(400).json({ success: false, error: 'Full name (minimum 2 characters) is required.' });
+    }
+    if (cleanPhoneDigits.length < 10) {
+      return res.status(400).json({ success: false, error: 'A valid 10-digit mobile number is required.' });
+    }
+
     const vId = visitorData.visitorId || visitorData.id || `vis-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
     const nowIso = new Date().toISOString();
+    const cleanLocation = String(visitorData.preferredLocation || '').trim();
+    const cleanPropertyType = String(visitorData.preferredPropertyType || 'Open Plot Ventures').trim() || 'Open Plot Ventures';
 
     const fullPayload = {
       ...visitorData,
       id: vId,
       visitorId: vId,
-      name: (visitorData.name || 'Site Visitor').trim(),
-      phone: (visitorData.phone || '').trim(),
-      email: (visitorData.email || '').trim(),
-      preferredPropertyType: visitorData.preferredPropertyType || 'Open Plots',
-      preferredLocation: visitorData.preferredLocation || 'Amaravati / Guntur',
-      stayDurationSeconds: Number(visitorData.stayDurationSeconds) || 60,
-      source: visitorData.source || '1_MIN_ENGAGEMENT_POPUP',
+      name: cleanName,
+      phone: cleanPhone,
+      email: String(visitorData.email || '').trim(),
+      preferredPropertyType: cleanPropertyType,
+      preferredLocation: cleanLocation,
+      stayDurationSeconds: Number(visitorData.stayDurationSeconds) || 180,
+      source: visitorData.source || 'VIP_ASSISTANCE_POPUP',
       status: visitorData.status || 'NEW',
-      notes: visitorData.notes || 'Browsed site for over 1 minute and submitted lead popup.',
+      notes: visitorData.notes || 'Submitted Free VIP Assistance popup requesting plot recommendations.',
       createdAt: visitorData.createdAt || nowIso,
       updatedAt: nowIso
     };
@@ -3812,12 +3826,15 @@ app.post('/api/visitors', async (req, res) => {
       '  name = EXCLUDED.name, ' +
       '  phone = EXCLUDED.phone, ' +
       '  email = EXCLUDED.email, ' +
+      '  preferred_property_type = EXCLUDED.preferred_property_type, ' +
+      '  preferred_location = EXCLUDED.preferred_location, ' +
       '  status = EXCLUDED.status, ' +
       '  notes = EXCLUDED.notes, ' +
       '  raw_data = EXCLUDED.raw_data, ' +
-      '  updated_at = NOW();';
+      '  updated_at = NOW() ' +
+      'RETURNING (xmax = 0) AS is_new_visitor;';
 
-    await pgPool.query(queryText, [
+    const pgVisitorRes = await pgPool.query(queryText, [
       vId,
       fullPayload.name,
       fullPayload.phone,
@@ -3830,37 +3847,128 @@ app.post('/api/visitors', async (req, res) => {
       fullPayload.notes,
       JSON.stringify(fullPayload)
     ]);
+    const isNewVisitor = pgVisitorRes?.rows?.[0]?.is_new_visitor === true;
     saveLocalVisitor(fullPayload);
 
-    // Auto-ingest visitor into CRM Leads
+    // 2. Auto-ingest into CRM Leads AND CRM Pipeline Deals with live SSE broadcasts
+    const leadId = 'lead-' + vId;
+    const dealId = 'deal-' + vId;
+    let crmSynced = false;
     try {
-      const leadId = 'lead-' + vId;
       const crmLeadSql = 'INSERT INTO crm_leads (' +
         'lead_id, name, phone, email, source, score, status, preferred_location, ' +
         'preferred_property_type, budget_min, budget_max, budget_display, assigned_agent, ' +
         'notes, tags, raw_data, created_at, updated_at' +
         ') VALUES (' +
-        P + '1, ' + P + '2, ' + P + '3, ' + P + '4, \'SITE_ENGAGEMENT_POPUP\', \'WARM\', \'NEW\', ' +
-        P + '5, ' + P + '6, 0, 0, \'Visitor Engagement\', \'EaseLand Admin\', ' +
-        P + '7, \'["Site Visitor", "Popup Lead"]\'::jsonb, ' + P + '8, NOW(), NOW()' +
-        ') ON CONFLICT (lead_id) DO UPDATE SET updated_at = NOW();';
+        P + '1, ' + P + '2, ' + P + '3, ' + P + '4, ' + P + '5, \'HOT\', \'NEW\', ' +
+        P + '6, ' + P + '7, 0, 0, \'VIP Assistance\', \'EaseLand Admin\', ' +
+        P + '8, \'["VIP Assistance", "Site Visitor", "Popup Lead"]\'::jsonb, ' + P + '9, NOW(), NOW()' +
+        ') ON CONFLICT (lead_id) DO UPDATE SET ' +
+        '  name = EXCLUDED.name, phone = EXCLUDED.phone, email = EXCLUDED.email, ' +
+        '  preferred_location = EXCLUDED.preferred_location, preferred_property_type = EXCLUDED.preferred_property_type, ' +
+        '  notes = EXCLUDED.notes, raw_data = EXCLUDED.raw_data, updated_at = NOW();';
 
       await pgPool.query(crmLeadSql, [
         leadId,
-        fullPayload.name || 'Site Visitor',
-        fullPayload.phone || '',
-        fullPayload.email || '',
-        fullPayload.preferredLocation || 'Amaravati / Guntur',
-        fullPayload.preferredPropertyType || 'Open Plot Ventures',
-        fullPayload.notes || 'Captured via 1-minute site engagement popup.',
+        fullPayload.name,
+        fullPayload.phone,
+        fullPayload.email,
+        'SITE_ENGAGEMENT_POPUP',
+        fullPayload.preferredLocation,
+        fullPayload.preferredPropertyType,
+        fullPayload.notes,
         JSON.stringify(fullPayload)
       ]);
-      broadcastCrmEvent('LEAD_CREATED', { leadId, name: fullPayload.name, phone: fullPayload.phone, email: fullPayload.email });
+      broadcastCrmEvent('LEAD_CREATED', {
+        id: leadId,
+        leadId,
+        name: fullPayload.name,
+        phone: fullPayload.phone,
+        email: fullPayload.email,
+        preferredLocation: fullPayload.preferredLocation,
+        preferredPropertyType: fullPayload.preferredPropertyType
+      });
+
+      const todayIso = getLocalIstDateIso();
+      const dealTitle = fullPayload.preferredPropertyType + ' — VIP Assistance';
+      const dealLocation = fullPayload.preferredLocation || 'Andhra Pradesh';
+      const initialDealTimeline = [
+        { date: todayIso, event: 'VIP Assistance lead captured from popup (' + fullPayload.preferredPropertyType + ')', user: 'EaseLand Concierge' }
+      ];
+      const crmDealSql = 'INSERT INTO crm_deals (' +
+        'deal_id, lead_id, property_id, property_title, property_location, customer_name, customer_phone, ' +
+        'customer_email, owner_name, owner_phone, stage, deal_value, deal_value_display, commission_rate, ' +
+        'expected_commission, probability, expected_closing_date, assigned_agent, next_follow_up_date, ' +
+        'next_follow_up_time, next_follow_up_action, legal_audit_status, notes, payment_milestones, timeline, version, raw_data, created_at, updated_at' +
+        ') VALUES (' +
+        P + '1, ' + P + '2, ' + P + '3, ' + P + '4, ' + P + '5, ' + P + '6, ' + P + '7, ' + P + '8, ' +
+        '\'\', \'\', \'NEW\', 0, \'VIP Requirement\', 1.5, 0, 25, \'\', \'EaseLand Admin\', ' +
+        P + '9, \'11:00 AM\', \'Call VIP Assistance lead with tailored plot deals\', \'PENDING\', ' + P + '10, \'[]\'::jsonb, ' +
+        P + '11, 1, ' + P + '12, NOW(), NOW()' +
+        ') ON CONFLICT (deal_id) DO NOTHING;';
+
+      await pgPool.query(crmDealSql, [
+        dealId,
+        leadId,
+        'vip-assistance-' + vId,
+        dealTitle,
+        dealLocation,
+        fullPayload.name,
+        fullPayload.phone,
+        fullPayload.email,
+        todayIso,
+        fullPayload.notes,
+        JSON.stringify(initialDealTimeline),
+        JSON.stringify(fullPayload)
+      ]);
+      broadcastCrmEvent('DEAL_CREATED', {
+        id: dealId,
+        dealId,
+        leadId,
+        customerName: fullPayload.name,
+        propertyTitle: dealTitle,
+        dealValue: 0,
+        stage: 'NEW'
+      });
+      crmSynced = true;
     } catch (crmLeadErr) {
-      console.warn('CRM visitor auto-ingest note:', crmLeadErr.message);
+      console.error('CRITICAL: CRM visitor auto-ingest failed:', crmLeadErr.message);
     }
 
-    return res.json({ success: true, visitorId: vId, visitor: fullPayload });
+    // 3. Notify Admin via Stalwart Mail Server on new submission
+    let mailNotification = { triggered: false, ok: true };
+    if (isNewVisitor) {
+      try {
+        const mailRes = await sendStalwartAdminVisitorLeadNotification({
+          visitor: fullPayload,
+          leadId,
+          dealId
+        });
+        mailNotification = {
+          triggered: true,
+          ok: Boolean(mailRes?.ok),
+          error: mailRes?.ok ? null : (mailRes?.error || 'Dispatch failed')
+        };
+        if (!mailRes?.ok) {
+          console.error('[EaseLand VIP Lead Mail] Admin alert dispatch failed:', vId, mailRes?.error);
+        } else {
+          console.log('[EaseLand VIP Lead Mail] Admin alert sent for VIP visitor lead:', vId);
+        }
+      } catch (mailErr) {
+        console.error('[EaseLand VIP Lead Mail] Unexpected notification error:', mailErr.message);
+        mailNotification = { triggered: true, ok: false, error: mailErr.message };
+      }
+    }
+
+    return res.json({
+      success: true,
+      visitorId: vId,
+      leadId,
+      dealId,
+      crmSynced,
+      visitor: fullPayload,
+      mailNotification
+    });
   } catch (err) {
     return res.status(500).json({ success: false, error: 'Database save failed: ' + err.message });
   }

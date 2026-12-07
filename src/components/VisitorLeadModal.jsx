@@ -1,14 +1,17 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { X, ShieldCheck, Phone, User, Mail, MapPin, Building, CheckCircle2, Sparkles } from 'lucide-react';
 import { submitVisitorLead } from '../firebase/visitorService';
 import { trackLeadSubmitted } from '../utils/metaPixel.js';
+import { shouldBlockVisitorLeadPopup } from '../utils/visitorLeadGuard.js';
 
-export default function VisitorLeadModal({ currentUser }) {
+export default function VisitorLeadModal({ currentUser, isAuthFlowActive = false }) {
   const [isOpen, setIsOpen] = useState(false);
   const [secondsOnSite, setSecondsOnSite] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const isAuthFlowActiveRef = useRef(isAuthFlowActive);
+  isAuthFlowActiveRef.current = isAuthFlowActive;
 
   const [formData, setFormData] = useState({
     name: '',
@@ -18,20 +21,20 @@ export default function VisitorLeadModal({ currentUser }) {
     location: ''
   });
 
-  // Track 3-Minute (180s) on-site engagement for unauthenticated visitors
+  // Immediately close popup if user logs in or opens registration / login / 2FA / onboarding modal
   useEffect(() => {
-    // If user is logged in, skip lead modal prompt
-    if (currentUser?.uid || currentUser?.id || (currentUser?.phone && currentUser?.phone.length >= 10)) {
-      return;
+    const blocked = shouldBlockVisitorLeadPopup({ currentUser, isAuthFlowActive });
+    if (blocked && isOpen) {
+      setIsOpen(false);
     }
+  }, [currentUser, isAuthFlowActive, isOpen]);
 
-    // If visitor already submitted previously, do not prompt again
-    if (typeof localStorage !== 'undefined' && localStorage.getItem('easeland_visitor_submitted') === 'true') {
-      return;
-    }
+  // Track 3-Minute (180s) on-site engagement for unauthenticated visitors (paused during auth flows)
+  useEffect(() => {
+    const alreadySubmitted = typeof localStorage !== 'undefined' && localStorage.getItem('easeland_visitor_submitted') === 'true';
+    const alreadyDismissed = typeof sessionStorage !== 'undefined' && sessionStorage.getItem('easeland_visitor_dismissed') === 'true';
 
-    // If visitor dismissed in this active browser session, do not prompt again
-    if (typeof sessionStorage !== 'undefined' && sessionStorage.getItem('easeland_visitor_dismissed') === 'true') {
+    if (shouldBlockVisitorLeadPopup({ currentUser, isAuthFlowActive, alreadySubmitted, alreadyDismissed })) {
       return;
     }
 
@@ -45,19 +48,25 @@ export default function VisitorLeadModal({ currentUser }) {
     setSecondsOnSite(initialSecs);
 
     const timer = setInterval(() => {
+      if (isAuthFlowActiveRef.current) return;
+
       setSecondsOnSite((prev) => {
         const next = prev + 1;
         try {
           sessionStorage.setItem('easeland_visitor_active_seconds', next.toString());
         } catch (e) {}
 
-        // Trigger at exactly 3 minutes (180 seconds)
+        // Trigger at 3 minutes (180 seconds) only if visitor is still browsing unauthenticated and not logging in
         if (next >= 180) {
-          // Verify flags before popping up
-          const alreadySubmitted = localStorage.getItem('easeland_visitor_submitted') === 'true';
-          const alreadyDismissed = sessionStorage.getItem('easeland_visitor_dismissed') === 'true';
+          const subNow = typeof localStorage !== 'undefined' && localStorage.getItem('easeland_visitor_submitted') === 'true';
+          const disNow = typeof sessionStorage !== 'undefined' && sessionStorage.getItem('easeland_visitor_dismissed') === 'true';
 
-          if (!alreadySubmitted && !alreadyDismissed) {
+          if (!shouldBlockVisitorLeadPopup({
+            currentUser,
+            isAuthFlowActive: isAuthFlowActiveRef.current,
+            alreadySubmitted: subNow,
+            alreadyDismissed: disNow
+          })) {
             setIsOpen(true);
           }
           clearInterval(timer);
@@ -66,13 +75,17 @@ export default function VisitorLeadModal({ currentUser }) {
       });
     }, 1000);
 
-    // Provide a developer/testing hook to trigger instantly without waiting
+    // Provide a developer/testing hook to trigger manually when auth modal is closed
     if (typeof window !== 'undefined') {
-      window.triggerVisitorLeadModal = () => setIsOpen(true);
+      window.triggerVisitorLeadModal = () => {
+        if (!isAuthFlowActiveRef.current) {
+          setIsOpen(true);
+        }
+      };
     }
 
     return () => clearInterval(timer);
-  }, [currentUser]);
+  }, [currentUser, isAuthFlowActive]);
 
   const handleDismiss = () => {
     setIsOpen(false);

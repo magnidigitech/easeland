@@ -207,12 +207,22 @@ export default function EaseLandCRM({
       document.addEventListener('visibilitychange', handleVisibilityChange);
     }
 
+    const handleVisitorLeadCreated = () => {
+      loadCrmData(false);
+    };
+    if (typeof window !== 'undefined') {
+      window.addEventListener('easeland-visitor-lead-created', handleVisitorLeadCreated);
+    }
+
     return () => {
       if (sseSource) {
         sseSource.close();
       }
       if (typeof document !== 'undefined') {
         document.removeEventListener('visibilitychange', handleVisibilityChange);
+      }
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('easeland-visitor-lead-created', handleVisitorLeadCreated);
       }
     };
   }, []);

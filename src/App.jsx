@@ -1794,8 +1794,11 @@ export default function App() {
         onClose={cancel2FASession}
       />
 
-      {/* ENGAGEMENT VISITOR LEAD POPUP MODAL (1-MIN ENGAGEMENT FOR UNAUTHENTICATED VISITORS) */}
-      <VisitorLeadModal currentUser={currentUser} />
+      {/* ENGAGEMENT VISITOR LEAD POPUP MODAL (SUPPRESSED DURING LOGIN / REGISTER / 2FA / ONBOARDING) */}
+      <VisitorLeadModal
+        currentUser={currentUser}
+        isAuthFlowActive={Boolean(authLoading || isAuthModalOpen || pending2FASession || (authUser && isProfileIncomplete))}
+      />
 
       {/* SCROLL TO TOP ARROW HEAD BUTTON (Hidden on Map Page & Post-Property Wizard to avoid CTA collision) */}
       {activePage !== 'map' && activePage !== 'properties' && activePage !== 'post-property' && (

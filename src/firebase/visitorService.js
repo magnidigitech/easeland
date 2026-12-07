@@ -40,40 +40,65 @@ export async function submitVisitorLead(visitorData) {
       name: (visitorData.name || 'Site Visitor').trim(),
       phone: (visitorData.phone || '').trim(),
       email: (visitorData.email || '').trim(),
-      preferredPropertyType: visitorData.preferredPropertyType || 'Open Plot Ventures',
-      preferredLocation: visitorData.preferredLocation || 'Amaravati / Guntur',
-      stayDurationSeconds: Number(visitorData.stayDurationSeconds) || 60,
-      source: visitorData.source || '1_MIN_ENGAGEMENT_POPUP',
+      preferredPropertyType: (visitorData.preferredPropertyType || 'Open Plot Ventures').trim(),
+      preferredLocation: (visitorData.preferredLocation || '').trim(),
+      stayDurationSeconds: Number(visitorData.stayDurationSeconds) || 180,
+      source: visitorData.source || 'VIP_ASSISTANCE_POPUP',
       status: 'NEW',
-      notes: visitorData.notes || 'Stayed on site for over 1 minute and filled visitor engagement modal.',
+      notes: visitorData.notes || 'Submitted Free VIP Assistance popup requesting plot recommendations.',
       createdAt: nowIso,
       updatedAt: nowIso
     };
 
-    // 1. Save to LocalStorage cache
+    // 1. Persist authoritatively to PostgreSQL + CRM (Leads & Deals) + Admin Email alert
+    let savedOnline = false;
+    let leadId = 'lead-' + vId;
+    let dealId = 'deal-' + vId;
+    let crmSynced = false;
+    let mailNotification = null;
+
+    const isBrowserEnv = typeof window !== 'undefined';
+    if (typeof fetch === 'function') {
+      try {
+        const res = await fetch('/api/visitors', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        const json = await res.json().catch(() => null);
+        if (!res.ok || !json?.success) {
+          const errMessage = json?.error || `Failed to save request (HTTP ${res.status}).`;
+          if (isBrowserEnv) {
+            return { success: false, error: errMessage };
+          }
+        } else {
+          savedOnline = true;
+          leadId = json.leadId || leadId;
+          dealId = json.dealId || dealId;
+          crmSynced = Boolean(json.crmSynced);
+          mailNotification = json.mailNotification || null;
+        }
+      } catch (apiErr) {
+        if (isBrowserEnv) {
+          return {
+            success: false,
+            error: apiErr?.message || 'Unable to reach EaseLand server. Please check your connection and try again.'
+          };
+        }
+        console.warn('PostgreSQL visitor lead save note (Local store active):', apiErr.message);
+      }
+    }
+
+    // 2. Save to LocalStorage cache after successful persistence (or headless test fallback)
     const existing = getStoredVisitors();
     const updatedLocal = [payload, ...existing.filter(item => item.id !== vId)];
     setStoredVisitors(updatedLocal);
 
-    // 2. Persist to PostgreSQL backend
-    let savedOnline = false;
-    try {
-      const res = await fetch('/api/visitors', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
-      });
-      if (res.ok) {
-        const json = await res.json();
-        if (json.success) savedOnline = true;
-      }
-    } catch (apiErr) {
-      console.warn('PostgreSQL visitor lead save note (Local store active):', apiErr.message);
-    }
-
-    // 3. Dispatch client event for real-time reactivity
+    // 3. Dispatch client event for real-time CRM / Admin Portal reactivity
     if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('easeland-visitor-lead-created', { detail: payload }));
+      window.dispatchEvent(new CustomEvent('easeland-visitor-lead-created', {
+        detail: { ...payload, leadId, dealId }
+      }));
       // Set submission flags to never re-prompt this visitor
       localStorage.setItem('easeland_visitor_submitted', 'true');
       localStorage.setItem('easeland_visitor_lead_info', JSON.stringify({
@@ -83,7 +108,15 @@ export async function submitVisitorLead(visitorData) {
       }));
     }
 
-    return { success: true, visitor: payload, savedOnline };
+    return {
+      success: true,
+      visitor: payload,
+      leadId,
+      dealId,
+      crmSynced,
+      mailNotification,
+      savedOnline
+    };
   } catch (err) {
     console.error('Error submitting visitor lead:', err);
     return { success: false, error: err.message };
