@@ -3,7 +3,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { resolveLocationDropdownState } from '../utils/locationHierarchyAutofill.js';
+import {
+  resolveLocationDropdownState,
+  buildForwardGeocodeCandidates,
+  formatHierarchyDisplayAddress
+} from '../utils/locationHierarchyAutofill.js';
 import { getMandalsList } from '../data/indiaLocationData.js';
 import { extractMergedGoogleLocationHierarchy } from './locationProvider.js';
 
@@ -108,7 +112,7 @@ test('extractMergedGoogleLocationHierarchy: merges multiple geocode results and 
   assert.equal(merged.address, 'Maruthi Nagar Main Rd, Guntur, Andhra Pradesh 522006, India');
 });
 
-test('PropertyLocationStep: map click/drag pin handler triggers reverseGeocodeLocation & applyResolvedLocation with seq guard', () => {
+test('PropertyLocationStep: bidirectional sync wires pin reverse-geocode and dropdown/PIN forward-geocode', () => {
   const src = fs.readFileSync(
     path.resolve(__dirname, '../components/PropertyLocationStep.jsx'),
     'utf8'
@@ -117,5 +121,58 @@ test('PropertyLocationStep: map click/drag pin handler triggers reverseGeocodeLo
   assert.match(src, /pinGeocodeSeqRef\.current/);
   assert.match(src, /await reverseGeocodeLocation\(newLat, newLng\)/);
   assert.match(src, /applyResolvedLocation\(\{/);
+  assert.match(src, /const syncHierarchyToMap =/);
+  assert.match(src, /buildForwardGeocodeCandidates/);
+  assert.match(src, /handleCustomHierarchyInput/);
+});
+
+test('buildForwardGeocodeCandidates & formatHierarchyDisplayAddress: construct ordered queries and zoom levels', () => {
+  const stateOnly = buildForwardGeocodeCandidates({ state: 'Andhra Pradesh' });
+  assert.equal(stateOnly.zoomLevel, 7);
+  assert.deepEqual(stateOnly.queries, ['Andhra Pradesh, India']);
+
+  const districtOnly = buildForwardGeocodeCandidates({ state: 'Andhra Pradesh', district: 'Guntur' });
+  assert.equal(districtOnly.zoomLevel, 10);
+  assert.deepEqual(districtOnly.queries, [
+    'Guntur District, Andhra Pradesh, India',
+    'Guntur, Andhra Pradesh, India',
+    'Andhra Pradesh, India'
+  ]);
+
+  const cityLevel = buildForwardGeocodeCandidates({
+    state: 'Andhra Pradesh',
+    district: 'Guntur',
+    city: 'Guntur',
+    mandal: 'Mangalagiri Mandal'
+  });
+  assert.equal(cityLevel.zoomLevel, 13);
+  assert.ok(cityLevel.queries[0].includes('Guntur, Mangalagiri, Andhra Pradesh, India'));
+
+  const fullLoc = buildForwardGeocodeCandidates({
+    state: 'Andhra Pradesh',
+    district: 'Guntur',
+    city: 'Guntur',
+    mandal: 'Mangalagiri Mandal',
+    locality: 'Nowlur',
+    postalCode: '522503'
+  });
+  assert.equal(fullLoc.zoomLevel, 16);
+  assert.equal(fullLoc.queries[0], 'Nowlur, Guntur, Andhra Pradesh, 522503, India');
+
+  const pinOnly = buildForwardGeocodeCandidates({ postalCode: '522006' });
+  assert.equal(pinOnly.zoomLevel, 16);
+  assert.deepEqual(pinOnly.queries, ['522006, India']);
+
+  assert.equal(
+    formatHierarchyDisplayAddress({
+      locality: 'Nowlur',
+      mandal: 'Mangalagiri Mandal',
+      city: 'Guntur',
+      district: 'Guntur',
+      state: 'Andhra Pradesh',
+      postalCode: '522503'
+    }),
+    'Nowlur, Mangalagiri, Guntur, Andhra Pradesh, 522503, India'
+  );
 });
 

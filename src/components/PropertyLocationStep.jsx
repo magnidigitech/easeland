@@ -15,7 +15,11 @@ import {
 } from '../services/locationProvider.js';
 import { encodeGeohash } from '../utils/geohash.js';
 import { isLocationLinkOrCoordinates, resolveLocationLink, parseLocationInput } from '../utils/locationLinkParser.js';
-import { resolveLocationDropdownState } from '../utils/locationHierarchyAutofill.js';
+import {
+  resolveLocationDropdownState,
+  buildForwardGeocodeCandidates,
+  formatHierarchyDisplayAddress
+} from '../utils/locationHierarchyAutofill.js';
 import {
   getStatesList,
   getDistrictsList,
@@ -107,6 +111,7 @@ export default function PropertyLocationStep({ locationData, onLocationConfirmed
   const [addressResolveSuccess, setAddressResolveSuccess] = useState(false);
   const [pinResolving, setPinResolving] = useState(false);
   const addressDebounceTimerRef = useRef(null);
+  const hierarchySyncTimerRef = useRef(null);
   const pinGeocodeSeqRef = useRef(0);
 
   const [isConfirmed, setIsConfirmed] = useState(!!locationData?.confirmed);
@@ -261,6 +266,9 @@ export default function PropertyLocationStep({ locationData, onLocationConfirmed
     marker.bindPopup('Drag pin or click map to set exact property location');
 
     const handlePinPositionChange = async (newLat, newLng) => {
+      if (hierarchySyncTimerRef.current) {
+        clearTimeout(hierarchySyncTimerRef.current);
+      }
       const seq = ++pinGeocodeSeqRef.current;
       isPropertyLocationSetRef.current = true;
       setIsPropertyLocationSet(true);
@@ -311,6 +319,9 @@ export default function PropertyLocationStep({ locationData, onLocationConfirmed
     }, 250);
 
     return () => {
+      if (hierarchySyncTimerRef.current) {
+        clearTimeout(hierarchySyncTimerRef.current);
+      }
       if (mapInstanceRef.current) {
         mapInstanceRef.current.remove();
         mapInstanceRef.current = null;
@@ -428,91 +439,182 @@ export default function PropertyLocationStep({ locationData, onLocationConfirmed
     }
   };
 
-  // Handlers for cascaded dropdown selections
-  const handleStateChange = (val) => {
+  // Forward-sync selected dropdowns / PIN code -> Map Pin, Coordinates, and Street Address
+  const syncHierarchyToMap = (
+    nextHierarchy,
+    { debounceMs = 120, autoFillFromResult = false } = {}
+  ) => {
+    if (hierarchySyncTimerRef.current) {
+      clearTimeout(hierarchySyncTimerRef.current);
+    }
+
+    const seq = ++pinGeocodeSeqRef.current;
+    const { queries, zoomLevel } = buildForwardGeocodeCandidates(nextHierarchy);
+
+    if (queries.length === 0) {
+      setPinResolving(false);
+      return;
+    }
+
+    setPinResolving(true);
+
+    hierarchySyncTimerRef.current = setTimeout(async () => {
+      try {
+        let bestMatch = null;
+        for (const query of queries) {
+          const results = await searchLocationQuery(query);
+          if (pinGeocodeSeqRef.current !== seq) return;
+          if (Array.isArray(results) && results.length > 0 && !isNaN(Number(results[0].lat)) && !isNaN(Number(results[0].lng))) {
+            bestMatch = results[0];
+            break;
+          }
+        }
+
+        if (pinGeocodeSeqRef.current !== seq) return;
+
+        if (!bestMatch) {
+          const fallbackAddr = formatHierarchyDisplayAddress(nextHierarchy);
+          if (fallbackAddr) {
+            setHierarchy(prev => ({
+              ...prev,
+              address: fallbackAddr
+            }));
+          }
+          return;
+        }
+
+        const nextLat = Number(bestMatch.lat);
+        const nextLng = Number(bestMatch.lng);
+
+        setLat(nextLat);
+        setLng(nextLng);
+        if (mapInstanceRef.current) {
+          mapInstanceRef.current.flyTo([nextLat, nextLng], zoomLevel, { duration: 1.0 });
+        }
+        if (markerRef.current) {
+          markerRef.current.setLatLng([nextLat, nextLng]);
+        }
+
+        if (autoFillFromResult) {
+          applyResolvedLocation({
+            hierarchy: {
+              ...bestMatch,
+              postalCode: nextHierarchy.postalCode || bestMatch.postalCode || ''
+            },
+            displayName: bestMatch.displayName || bestMatch.address || '',
+            lat: nextLat,
+            lng: nextLng
+          });
+        } else {
+          const resolvedDisplay = bestMatch.displayName || bestMatch.address || formatHierarchyDisplayAddress(nextHierarchy);
+          setHierarchy(prev => ({
+            ...prev,
+            postalCode: bestMatch.postalCode || prev.postalCode || '',
+            address: resolvedDisplay || prev.address
+          }));
+          setSelectedPlaceInfo({
+            name: nextHierarchy.locality || nextHierarchy.city || nextHierarchy.mandal || nextHierarchy.district || nextHierarchy.state || 'Selected Location',
+            address: resolvedDisplay
+          });
+        }
+      } catch (err) {
+        if (pinGeocodeSeqRef.current !== seq) return;
+        console.warn('Forward geocode on dropdown/PIN change notice:', err);
+      } finally {
+        if (pinGeocodeSeqRef.current === seq) {
+          setPinResolving(false);
+        }
+      }
+    }, debounceMs);
+  };
+
+  // Shared cascaded reset rules for dropdowns & custom hierarchy inputs
+  const updateHierarchySelection = (patch, { syncMap = true, debounceMs = 120 } = {}) => {
     isPropertyLocationSetRef.current = true;
     setIsPropertyLocationSet(true);
     setIsConfirmed(false);
+    setErrorMsg(null);
+
+    const nextH = {
+      ...hierarchy,
+      ...patch
+    };
+    if (patch.state !== undefined || patch.district !== undefined || patch.city !== undefined || patch.mandal !== undefined || patch.locality !== undefined) {
+      const formatted = formatHierarchyDisplayAddress(nextH);
+      nextH.address = formatted;
+    }
+
+    setHierarchy(nextH);
+    if (syncMap) {
+      syncHierarchyToMap(nextH, { debounceMs });
+    }
+  };
+
+  // Handlers for cascaded dropdown selections
+  const handleStateChange = (val) => {
     if (val === '__CUSTOM__') {
       setCustomMode(prev => ({ ...prev, state: true }));
-      setHierarchy(prev => ({ ...prev, state: '', district: '', city: '', mandal: '', locality: '' }));
+      updateHierarchySelection({ state: '', district: '', city: '', mandal: '', locality: '', postalCode: '' }, { syncMap: false });
     } else {
-      setCustomMode(prev => ({ ...prev, state: false, district: false, city: false, mandal: false, locality: false }));
-      setHierarchy(prev => ({
-        ...prev,
-        state: val,
-        district: '',
-        city: '',
-        mandal: '',
-        locality: ''
-      }));
+      setCustomMode({ state: false, district: false, city: false, mandal: false, locality: false });
+      updateHierarchySelection({ state: val, district: '', city: '', mandal: '', locality: '', postalCode: '' });
     }
   };
 
   const handleDistrictChange = (val) => {
-    isPropertyLocationSetRef.current = true;
-    setIsPropertyLocationSet(true);
-    setIsConfirmed(false);
     if (val === '__CUSTOM__') {
       setCustomMode(prev => ({ ...prev, district: true }));
-      setHierarchy(prev => ({ ...prev, district: '', city: '', mandal: '', locality: '' }));
+      updateHierarchySelection({ district: '', city: '', mandal: '', locality: '', postalCode: '' }, { syncMap: false });
     } else {
       setCustomMode(prev => ({ ...prev, district: false, city: false, mandal: false, locality: false }));
-      setHierarchy(prev => ({
-        ...prev,
-        district: val,
-        city: '',
-        mandal: '',
-        locality: ''
-      }));
+      updateHierarchySelection({ district: val, city: '', mandal: '', locality: '', postalCode: '' });
     }
   };
 
   const handleCityChange = (val) => {
-    isPropertyLocationSetRef.current = true;
-    setIsPropertyLocationSet(true);
-    setIsConfirmed(false);
     if (val === '__CUSTOM__') {
       setCustomMode(prev => ({ ...prev, city: true }));
-      setHierarchy(prev => ({ ...prev, city: '', locality: '' }));
+      updateHierarchySelection({ city: '', locality: '', postalCode: '' }, { syncMap: false });
     } else {
       setCustomMode(prev => ({ ...prev, city: false, locality: false }));
-      setHierarchy(prev => ({
-        ...prev,
-        city: val,
-        locality: ''
-      }));
+      updateHierarchySelection({ city: val, locality: '', postalCode: '' });
     }
   };
 
   const handleMandalChange = (val) => {
-    isPropertyLocationSetRef.current = true;
-    setIsPropertyLocationSet(true);
-    setIsConfirmed(false);
     if (val === '__CUSTOM__') {
       setCustomMode(prev => ({ ...prev, mandal: true }));
-      setHierarchy(prev => ({ ...prev, mandal: '', locality: '' }));
+      updateHierarchySelection({ mandal: '', locality: '', postalCode: '' }, { syncMap: false });
     } else {
       setCustomMode(prev => ({ ...prev, mandal: false, locality: false }));
-      setHierarchy(prev => ({
-        ...prev,
-        mandal: val,
-        locality: ''
-      }));
+      updateHierarchySelection({ mandal: val, locality: '', postalCode: '' });
     }
   };
 
   const handleLocalityChange = (val) => {
-    isPropertyLocationSetRef.current = true;
-    setIsPropertyLocationSet(true);
-    setIsConfirmed(false);
     if (val === '__CUSTOM__') {
       setCustomMode(prev => ({ ...prev, locality: true }));
-      setHierarchy(prev => ({ ...prev, locality: '' }));
+      updateHierarchySelection({ locality: '' }, { syncMap: false });
     } else {
       setCustomMode(prev => ({ ...prev, locality: false }));
-      setHierarchy(prev => ({ ...prev, locality: val }));
+      updateHierarchySelection({ locality: val });
     }
+  };
+
+  const handleCustomHierarchyInput = (field, val) => {
+    const clearDownstream =
+      field === 'state'
+        ? { state: val, district: '', city: '', mandal: '', locality: '', postalCode: '' }
+        : field === 'district'
+        ? { district: val, city: '', mandal: '', locality: '', postalCode: '' }
+        : field === 'city'
+        ? { city: val, locality: '', postalCode: '' }
+        : field === 'mandal'
+        ? { mandal: val, locality: '', postalCode: '' }
+        : { locality: val };
+
+    const shouldSync = String(val || '').trim().length >= 2;
+    updateHierarchySelection(clearDownstream, { syncMap: shouldSync, debounceMs: 550 });
   };
 
   // Preload Google Maps JS SDK on mount
@@ -1091,7 +1193,7 @@ export default function PropertyLocationStep({ locationData, onLocationConfirmed
                   type="text"
                   placeholder="Enter State Name"
                   value={hierarchy.state}
-                  onChange={(e) => { setHierarchy({ ...hierarchy, state: e.target.value }); setIsConfirmed(false); }}
+                  onChange={(e) => handleCustomHierarchyInput('state', e.target.value)}
                   className="w-full p-2.5 bg-white border border-brand-yellow rounded-xl text-xs font-semibold focus:outline-none"
                 />
                 <button
@@ -1132,7 +1234,7 @@ export default function PropertyLocationStep({ locationData, onLocationConfirmed
                   type="text"
                   placeholder="Enter District Name"
                   value={hierarchy.district}
-                  onChange={(e) => { setHierarchy({ ...hierarchy, district: e.target.value }); setIsConfirmed(false); }}
+                  onChange={(e) => handleCustomHierarchyInput('district', e.target.value)}
                   className="w-full p-2.5 bg-white border border-brand-yellow rounded-xl text-xs font-semibold focus:outline-none"
                 />
                 <button
@@ -1173,7 +1275,7 @@ export default function PropertyLocationStep({ locationData, onLocationConfirmed
                   type="text"
                   placeholder="Enter City / Town Name"
                   value={hierarchy.city}
-                  onChange={(e) => { setHierarchy({ ...hierarchy, city: e.target.value }); setIsConfirmed(false); }}
+                  onChange={(e) => handleCustomHierarchyInput('city', e.target.value)}
                   className="w-full p-2.5 bg-white border border-brand-yellow rounded-xl text-xs font-semibold focus:outline-none"
                 />
                 <button
@@ -1217,7 +1319,7 @@ export default function PropertyLocationStep({ locationData, onLocationConfirmed
                   type="text"
                   placeholder="Enter Mandal / Tehsil Name"
                   value={hierarchy.mandal}
-                  onChange={(e) => { setHierarchy({ ...hierarchy, mandal: e.target.value }); setIsConfirmed(false); }}
+                  onChange={(e) => handleCustomHierarchyInput('mandal', e.target.value)}
                   className="w-full p-2.5 bg-white border border-brand-yellow rounded-xl text-xs font-semibold focus:outline-none"
                 />
                 <button
@@ -1258,7 +1360,7 @@ export default function PropertyLocationStep({ locationData, onLocationConfirmed
                   type="text"
                   placeholder="Enter Locality Name"
                   value={hierarchy.locality}
-                  onChange={(e) => { setHierarchy({ ...hierarchy, locality: e.target.value }); setIsConfirmed(false); }}
+                  onChange={(e) => handleCustomHierarchyInput('locality', e.target.value)}
                   className="w-full p-2.5 bg-white border border-brand-yellow rounded-xl text-xs font-semibold focus:outline-none"
                 />
                 <button
@@ -1281,7 +1383,18 @@ export default function PropertyLocationStep({ locationData, onLocationConfirmed
               maxLength={6}
               placeholder="Enter 6-digit PIN code"
               value={hierarchy.postalCode}
-              onChange={(e) => { setHierarchy({ ...hierarchy, postalCode: e.target.value.replace(/\D/g, '') }); setIsConfirmed(false); }}
+              onChange={(e) => {
+                const cleanPin = e.target.value.replace(/\D/g, '').slice(0, 6);
+                isPropertyLocationSetRef.current = true;
+                setIsPropertyLocationSet(true);
+                setIsConfirmed(false);
+                const nextH = { ...hierarchy, postalCode: cleanPin };
+                setHierarchy(nextH);
+                if (cleanPin.length === 6) {
+                  const shouldAutoFillHierarchy = !nextH.state || !nextH.district || !nextH.city;
+                  syncHierarchyToMap(nextH, { debounceMs: 250, autoFillFromResult: shouldAutoFillHierarchy });
+                }
+              }}
               className="w-full p-2.5 bg-white border border-gray-200 rounded-xl text-xs font-semibold"
             />
           </div>

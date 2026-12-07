@@ -109,3 +109,89 @@ export function resolveLocationDropdownState(rawHierarchy = {}) {
   };
 }
 
+/**
+ * Formats a clean readable fallback street/location summary from selected dropdowns & PIN.
+ */
+export function formatHierarchyDisplayAddress(hierarchy = {}) {
+  const h = hierarchy && typeof hierarchy === 'object' ? hierarchy : {};
+  const parts = [
+    h.locality,
+    cleanAdminName(h.mandal),
+    h.city,
+    cleanAdminName(h.district),
+    h.state,
+    h.postalCode
+  ]
+    .map(v => String(v || '').trim())
+    .filter(Boolean);
+
+  const uniqueParts = [];
+  for (const part of parts) {
+    if (!uniqueParts.some(existing => existing.toLowerCase() === part.toLowerCase())) {
+      uniqueParts.push(part);
+    }
+  }
+  if (uniqueParts.length === 0) return '';
+  return `${uniqueParts.join(', ')}, India`;
+}
+
+/**
+ * Builds ordered forward-geocoding query candidates & target zoom level from
+ * cascaded dropdowns or a 6-digit PIN code.
+ */
+export function buildForwardGeocodeCandidates(hierarchy = {}) {
+  const h = hierarchy && typeof hierarchy === 'object' ? hierarchy : {};
+  const state = String(h.state || '').trim();
+  const district = cleanAdminName(h.district);
+  const city = String(h.city || '').trim();
+  const mandal = cleanAdminName(h.mandal);
+  const locality = String(h.locality || '').trim();
+  const postalCode = String(h.postalCode || '').replace(/\D/g, '').slice(0, 6);
+
+  const candidates = [];
+  const pushCandidate = (parts) => {
+    const cleanParts = [];
+    for (const raw of parts) {
+      const val = String(raw || '').trim();
+      if (val && !cleanParts.some(existing => existing.toLowerCase() === val.toLowerCase())) {
+        cleanParts.push(val);
+      }
+    }
+    if (cleanParts.length === 0) return;
+    const q = `${cleanParts.join(', ')}, India`;
+    if (!candidates.includes(q)) {
+      candidates.push(q);
+    }
+  };
+
+  if (postalCode.length === 6 && !locality && !city && !district && !state) {
+    pushCandidate([postalCode]);
+  }
+  if (locality) {
+    pushCandidate([locality, city || mandal, district, state, postalCode]);
+    pushCandidate([locality, district, state]);
+  }
+  if (city || mandal) {
+    pushCandidate([city, mandal, district, state, postalCode]);
+  }
+  if (postalCode.length === 6) {
+    pushCandidate([postalCode, district, state]);
+  }
+  if (district) {
+    pushCandidate([`${district} District`, state]);
+    pushCandidate([district, state]);
+  }
+  if (state) {
+    pushCandidate([state]);
+  }
+
+  let zoomLevel = 16;
+  if (!locality && postalCode.length !== 6) {
+    if (city || mandal) zoomLevel = 13;
+    else if (district) zoomLevel = 10;
+    else if (state) zoomLevel = 7;
+  }
+
+  return { queries: candidates, zoomLevel };
+}
+
