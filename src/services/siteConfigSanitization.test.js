@@ -150,4 +150,22 @@ describe('EaseLand Site Config Sanitization & Zero-Claims Scrubbing Suite', () =
     assert.ok(!appSource.includes('Phone: {siteConfig?.footer?.supportPhone}'));
     assert.ok(appSource.includes('getEaselandTelHref(siteConfig?.footer?.supportPhone)'));
   });
+
+  it('replaces legacy Door No. 4-12-89 / Brodipet office address with "Guntur, Andhra Pradesh"', () => {
+    assert.strictEqual(DEFAULT_SITE_CONFIG.footer.officeAddress, 'Guntur, Andhra Pradesh');
+
+    const staleAddrConfig = {
+      footer: {
+        officeAddress: 'Door No. 4-12-89, 4th Line Main, Brodipet, Guntur Central Mandal, Guntur, AP - 522002, India'
+      }
+    };
+    const cleaned = sanitizeSiteConfig(staleAddrConfig);
+    assert.strictEqual(cleaned.footer.officeAddress, 'Guntur, Andhra Pradesh');
+
+    const rootDir = process.cwd();
+    const indexHtml = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf8');
+    assert.ok(!indexHtml.includes('4-12-89'));
+    assert.ok(!indexHtml.includes('4th Line Main'));
+    assert.ok(!indexHtml.includes('Guntur Central Mandal'));
+  });
 });

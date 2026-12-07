@@ -354,7 +354,7 @@ export const DEFAULT_SITE_CONFIG = {
   },
   footer: {
     tagline: 'EaseLand is India\'s premier property discovery and verification marketplace. 100% physically inspected listings, crystal-clear land titles, and zero boundary disputes.',
-    officeAddress: 'Door No. 4-12-89, 4th Line Main, Brodipet, Guntur Central Mandal, Guntur, AP - 522002, India',
+    officeAddress: 'Guntur, Andhra Pradesh',
     supportPhone: EASELAND_SUPPORT_PHONE_RAW,
     supportEmail: 'support@easeland.in',
     copyrightText: '© 2026 EaseLand Platform India Private Limited. All Rights Reserved.',
@@ -584,6 +584,10 @@ export const sanitizeSiteConfig = (cfg) => {
       sanitized.footer.supportPhone = EASELAND_SUPPORT_PHONE_RAW;
     } else {
       sanitized.footer.supportPhone = resolveEaselandSupportPhoneDigits(sanitized.footer.supportPhone);
+    }
+    const rawAddr = String(sanitized.footer.officeAddress || '').trim();
+    if (!rawAddr || rawAddr.includes('4-12-89') || rawAddr.includes('4th Line Main') || rawAddr.includes('Guntur Central Mandal') || rawAddr.includes('Brodipet')) {
+      sanitized.footer.officeAddress = DEFAULT_SITE_CONFIG.footer.officeAddress;
     }
   }
   if (sanitized.contact && isLegacyEaselandSupportText(sanitized.contact.phoneDisplay)) {
