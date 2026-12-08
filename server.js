@@ -47,6 +47,10 @@ import {
   buildPropertySharePayload,
   injectPropertyOpenGraphHtml
 } from './src/utils/propertyShare.js';
+import {
+  applyDirectPhotoRotationToProperty,
+  findMatchingExistingPhoto
+} from './src/utils/directPhotoRotation.js';
 let PAN_INDIA_ADMINISTRATIVE_HIERARCHY = {};
 let getIndiaStates = () => Object.keys(PAN_INDIA_ADMINISTRATIVE_HIERARCHY);
 let getIndiaDistricts = (stateName) => PAN_INDIA_ADMINISTRATIVE_HIERARCHY[stateName] || [];
@@ -1554,6 +1558,177 @@ app.post('/api/upload', upload.single('file'), async (req, res) => {
   } catch (error) {
     console.error('File upload error:', error);
     return res.status(500).json({ success: false, error: error.message || 'File upload failed' });
+  }
+});
+
+// API Endpoint: Rotate an EXISTING property photo in-place & save live directly without re-audit verification
+app.post('/api/properties/:id/rotate-photo', upload.single('file'), async (req, res) => {
+  try {
+    const requestedPropId = String(req.params.id || '').trim();
+    const targetMediaId = String(req.body.targetMediaId || '').trim();
+    const targetUrl = String(req.body.targetUrl || '').trim();
+    const callerOwnerId = String(req.body.ownerId || '').trim();
+
+    if (!requestedPropId) {
+      return res.status(400).json({ success: false, error: 'Property ID is required.' });
+    }
+    if (!req.file || !req.file.mimetype || !req.file.mimetype.startsWith('image/')) {
+      return res.status(400).json({ success: false, error: 'Valid rotated image file is required.' });
+    }
+    if (!targetMediaId && !targetUrl) {
+      return res.status(400).json({ success: false, error: 'Target existing photo identifier is required.' });
+    }
+
+    let canonicalPropertyId = requestedPropId;
+    let existingProp = null;
+
+    try {
+      const P = String.fromCharCode(36);
+      const p1 = P + '1';
+      const lookupRes = await pgPool.query(
+        "SELECT property_id, listing_status, is_published, media, raw_data FROM properties WHERE property_id = " + p1 + " OR reference_id = " + p1 + " OR raw_data->>'id' = " + p1 + " OR raw_data->>'propertyId' = " + p1 + " LIMIT 1;",
+        [requestedPropId]
+      );
+      if (lookupRes.rows.length > 0) {
+        const row = lookupRes.rows[0];
+        canonicalPropertyId = row.property_id || requestedPropId;
+        existingProp = { ...(row.raw_data || {}), propertyId: canonicalPropertyId, id: canonicalPropertyId };
+        if (row.listing_status) {
+          existingProp.listing_status = row.listing_status;
+          existingProp.listingStatus = row.listing_status;
+          existingProp.status = row.listing_status;
+        }
+        if (row.is_published !== null && row.is_published !== undefined) {
+          existingProp.is_published = row.is_published;
+          existingProp.isPublished = row.is_published;
+        }
+        if (Array.isArray(row.media) && row.media.length > 0 && (!Array.isArray(existingProp.media) || existingProp.media.length === 0)) {
+          existingProp.media = row.media;
+        }
+      }
+    } catch (pgErr) {
+      console.warn('Rotate photo PostgreSQL lookup note:', pgErr.message);
+    }
+
+    if (!existingProp) {
+      existingProp = localPropsMap.get(canonicalPropertyId) || localPropsMap.get(requestedPropId) || null;
+      if (existingProp) {
+        canonicalPropertyId = existingProp.propertyId || existingProp.id || requestedPropId;
+      }
+    }
+
+    if (!existingProp) {
+      return res.status(404).json({ success: false, error: 'Property listing not found.' });
+    }
+
+    const existingOwnerId = String(existingProp.ownerId || existingProp.owner_id || existingProp.owner?.id || '').trim();
+    if (existingOwnerId && (!callerOwnerId || callerOwnerId.toLowerCase() !== existingOwnerId.toLowerCase())) {
+      return res.status(403).json({ success: false, error: 'Only the property owner can rotate listing photos directly.' });
+    }
+
+    const matchedExisting = findMatchingExistingPhoto(existingProp, { targetMediaId, targetUrl });
+    if (!matchedExisting) {
+      return res.status(403).json({
+        success: false,
+        error: 'Only existing property photos can be rotated directly without verification.'
+      });
+    }
+
+    const newMediaId = `med-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
+    const sanitizedName = req.file.originalname.replace(/[^a-zA-Z0-9._-]/g, '_');
+    const filename = `${newMediaId}_${sanitizedName}`;
+    const subFolder = path.join(propertiesDir, canonicalPropertyId);
+    fs.mkdirSync(subFolder, { recursive: true });
+    fs.writeFileSync(path.join(subFolder, filename), req.file.buffer);
+
+    const relativePath = `/uploads/properties/${canonicalPropertyId}/${filename}`;
+    const protocol = req.headers['x-forwarded-proto'] || req.protocol || 'https';
+    const host = req.headers.host || 'easeland.in';
+    const publicUrl = `${protocol}://${host}${relativePath}`;
+
+    try {
+      const P = String.fromCharCode(36);
+      const phs = [];
+      for (let i = 1; i <= 9; i++) { phs.push(P + i); }
+      await pgPool.query(
+        'INSERT INTO media_files (media_id, property_id, owner_id, file_name, content_type, file_size, media_type, is_document, file_data) VALUES (' + phs.join(', ') + ') ON CONFLICT (media_id) DO NOTHING;',
+        [
+          newMediaId,
+          canonicalPropertyId,
+          callerOwnerId || existingOwnerId || 'anonymous',
+          req.file.originalname,
+          req.file.mimetype,
+          req.file.size,
+          'PHOTO',
+          false,
+          req.file.buffer
+        ]
+      );
+    } catch (pgMediaErr) {
+      console.warn('PostgreSQL rotated media insert note:', pgMediaErr.message);
+    }
+
+    const rotationApplied = applyDirectPhotoRotationToProperty(existingProp, {
+      targetMediaId: targetMediaId || (typeof matchedExisting.matchedItem === 'object' ? (matchedExisting.matchedItem.mediaId || '') : ''),
+      targetUrl: targetUrl || matchedExisting.matchedUrl,
+      newMediaItem: {
+        mediaId: newMediaId,
+        propertyId: canonicalPropertyId,
+        ownerId: callerOwnerId || existingOwnerId || 'anonymous-owner',
+        type: 'PHOTO',
+        storagePath: relativePath,
+        publicUrl,
+        url: publicUrl,
+        fileName: req.file.originalname,
+        contentType: req.file.mimetype,
+        fileSize: req.file.size,
+        rotatedAt: new Date().toISOString()
+      }
+    });
+
+    const updatedProp = rotationApplied.updatedProperty;
+    localPropsMap.set(canonicalPropertyId, updatedProp);
+
+    try {
+      const P = String.fromCharCode(36);
+      const p1 = P + '1';
+      const p2 = P + '2';
+      const p3 = P + '3';
+      await pgPool.query(
+        "UPDATE properties SET media = " + p1 + ", raw_data = " + p2 + ", updated_at = NOW() WHERE property_id = " + p3 + " OR reference_id = " + p3 + " OR raw_data->>'id' = " + p3 + " OR raw_data->>'propertyId' = " + p3 + ";",
+        [JSON.stringify(updatedProp.media || []), JSON.stringify(updatedProp), canonicalPropertyId]
+      );
+    } catch (pgSyncErr) {
+      console.error('CRITICAL: PostgreSQL rotated photo update failed:', pgSyncErr.message);
+      return res.status(500).json({ success: false, error: 'Database update failed after rotation: ' + pgSyncErr.message });
+    }
+
+    if (hasAdminCredential) {
+      try {
+        const adminDb = getAdminDb();
+        if (adminDb) {
+          await adminDb.collection('properties').doc(canonicalPropertyId).set({
+            media: updatedProp.media || [],
+            ...(Array.isArray(updatedProp.publicApprovedMedia) ? { publicApprovedMedia: updatedProp.publicApprovedMedia } : {}),
+            ...(Array.isArray(updatedProp.photos) ? { photos: updatedProp.photos } : {}),
+            ...(updatedProp.pendingReauditData ? { pendingReauditData: updatedProp.pendingReauditData } : {}),
+            updatedAt: new Date().toISOString()
+          }, { merge: true });
+        }
+      } catch (fsSyncErr) {
+        console.warn('Firestore direct rotated photo sync note:', fsSyncErr.message);
+      }
+    }
+
+    return res.json({
+      success: true,
+      rotatedDirectLive: true,
+      mediaItem: rotationApplied.replacedMediaItem,
+      property: updatedProp
+    });
+  } catch (error) {
+    console.error('Rotate property photo error:', error);
+    return res.status(500).json({ success: false, error: error.message || 'Failed to rotate photo.' });
   }
 });
 

@@ -23,6 +23,7 @@ export default function PostPropertyWizard({ onComplete, onCancel, onGoToAccount
   const [referenceId, setReferenceId] = useState(null);
   const [modifiedSteps, setModifiedSteps] = useState(() => new Set());
   const hasUserInteractedRef = React.useRef(false);
+  const flushMediaRotationsRef = React.useRef(null);
   const markStepModified = (stepNum) => {
     hasUserInteractedRef.current = true;
     setModifiedSteps(prev => new Set([...prev, stepNum]));
@@ -590,6 +591,33 @@ export default function PostPropertyWizard({ onComplete, onCancel, onGoToAccount
     return true;
   };
 
+  const handleDirectPhotoRotated = (directMedia, updatedProp = null) => {
+    hasUserInteractedRef.current = true;
+    if (Array.isArray(directMedia)) {
+      setFormData(prev => ({
+        ...prev,
+        media: directMedia,
+        photos: directMedia.filter(m => m && m.type === 'PHOTO')
+      }));
+    }
+    if (updatedProp && typeof window !== 'undefined') {
+      try {
+        const rawEdit = sessionStorage.getItem('easeland_editing_property');
+        if (rawEdit) {
+          const parsedEdit = JSON.parse(rawEdit);
+          const targetId = String(updatedProp.propertyId || updatedProp.id || propertyId || '');
+          const editId = String(parsedEdit?.propertyId || parsedEdit?.id || '');
+          if (targetId && editId === targetId) {
+            sessionStorage.setItem('easeland_editing_property', JSON.stringify({
+              ...parsedEdit,
+              ...updatedProp
+            }));
+          }
+        }
+      } catch (e) {}
+    }
+  };
+
   const handleRefreshMedia = async (directMedia = null) => {
     markStepModified(5);
     if (Array.isArray(directMedia)) {
@@ -661,6 +689,24 @@ export default function PostPropertyWizard({ onComplete, onCancel, onGoToAccount
     setErrorMsg(null);
 
     try {
+      let directRotatedCount = 0;
+      if (step === 5 && flushMediaRotationsRef.current) {
+        const flushRes = await flushMediaRotationsRef.current();
+        if (flushRes && flushRes.ok === false) {
+          setErrorMsg(flushRes.error || 'Failed to save rotated photos.');
+          return;
+        }
+        directRotatedCount = flushRes?.rotatedCount || 0;
+      }
+
+      // Direct Rotation Exception: if ONLY existing photos were rotated on a live listing
+      // and no other step was modified, skip staging pendingReauditData / verification draft.
+      if (directRotatedCount > 0 && formData.isAlreadyLive && !customUpdates && modifiedSteps.size === 0) {
+        setSuccessMsg('Rotated photo(s) saved live directly (no admin verification needed).');
+        setTimeout(() => setSuccessMsg(null), 4000);
+        return;
+      }
+
       const priceNum = Number(customUpdates?.price !== undefined ? customUpdates.price : formData.price) || 0;
       const areaNum = Number(customUpdates?.area !== undefined ? customUpdates.area : formData.area) || 0;
       const ppuNum = Number(customUpdates?.pricePerUnit !== undefined ? customUpdates.pricePerUnit : formData.pricePerUnit) || (areaNum > 0 && priceNum > 0 ? Math.round(priceNum / areaNum) : 0);
@@ -1872,7 +1918,10 @@ export default function PostPropertyWizard({ onComplete, onCancel, onGoToAccount
             propertyId={propertyId}
             ownerId={user?.uid}
             mediaList={formData.media || []}
+            isAlreadyLive={Boolean(formData.isAlreadyLive)}
             onUpdateMedia={handleRefreshMedia}
+            onRotatePhotoDirect={handleDirectPhotoRotated}
+            flushRotationsRef={flushMediaRotationsRef}
           />
         )}
 

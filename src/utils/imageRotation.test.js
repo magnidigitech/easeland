@@ -8,6 +8,10 @@ import {
   rotateImageFile,
   stepRotationDegrees
 } from './imageRotation.js';
+import {
+  applyDirectPhotoRotationToProperty,
+  findMatchingExistingPhoto
+} from './directPhotoRotation.js';
 
 test('normalizeRotationDegrees and stepRotationDegrees compute crisp quarter-turn angles', () => {
   assert.equal(normalizeRotationDegrees(0), 0);
@@ -58,12 +62,21 @@ test('Property viewers and uploaders use object-contain fit and provide rotate c
   assert.match(zoomSrc, /getRotatedViewerConstraints/);
 
   assert.match(mediaStepSrc, /Review &amp; Rotate Photos Before Upload/);
-  assert.match(mediaStepSrc, /handleRotateExistingPhoto/);
+  assert.match(mediaStepSrc, /rotatePropertyPhotoDirect/);
+  assert.match(mediaStepSrc, /handleSaveCardRotationLive/);
+  assert.match(mediaStepSrc, /Save Live/);
   assert.match(mediaStepSrc, /className="w-full h-full object-contain group-hover\/img:scale-105/);
   assert.match(mediaStepSrc, /pendingPhotosRef/);
   assert.match(mediaStepSrc, /grid-cols-1 sm:grid-cols-2 lg:grid-cols-3/);
   assert.match(mediaStepSrc, /Rotate 90°/);
   assert.match(mediaStepSrc, /min-w-0 max-w-full/);
+
+  const wizardSrc = fs.readFileSync(path.join(rootDir, 'src/pages/PostPropertyWizard.jsx'), 'utf8');
+  const serverSrc = fs.readFileSync(path.join(rootDir, 'server.js'), 'utf8');
+  assert.match(wizardSrc, /handleDirectPhotoRotated/);
+  assert.match(wizardSrc, /flushMediaRotationsRef/);
+  assert.match(serverSrc, /\/api\/properties\/:id\/rotate-photo/);
+  assert.match(serverSrc, /applyDirectPhotoRotationToProperty/);
 
   assert.match(detailPageSrc, /className="w-full h-full object-contain bg-slate-900"/);
   assert.match(detailsViewSrc, /className="w-full h-full object-contain bg-slate-900"/);
@@ -71,3 +84,103 @@ test('Property viewers and uploaders use object-contain fit and provide rotate c
   assert.match(adminSrc, /className="w-full h-full object-contain bg-slate-900\/5/);
 });
 
+
+test('Direct live rotation exception updates approved media in-place without triggering re-audit and rejects unknown photos', () => {
+  const liveProp = {
+    id: 'prop-91774',
+    propertyId: 'prop-91774',
+    ownerId: 'owner-1',
+    status: 'LIVE',
+    listingStatus: 'LIVE',
+    isPublished: true,
+    isPlatformVerified: true,
+    hasPendingEdits: false,
+    reAuditStatus: null,
+    pendingReauditData: null,
+    coverImage: 'https://easeland.in/uploads/properties/prop-91774/med-old1_gate.jpg',
+    media: [
+      {
+        mediaId: 'med-old1',
+        type: 'PHOTO',
+        publicUrl: 'https://easeland.in/uploads/properties/prop-91774/med-old1_gate.jpg',
+        isPrimary: true,
+        verificationStatus: 'APPROVED'
+      },
+      {
+        mediaId: 'med-old2',
+        type: 'PHOTO',
+        publicUrl: 'https://easeland.in/uploads/properties/prop-91774/med-old2_layout.jpg',
+        isPrimary: false,
+        verificationStatus: 'APPROVED'
+      }
+    ],
+    publicApprovedMedia: [
+      {
+        mediaId: 'med-old1',
+        type: 'PHOTO',
+        publicUrl: 'https://easeland.in/uploads/properties/prop-91774/med-old1_gate.jpg',
+        isPrimary: true,
+        verificationStatus: 'APPROVED'
+      },
+      {
+        mediaId: 'med-old2',
+        type: 'PHOTO',
+        publicUrl: 'https://easeland.in/uploads/properties/prop-91774/med-old2_layout.jpg',
+        isPrimary: false,
+        verificationStatus: 'APPROVED'
+      }
+    ],
+    photos: [
+      'https://easeland.in/uploads/properties/prop-91774/med-old1_gate.jpg',
+      'https://easeland.in/uploads/properties/prop-91774/med-old2_layout.jpg'
+    ]
+  };
+
+  assert.equal(
+    findMatchingExistingPhoto(liveProp, {
+      targetMediaId: 'med-unknown',
+      targetUrl: 'https://easeland.in/uploads/properties/prop-91774/hacker.jpg'
+    }),
+    null
+  );
+
+  assert.throws(() =>
+    applyDirectPhotoRotationToProperty(liveProp, {
+      targetMediaId: 'med-unknown',
+      targetUrl: 'https://easeland.in/uploads/properties/prop-91774/hacker.jpg',
+      newMediaItem: {
+        mediaId: 'med-new99',
+        publicUrl: 'https://easeland.in/uploads/properties/prop-91774/med-new99_rot.jpg'
+      }
+    })
+  );
+
+  const res = applyDirectPhotoRotationToProperty(liveProp, {
+    targetMediaId: 'med-old2',
+    newMediaItem: {
+      mediaId: 'med-rot2',
+      publicUrl: 'https://easeland.in/uploads/properties/prop-91774/med-rot2_layout.jpg',
+      storagePath: '/uploads/properties/prop-91774/med-rot2_layout.jpg',
+      fileName: 'layout.jpg'
+    }
+  });
+
+  assert.equal(res.updatedProperty.status, 'LIVE');
+  assert.equal(res.updatedProperty.isPublished, true);
+  assert.equal(res.updatedProperty.hasPendingEdits, false);
+  assert.equal(res.updatedProperty.reAuditStatus, null);
+  assert.equal(res.updatedProperty.media[1].mediaId, 'med-rot2');
+  assert.equal(
+    res.updatedProperty.publicApprovedMedia[1].publicUrl,
+    'https://easeland.in/uploads/properties/prop-91774/med-rot2_layout.jpg'
+  );
+  assert.equal(res.updatedProperty.publicApprovedMedia[1].verificationStatus, 'APPROVED');
+  assert.equal(
+    res.updatedProperty.photos[1],
+    'https://easeland.in/uploads/properties/prop-91774/med-rot2_layout.jpg'
+  );
+  assert.equal(
+    res.updatedProperty.coverImage,
+    'https://easeland.in/uploads/properties/prop-91774/med-old1_gate.jpg'
+  );
+});

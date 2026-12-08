@@ -24,6 +24,7 @@ import {
 import { MediaType } from '../firebase/schema.js';
 import {
   uploadPropertyMediaFile,
+  rotatePropertyPhotoDirect,
   removePropertyMediaFile,
   setPrimaryPropertyPhoto,
   updatePropertyMediaOrder,
@@ -35,7 +36,15 @@ import {
   stepRotationDegrees
 } from '../utils/imageRotation.js';
 
-export default function PropertyMediaStep({ propertyId, ownerId, mediaList = [], onUpdateMedia }) {
+export default function PropertyMediaStep({
+  propertyId,
+  ownerId,
+  mediaList = [],
+  isAlreadyLive = false,
+  onUpdateMedia,
+  onRotatePhotoDirect,
+  flushRotationsRef
+}) {
   const [internalMedia, setInternalMedia] = useState(mediaList || []);
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
@@ -47,6 +56,8 @@ export default function PropertyMediaStep({ propertyId, ownerId, mediaList = [],
   const [successMsg, setSuccessMsg] = useState(null);
   const [pendingPhotos, setPendingPhotos] = useState([]);
   const [rotatingPhotoId, setRotatingPhotoId] = useState(null);
+  const [savingAllRotations, setSavingAllRotations] = useState(false);
+  const [pendingCardRotations, setPendingCardRotations] = useState({});
   const pendingPhotosRef = React.useRef([]);
 
   useEffect(() => {
@@ -167,47 +178,175 @@ export default function PropertyMediaStep({ propertyId, ownerId, mediaList = [],
     }
   };
 
-  // Rotate an already-uploaded photo in-place (+90 deg) and re-persist upright image bytes
-  const handleRotateExistingPhoto = async (photo) => {
+  const getPhotoKey = (photo, idx) => String(photo?.mediaId || photo?.publicUrl || photo?.url || idx);
+
+  const resolveSameOriginFetchUrl = (rawUrl) => {
+    const trimmed = String(rawUrl || '').trim();
+    if (!trimmed) return '';
+    return trimmed.replace(/^https?:\/\/(?:www\.)?easeland\.in(\/uploads\/)/i, '$1');
+  };
+
+  // Preview rotation on card cleanly before saving live once (avoids multi-pass JPEG recompression)
+  const handleStepCardRotation = (photo, idx, deltaDeg = 90) => {
+    const key = getPhotoKey(photo, idx);
+    setErrorMsg(null);
+    setPendingCardRotations((prev) => {
+      const nextAngle = normalizeRotationDegrees(stepRotationDegrees(prev[key] || 0, deltaDeg));
+      if (nextAngle === 0) {
+        const copy = { ...prev };
+        delete copy[key];
+        return copy;
+      }
+      return { ...prev, [key]: nextAngle };
+    });
+  };
+
+  const handleResetCardRotation = (photo, idx) => {
+    const key = getPhotoKey(photo, idx);
+    setPendingCardRotations((prev) => {
+      if (!(key in prev)) return prev;
+      const copy = { ...prev };
+      delete copy[key];
+      return copy;
+    });
+  };
+
+  const saveSingleRotatedPhoto = async (photo, key, angleDeg, currentMediaSnapshot) => {
     const sourceUrl = photo?.publicUrl || photo?.url;
-    if (!propertyId || !photo?.mediaId || !sourceUrl || rotatingPhotoId || uploading) return;
-    setRotatingPhotoId(photo.mediaId);
+    if (!propertyId || !sourceUrl || !angleDeg) {
+      return { success: false, error: 'Invalid photo target or rotation angle.' };
+    }
+
+    const fetchUrl = resolveSameOriginFetchUrl(sourceUrl);
+    const res = await fetch(fetchUrl);
+    if (!res.ok) {
+      throw new Error('Could not load photo for rotation.');
+    }
+    const blob = await res.blob();
+    const rotatedFile = await rotateImageFile(blob, angleDeg, photo.fileName || 'property-photo.jpg');
+
+    const directRes = await rotatePropertyPhotoDirect(propertyId, ownerId, photo, rotatedFile);
+    if (!directRes.success || !directRes.mediaItem) {
+      throw new Error(directRes.error || 'Failed to save rotated photo.');
+    }
+
+    const nextMedia = currentMediaSnapshot.map((m, idx) => {
+      const mKey = getPhotoKey(m, idx);
+      if (m && (mKey === key || (photo.mediaId && m.mediaId === photo.mediaId))) {
+        return { ...directRes.mediaItem, isPrimary: Boolean(photo.isPrimary) };
+      }
+      return m;
+    });
+
+    return {
+      success: true,
+      nextMedia,
+      updatedProperty: directRes.property
+    };
+  };
+
+  // Persist a single photo's preview rotation live directly without requiring Admin verification
+  const handleSaveCardRotationLive = async (photo, idx) => {
+    const key = getPhotoKey(photo, idx);
+    const angleDeg = normalizeRotationDegrees(pendingCardRotations[key] || 0);
+    if (!angleDeg || rotatingPhotoId || savingAllRotations || uploading) return;
+
+    setRotatingPhotoId(key);
     setErrorMsg(null);
 
     try {
-      const res = await fetch(sourceUrl);
-      if (!res.ok) throw new Error('Could not load photo for rotation.');
-      const blob = await res.blob();
-      const rotatedFile = await rotateImageFile(blob, 90, photo.fileName || 'property-photo.jpg');
-
-      const uploadRes = await uploadPropertyMediaFile(propertyId, ownerId, rotatedFile, {
-        mediaType: MediaType.PHOTO,
-        isPrimary: Boolean(photo.isPrimary)
+      const saved = await saveSingleRotatedPhoto(photo, key, angleDeg, internalMedia);
+      setInternalMedia(saved.nextMedia);
+      setPendingCardRotations((prev) => {
+        const copy = { ...prev };
+        delete copy[key];
+        return copy;
       });
-
-      if (!uploadRes.success || !uploadRes.mediaItem) {
-        throw new Error(uploadRes.error || 'Failed to save rotated photo.');
+      if (onRotatePhotoDirect) {
+        onRotatePhotoDirect(saved.nextMedia, saved.updatedProperty);
+      } else if (onUpdateMedia) {
+        onUpdateMedia(saved.nextMedia);
       }
-
-      const nextMedia = internalMedia.map((m) =>
-        m && m.mediaId === photo.mediaId
-          ? { ...uploadRes.mediaItem, isPrimary: Boolean(photo.isPrimary) }
-          : m
+      setSuccessMsg(
+        isAlreadyLive
+          ? 'Photo rotated and saved live directly (no admin verification required).'
+          : 'Photo rotated and saved cleanly.'
       );
-      setInternalMedia(nextMedia);
-      if (onUpdateMedia) onUpdateMedia(nextMedia);
-
-      await removePropertyMediaFile(propertyId, ownerId, photo.mediaId);
-      await updatePropertyMediaOrder(propertyId, ownerId, nextMedia);
-
-      setSuccessMsg('Photo rotated and saved cleanly.');
-      setTimeout(() => setSuccessMsg(null), 3000);
+      setTimeout(() => setSuccessMsg(null), 4000);
     } catch (err) {
-      setErrorMsg(err?.message || 'Unable to rotate photo.');
+      setErrorMsg(err?.message || 'Unable to save rotated photo.');
     } finally {
       setRotatingPhotoId(null);
     }
   };
+
+  // Persist all pending card rotations live directly in sequence
+  const handleSaveAllCardRotations = async () => {
+    const entries = photos
+      .map((photo, idx) => {
+        const key = getPhotoKey(photo, idx);
+        const angleDeg = normalizeRotationDegrees(pendingCardRotations[key] || 0);
+        return { photo, key, angleDeg };
+      })
+      .filter((entry) => entry.angleDeg !== 0);
+
+    if (entries.length === 0) return { rotatedCount: 0, ok: true };
+    if (rotatingPhotoId || savingAllRotations || uploading) {
+      return { rotatedCount: 0, ok: false };
+    }
+
+    setSavingAllRotations(true);
+    setErrorMsg(null);
+
+    let workingMedia = [...internalMedia];
+    let latestProperty = null;
+    let rotatedCount = 0;
+
+    try {
+      for (const entry of entries) {
+        setRotatingPhotoId(entry.key);
+        const saved = await saveSingleRotatedPhoto(entry.photo, entry.key, entry.angleDeg, workingMedia);
+        workingMedia = saved.nextMedia;
+        latestProperty = saved.updatedProperty;
+        rotatedCount += 1;
+
+        setInternalMedia(workingMedia);
+        setPendingCardRotations((prev) => {
+          const copy = { ...prev };
+          delete copy[entry.key];
+          return copy;
+        });
+      }
+
+      if (onRotatePhotoDirect) {
+        onRotatePhotoDirect(workingMedia, latestProperty);
+      } else if (onUpdateMedia) {
+        onUpdateMedia(workingMedia);
+      }
+
+      setSuccessMsg(
+        isAlreadyLive
+          ? `${rotatedCount} rotated photo(s) saved live directly (no admin verification required).`
+          : `${rotatedCount} rotated photo(s) saved cleanly.`
+      );
+      setTimeout(() => setSuccessMsg(null), 4000);
+      return { rotatedCount, ok: true };
+    } catch (err) {
+      setErrorMsg(err?.message || 'Unable to save rotated photos.');
+      return { rotatedCount, ok: false, error: err?.message };
+    } finally {
+      setRotatingPhotoId(null);
+      setSavingAllRotations(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!flushRotationsRef) return undefined;
+    flushRotationsRef.current = handleSaveAllCardRotations;
+    return () => {
+      flushRotationsRef.current = null;
+    };
+  });
 
   // Video Upload Handler
   const handleVideoUpload = async (e) => {
@@ -486,6 +625,35 @@ export default function PropertyMediaStep({ propertyId, ownerId, mediaList = [],
           </div>
         )}
 
+        {/* DIRECT LIVE ROTATION EXCEPTION NOTICE & UNSAVED ROTATIONS ACTION BAR */}
+        {isAlreadyLive && (
+          <div className="p-3 bg-emerald-50/80 border border-emerald-200 rounded-xl text-[11px] font-semibold text-emerald-900 flex items-center gap-2">
+            <RotateCw className="w-4 h-4 text-emerald-600 shrink-0" />
+            <span>
+              <strong>Direct Rotation Exception:</strong> Rotating existing photos and clicking <strong>Save Live</strong> updates your live listing immediately without admin verification. Adding new photos or other listing edits still undergo standard verification.
+            </span>
+          </div>
+        )}
+
+        {Object.keys(pendingCardRotations).length > 0 && (
+          <div className="p-3.5 bg-emerald-600 text-white rounded-xl shadow-md flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="text-xs font-bold flex items-center gap-2">
+              <RotateCw className={`w-4 h-4 text-amber-300 shrink-0 ${savingAllRotations ? 'animate-spin' : ''}`} />
+              <span>
+                {Object.keys(pendingCardRotations).length} photo(s) rotated in preview. Save directly to publish live (no verification needed).
+              </span>
+            </div>
+            <button
+              type="button"
+              disabled={savingAllRotations || Boolean(rotatingPhotoId) || uploading}
+              onClick={handleSaveAllCardRotations}
+              className="px-4 py-2 rounded-lg bg-brand-yellow hover:bg-brand-yellowHover text-slate-950 font-black text-xs shadow-sm shrink-0 cursor-pointer disabled:opacity-50"
+            >
+              {savingAllRotations ? 'Saving Live...' : 'Save Rotations Live'}
+            </button>
+          </div>
+        )}
+
         {/* PHOTO GRID WITH DRAG & DROP REPOSITIONING */}
         {photos.length > 0 ? (
           <div className="space-y-2">
@@ -501,6 +669,10 @@ export default function PropertyMediaStep({ propertyId, ownerId, mediaList = [],
               {photos.map((photo, idx) => {
                 const isDragging = draggedPhotoIndex === idx;
                 const isDragOver = dragOverPhotoIndex === idx;
+                const photoKey = getPhotoKey(photo, idx);
+                const pendingDeg = normalizeRotationDegrees(pendingCardRotations[photoKey] || 0);
+                const isQuarter = pendingDeg === 90 || pendingDeg === 270;
+                const isSavingThisPhoto = rotatingPhotoId === photoKey;
 
                 return (
                   <div
@@ -525,6 +697,8 @@ export default function PropertyMediaStep({ propertyId, ownerId, mediaList = [],
                         ? 'opacity-40 border-dashed border-amber-500 scale-95'
                         : isDragOver
                         ? 'border-amber-500 ring-4 ring-amber-200 bg-amber-50 scale-[1.02] shadow-lg'
+                        : pendingDeg !== 0
+                        ? 'border-emerald-500 ring-2 ring-emerald-100 shadow-md'
                         : photo.isPrimary
                         ? 'border-amber-400 ring-2 ring-amber-100 shadow-md'
                         : 'border-gray-200 hover:border-amber-300 hover:shadow-md'
@@ -535,6 +709,16 @@ export default function PropertyMediaStep({ propertyId, ownerId, mediaList = [],
                       <img
                         src={photo.publicUrl || photo.url}
                         alt={photo.fileName || `Photo #${idx + 1}`}
+                        style={
+                          pendingDeg !== 0
+                            ? {
+                                transform: `rotate(${pendingDeg}deg)`,
+                                transition: 'transform 0.2s ease-out',
+                                maxWidth: isQuarter ? '56%' : '100%',
+                                maxHeight: '100%'
+                              }
+                            : undefined
+                        }
                         className="w-full h-full object-contain group-hover/img:scale-105 transition-transform duration-300 pointer-events-none"
                       />
 
@@ -559,6 +743,12 @@ export default function PropertyMediaStep({ propertyId, ownerId, mediaList = [],
                         >
                           <Star className="w-3 h-3 fill-amber-400 text-amber-400" /> Set Cover
                         </button>
+                      )}
+
+                      {pendingDeg !== 0 && (
+                        <span className="absolute bottom-1.5 left-1.5 bg-emerald-600 text-white text-[10px] font-black px-2 py-0.5 rounded shadow">
+                          Rotated {pendingDeg} deg (Unsaved)
+                        </span>
                       )}
 
                       <span className="absolute bottom-1.5 right-1.5 bg-black/75 text-white text-[9px] font-mono font-bold px-1.5 py-0.5 rounded">
@@ -610,25 +800,53 @@ export default function PropertyMediaStep({ propertyId, ownerId, mediaList = [],
                         </div>
                       </div>
 
-                      <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-100">
-                        <button
-                          type="button"
-                          disabled={rotatingPhotoId === photo.mediaId || uploading}
-                          onClick={() => handleRotateExistingPhoto(photo)}
-                          title="Rotate Photo 90°"
-                          aria-label={`Rotate Photo #${idx + 1} 90 degrees`}
-                          className="px-2 py-1 text-[11px] font-bold text-slate-700 hover:text-amber-900 bg-slate-50 hover:bg-amber-50 border border-slate-200 hover:border-amber-300 disabled:opacity-40 rounded-md flex items-center gap-1 whitespace-nowrap cursor-pointer transition-all"
-                        >
-                          <RotateCw className={`w-3.5 h-3.5 text-amber-600 shrink-0 ${rotatingPhotoId === photo.mediaId ? 'animate-spin' : ''}`} />
-                          <span>{rotatingPhotoId === photo.mediaId ? 'Rotating...' : 'Rotate 90°'}</span>
-                        </button>
+                      <div className="flex flex-wrap items-center justify-between gap-1.5 pt-1 border-t border-slate-100">
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            disabled={isSavingThisPhoto || savingAllRotations || uploading}
+                            onClick={() => handleStepCardRotation(photo, idx, 90)}
+                            title="Rotate Photo 90°"
+                            aria-label={`Rotate Photo #${idx + 1} 90 degrees`}
+                            className="px-2 py-1 text-[11px] font-bold text-slate-700 hover:text-amber-900 bg-slate-50 hover:bg-amber-50 border border-slate-200 hover:border-amber-300 disabled:opacity-40 rounded-md flex items-center gap-1 whitespace-nowrap cursor-pointer transition-all"
+                          >
+                            <RotateCw className={`w-3.5 h-3.5 text-amber-600 shrink-0 ${isSavingThisPhoto ? 'animate-spin' : ''}`} />
+                            <span>Rotate 90°</span>
+                          </button>
+
+                          {pendingDeg !== 0 && (
+                            <>
+                              <button
+                                type="button"
+                                disabled={isSavingThisPhoto || savingAllRotations || uploading}
+                                onClick={() => handleSaveCardRotationLive(photo, idx)}
+                                title="Save Rotation Live (No Verification Needed)"
+                                aria-label={`Save rotation for Photo #${idx + 1} live`}
+                                className="px-2 py-1 text-[11px] font-extrabold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 rounded-md flex items-center gap-1 whitespace-nowrap cursor-pointer shadow-xs transition-all"
+                              >
+                                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                                <span>{isSavingThisPhoto ? 'Saving...' : 'Save Live'}</span>
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isSavingThisPhoto || savingAllRotations || uploading}
+                                onClick={() => handleResetCardRotation(photo, idx)}
+                                title="Reset rotation preview"
+                                aria-label={`Undo rotation preview for Photo #${idx + 1}`}
+                                className="p-1 text-slate-500 hover:text-slate-800 bg-slate-100 hover:bg-slate-200 rounded-md cursor-pointer disabled:opacity-40"
+                              >
+                                <RotateCcw className="w-3.5 h-3.5" />
+                              </button>
+                            </>
+                          )}
+                        </div>
 
                         <button
                           type="button"
                           onClick={() => handleRemoveMedia(photo.mediaId)}
                           title="Delete Photo"
                           aria-label={`Delete Photo #${idx + 1}`}
-                          className="px-2 py-1 text-[11px] font-bold text-red-600 hover:text-red-700 bg-red-50/70 hover:bg-red-100 border border-red-200/80 rounded-md flex items-center gap-1 whitespace-nowrap cursor-pointer transition-all"
+                          className="px-2 py-1 text-[11px] font-bold text-red-600 hover:text-red-700 bg-red-50/70 hover:bg-red-100 border border-red-200/80 rounded-md flex items-center gap-1 whitespace-nowrap cursor-pointer transition-all ml-auto"
                         >
                           <Trash2 className="w-3.5 h-3.5 shrink-0" />
                           <span>Delete</span>

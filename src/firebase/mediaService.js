@@ -677,6 +677,123 @@ export async function uploadPropertyMediaFile(
 }
 
 /**
+ * Rotate an EXISTING property photo in-place and publish live directly without needing re-audit verification.
+ */
+export async function rotatePropertyPhotoDirect(
+  propertyId,
+  ownerId,
+  targetPhoto,
+  rotatedFile
+) {
+  try {
+    const targetMediaId = String(targetPhoto?.mediaId || '').trim();
+    const targetUrl = String(targetPhoto?.publicUrl || targetPhoto?.url || targetPhoto?.mediaUrl || '').trim();
+    if (!propertyId || !rotatedFile || (!targetMediaId && !targetUrl)) {
+      return { success: false, error: 'Property ID, target existing photo, and rotated file are required.' };
+    }
+
+    let uploadFile = rotatedFile;
+    try {
+      uploadFile = await compressImageFile(rotatedFile);
+    } catch {
+      uploadFile = rotatedFile;
+    }
+
+    const formData = new FormData();
+    formData.append('file', uploadFile);
+    formData.append('ownerId', ownerId || '');
+    formData.append('targetMediaId', targetMediaId);
+    formData.append('targetUrl', targetUrl);
+
+    const res = await fetch('/api/properties/' + encodeURIComponent(propertyId) + '/rotate-photo', {
+      method: 'POST',
+      body: formData
+    });
+
+    let payload = null;
+    try {
+      payload = await res.json();
+    } catch {
+      return { success: false, error: `Server returned invalid response (${res.status}).` };
+    }
+
+    if (!res.ok || !payload?.success || !payload?.property) {
+      return {
+        success: false,
+        error: payload?.error || `Failed to save rotated photo (${res.status}).`
+      };
+    }
+
+    const updatedProp = payload.property;
+    const pIdStr = String(updatedProp.propertyId || updatedProp.id || propertyId);
+
+    // Sync local client stores & events immediately so Live listing cards & detail pages update
+    try {
+      const { mockApi } = await import('../services/mockApi.js');
+      mockApi.addProperty(updatedProp, false);
+    } catch {}
+
+    if (typeof window !== 'undefined') {
+      try {
+        if (Array.isArray(updatedProp.media)) {
+          localStorage.setItem(`easeland_media_${pIdStr}`, JSON.stringify(updatedProp.media));
+        }
+
+        const updateStorageList = (storageKey) => {
+          const raw = localStorage.getItem(storageKey);
+          if (!raw) return;
+          const parsed = JSON.parse(raw);
+          if (!Array.isArray(parsed)) return;
+          const next = parsed.map((p) => {
+            if (!p) return p;
+            const idMatch = String(p.id || p.propertyId || '') === pIdStr;
+            return idMatch ? { ...p, ...updatedProp } : p;
+          });
+          localStorage.setItem(storageKey, JSON.stringify(next));
+        };
+
+        updateStorageList('easeland_properties');
+        updateStorageList('easeland_user_properties');
+
+        const rawEditing = sessionStorage.getItem('easeland_editing_property');
+        if (rawEditing) {
+          const parsedEdit = JSON.parse(rawEditing);
+          const editId = String(parsedEdit?.propertyId || parsedEdit?.id || '');
+          if (editId === pIdStr) {
+            sessionStorage.setItem('easeland_editing_property', JSON.stringify({
+              ...parsedEdit,
+              ...updatedProp
+            }));
+          }
+        }
+
+        window.dispatchEvent(new CustomEvent('easeland-property-updated', { detail: updatedProp }));
+      } catch {}
+    }
+
+    // Best-effort Firestore mirror update
+    try {
+      const propRef = doc(db, 'properties', pIdStr);
+      await setDoc(propRef, {
+        media: updatedProp.media || [],
+        ...(Array.isArray(updatedProp.publicApprovedMedia) ? { publicApprovedMedia: updatedProp.publicApprovedMedia } : {}),
+        ...(Array.isArray(updatedProp.photos) ? { photos: updatedProp.photos } : {}),
+        updatedAt: serverTimestamp()
+      }, { merge: true });
+    } catch {}
+
+    return {
+      success: true,
+      rotatedDirectLive: true,
+      mediaItem: payload.mediaItem,
+      property: updatedProp
+    };
+  } catch (error) {
+    return { success: false, error: error?.message || 'Failed to rotate photo.' };
+  }
+}
+
+/**
  * Remove property media item
  */
 export async function removePropertyMediaFile(propertyId, ownerId, mediaId) {
