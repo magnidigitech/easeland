@@ -48,6 +48,7 @@ import {
   injectPropertyOpenGraphHtml
 } from './src/utils/propertyShare.js';
 import {
+  applyDirectPhotoPresentationToProperty,
   applyDirectPhotoRotationToProperty,
   findMatchingExistingPhoto
 } from './src/utils/directPhotoRotation.js';
@@ -1561,6 +1562,79 @@ app.post('/api/upload', upload.single('file'), async (req, res) => {
   }
 });
 
+async function lookupAuthoritativePropertyRecord(requestedPropId) {
+  let canonicalPropertyId = requestedPropId;
+  let existingProp = null;
+
+  try {
+    const P = String.fromCharCode(36);
+    const p1 = P + '1';
+    const lookupRes = await pgPool.query(
+      "SELECT property_id, listing_status, is_published, media, raw_data FROM properties WHERE property_id = " + p1 + " OR reference_id = " + p1 + " OR raw_data->>'id' = " + p1 + " OR raw_data->>'propertyId' = " + p1 + " LIMIT 1;",
+      [requestedPropId]
+    );
+    if (lookupRes.rows.length > 0) {
+      const row = lookupRes.rows[0];
+      canonicalPropertyId = row.property_id || requestedPropId;
+      existingProp = { ...(row.raw_data || {}), propertyId: canonicalPropertyId, id: canonicalPropertyId };
+      if (row.listing_status) {
+        existingProp.listing_status = row.listing_status;
+        existingProp.listingStatus = row.listing_status;
+        existingProp.status = row.listing_status;
+      }
+      if (row.is_published !== null && row.is_published !== undefined) {
+        existingProp.is_published = row.is_published;
+        existingProp.isPublished = row.is_published;
+      }
+      if (Array.isArray(row.media) && row.media.length > 0 && (!Array.isArray(existingProp.media) || existingProp.media.length === 0)) {
+        existingProp.media = row.media;
+      }
+    }
+  } catch (pgErr) {
+    console.warn('Direct media PostgreSQL lookup note:', pgErr.message);
+  }
+
+  if (!existingProp) {
+    existingProp = localPropsMap.get(canonicalPropertyId) || localPropsMap.get(requestedPropId) || null;
+    if (existingProp) {
+      canonicalPropertyId = existingProp.propertyId || existingProp.id || requestedPropId;
+    }
+  }
+
+  return { canonicalPropertyId, existingProp };
+}
+
+async function persistDirectPhotoMediaUpdate(canonicalPropertyId, updatedProp) {
+  localPropsMap.set(canonicalPropertyId, updatedProp);
+
+  const P = String.fromCharCode(36);
+  const p1 = P + '1';
+  const p2 = P + '2';
+  const p3 = P + '3';
+  await pgPool.query(
+    "UPDATE properties SET media = " + p1 + ", raw_data = " + p2 + ", updated_at = NOW() WHERE property_id = " + p3 + " OR reference_id = " + p3 + " OR raw_data->>'id' = " + p3 + " OR raw_data->>'propertyId' = " + p3 + ";",
+    [JSON.stringify(updatedProp.media || []), JSON.stringify(updatedProp), canonicalPropertyId]
+  );
+
+  if (hasAdminCredential) {
+    try {
+      const adminDb = getAdminDb();
+      if (adminDb) {
+        await adminDb.collection('properties').doc(canonicalPropertyId).set({
+          media: updatedProp.media || [],
+          ...(Array.isArray(updatedProp.publicApprovedMedia) ? { publicApprovedMedia: updatedProp.publicApprovedMedia } : {}),
+          ...(Array.isArray(updatedProp.photos) ? { photos: updatedProp.photos } : {}),
+          ...(updatedProp.coverImage ? { coverImage: updatedProp.coverImage } : {}),
+          ...(updatedProp.pendingReauditData ? { pendingReauditData: updatedProp.pendingReauditData } : {}),
+          updatedAt: new Date().toISOString()
+        }, { merge: true });
+      }
+    } catch (fsSyncErr) {
+      console.warn('Firestore direct photo update sync note:', fsSyncErr.message);
+    }
+  }
+}
+
 // API Endpoint: Rotate an EXISTING property photo in-place & save live directly without re-audit verification
 app.post('/api/properties/:id/rotate-photo', upload.single('file'), async (req, res) => {
   try {
@@ -1579,44 +1653,7 @@ app.post('/api/properties/:id/rotate-photo', upload.single('file'), async (req, 
       return res.status(400).json({ success: false, error: 'Target existing photo identifier is required.' });
     }
 
-    let canonicalPropertyId = requestedPropId;
-    let existingProp = null;
-
-    try {
-      const P = String.fromCharCode(36);
-      const p1 = P + '1';
-      const lookupRes = await pgPool.query(
-        "SELECT property_id, listing_status, is_published, media, raw_data FROM properties WHERE property_id = " + p1 + " OR reference_id = " + p1 + " OR raw_data->>'id' = " + p1 + " OR raw_data->>'propertyId' = " + p1 + " LIMIT 1;",
-        [requestedPropId]
-      );
-      if (lookupRes.rows.length > 0) {
-        const row = lookupRes.rows[0];
-        canonicalPropertyId = row.property_id || requestedPropId;
-        existingProp = { ...(row.raw_data || {}), propertyId: canonicalPropertyId, id: canonicalPropertyId };
-        if (row.listing_status) {
-          existingProp.listing_status = row.listing_status;
-          existingProp.listingStatus = row.listing_status;
-          existingProp.status = row.listing_status;
-        }
-        if (row.is_published !== null && row.is_published !== undefined) {
-          existingProp.is_published = row.is_published;
-          existingProp.isPublished = row.is_published;
-        }
-        if (Array.isArray(row.media) && row.media.length > 0 && (!Array.isArray(existingProp.media) || existingProp.media.length === 0)) {
-          existingProp.media = row.media;
-        }
-      }
-    } catch (pgErr) {
-      console.warn('Rotate photo PostgreSQL lookup note:', pgErr.message);
-    }
-
-    if (!existingProp) {
-      existingProp = localPropsMap.get(canonicalPropertyId) || localPropsMap.get(requestedPropId) || null;
-      if (existingProp) {
-        canonicalPropertyId = existingProp.propertyId || existingProp.id || requestedPropId;
-      }
-    }
-
+    const { canonicalPropertyId, existingProp } = await lookupAuthoritativePropertyRecord(requestedPropId);
     if (!existingProp) {
       return res.status(404).json({ success: false, error: 'Property listing not found.' });
     }
@@ -1687,37 +1724,11 @@ app.post('/api/properties/:id/rotate-photo', upload.single('file'), async (req, 
     });
 
     const updatedProp = rotationApplied.updatedProperty;
-    localPropsMap.set(canonicalPropertyId, updatedProp);
-
     try {
-      const P = String.fromCharCode(36);
-      const p1 = P + '1';
-      const p2 = P + '2';
-      const p3 = P + '3';
-      await pgPool.query(
-        "UPDATE properties SET media = " + p1 + ", raw_data = " + p2 + ", updated_at = NOW() WHERE property_id = " + p3 + " OR reference_id = " + p3 + " OR raw_data->>'id' = " + p3 + " OR raw_data->>'propertyId' = " + p3 + ";",
-        [JSON.stringify(updatedProp.media || []), JSON.stringify(updatedProp), canonicalPropertyId]
-      );
+      await persistDirectPhotoMediaUpdate(canonicalPropertyId, updatedProp);
     } catch (pgSyncErr) {
       console.error('CRITICAL: PostgreSQL rotated photo update failed:', pgSyncErr.message);
       return res.status(500).json({ success: false, error: 'Database update failed after rotation: ' + pgSyncErr.message });
-    }
-
-    if (hasAdminCredential) {
-      try {
-        const adminDb = getAdminDb();
-        if (adminDb) {
-          await adminDb.collection('properties').doc(canonicalPropertyId).set({
-            media: updatedProp.media || [],
-            ...(Array.isArray(updatedProp.publicApprovedMedia) ? { publicApprovedMedia: updatedProp.publicApprovedMedia } : {}),
-            ...(Array.isArray(updatedProp.photos) ? { photos: updatedProp.photos } : {}),
-            ...(updatedProp.pendingReauditData ? { pendingReauditData: updatedProp.pendingReauditData } : {}),
-            updatedAt: new Date().toISOString()
-          }, { merge: true });
-        }
-      } catch (fsSyncErr) {
-        console.warn('Firestore direct rotated photo sync note:', fsSyncErr.message);
-      }
     }
 
     return res.json({
@@ -1729,6 +1740,56 @@ app.post('/api/properties/:id/rotate-photo', upload.single('file'), async (req, 
   } catch (error) {
     console.error('Rotate property photo error:', error);
     return res.status(500).json({ success: false, error: error.message || 'Failed to rotate photo.' });
+  }
+});
+
+// API Endpoint: Save cover photo & photo display sequence changes live directly without verification
+app.post('/api/properties/:id/photos/live-presentation', async (req, res) => {
+  try {
+    const requestedPropId = String(req.params.id || '').trim();
+    const callerOwnerId = String(req.body?.ownerId || '').trim();
+    const orderedKeys = Array.isArray(req.body?.orderedKeys) ? req.body.orderedKeys : [];
+    const primaryKey = String(req.body?.primaryKey || '').trim();
+
+    if (!requestedPropId) {
+      return res.status(400).json({ success: false, error: 'Property ID is required.' });
+    }
+    if (orderedKeys.length === 0 && !primaryKey) {
+      return res.status(400).json({ success: false, error: 'Ordered photo list or primary cover selection is required.' });
+    }
+
+    const { canonicalPropertyId, existingProp } = await lookupAuthoritativePropertyRecord(requestedPropId);
+    if (!existingProp) {
+      return res.status(404).json({ success: false, error: 'Property listing not found.' });
+    }
+
+    const existingOwnerId = String(existingProp.ownerId || existingProp.owner_id || existingProp.owner?.id || '').trim();
+    if (existingOwnerId && (!callerOwnerId || callerOwnerId.toLowerCase() !== existingOwnerId.toLowerCase())) {
+      return res.status(403).json({ success: false, error: 'Only the property owner can update cover photo or photo sequence directly.' });
+    }
+
+    let applied;
+    try {
+      applied = applyDirectPhotoPresentationToProperty(existingProp, { orderedKeys, primaryKey });
+    } catch (validationErr) {
+      return res.status(403).json({ success: false, error: validationErr.message });
+    }
+
+    try {
+      await persistDirectPhotoMediaUpdate(canonicalPropertyId, applied.updatedProperty);
+    } catch (pgSyncErr) {
+      console.error('CRITICAL: PostgreSQL photo presentation update failed:', pgSyncErr.message);
+      return res.status(500).json({ success: false, error: 'Database update failed: ' + pgSyncErr.message });
+    }
+
+    return res.json({
+      success: true,
+      savedDirectLive: true,
+      property: applied.updatedProperty
+    });
+  } catch (error) {
+    console.error('Direct photo presentation update error:', error);
+    return res.status(500).json({ success: false, error: error.message || 'Failed to save photo cover/order.' });
   }
 });
 

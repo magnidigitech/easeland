@@ -210,3 +210,166 @@ export function applyDirectPhotoRotationToProperty(existingProp, {
   };
 }
 
+
+function isPhotoMediaItem(item) {
+  if (!item) return false;
+  if (typeof item === 'string') return true;
+  const t = String(item.type || '').toUpperCase();
+  return !t || t === 'PHOTO';
+}
+
+function getKeyMatchScore(item, candidateKey) {
+  if (!item || !candidateKey) return 0;
+  const cleanKey = String(candidateKey).trim();
+  if (!cleanKey) return 0;
+  if (typeof item === 'object') {
+    const id = String(item.mediaId || item.id || '').trim();
+    if (id && id === cleanKey) return 2;
+  }
+  const normKey = normalizeMediaUrlForMatch(cleanKey);
+  const normItemUrl = normalizeMediaUrlForMatch(getMediaItemUrl(item));
+  if (normKey && normItemUrl && normItemUrl === normKey) return 1;
+  return 0;
+}
+
+function validateKeysAgainstPool(keys, pool) {
+  for (const key of keys) {
+    const found = pool.some((item) => getKeyMatchScore(item, key) > 0);
+    if (!found) {
+      throw new Error('Only existing property photos can be reordered or set as cover directly.');
+    }
+  }
+}
+
+function reorderPhotoCollection(collection, { orderedKeys = [], primaryKey = '' }) {
+  if (!Array.isArray(collection)) return collection;
+
+  const existingPhotos = collection.filter(isPhotoMediaItem);
+  const existingNonPhotos = collection.filter((item) => item && !isPhotoMediaItem(item));
+
+  const remaining = [...existingPhotos];
+  const reordered = [];
+
+  for (const key of orderedKeys) {
+    const matchIdx = remaining.findIndex((item) => getKeyMatchScore(item, key) > 0);
+    if (matchIdx !== -1) {
+      reordered.push(remaining.splice(matchIdx, 1)[0]);
+    }
+  }
+  reordered.push(...remaining);
+
+  const normalizedPhotos = reordered.map((item, idx) => {
+    if (typeof item === 'string') return item;
+    const isPrim = primaryKey
+      ? getKeyMatchScore(item, primaryKey) > 0
+      : Boolean(item.isPrimary);
+    return {
+      ...item,
+      isPrimary: isPrim,
+      displayOrder: idx + 1
+    };
+  });
+
+  return [...normalizedPhotos, ...existingNonPhotos.map((item, idx) => {
+    if (typeof item === 'string') return item;
+    return { ...item, displayOrder: normalizedPhotos.length + idx + 1 };
+  })];
+}
+
+/**
+ * Applies direct live photo reordering (sequence change) and cover photo selection
+ * across existing property photos WITHOUT requiring Admin verification / re-audit.
+ */
+export function applyDirectPhotoPresentationToProperty(existingProp, {
+  orderedKeys = [],
+  primaryKey = ''
+} = {}) {
+  if (!existingProp || typeof existingProp !== 'object') {
+    throw new Error('Existing property record is required.');
+  }
+
+  const allExistingPhotos = [
+    ...(Array.isArray(existingProp.media) ? existingProp.media.filter(isPhotoMediaItem) : []),
+    ...(Array.isArray(existingProp.publicApprovedMedia) ? existingProp.publicApprovedMedia.filter(isPhotoMediaItem) : []),
+    ...(Array.isArray(existingProp.photos) ? existingProp.photos.filter(isPhotoMediaItem) : []),
+    ...(Array.isArray(existingProp.pendingReauditData?.media) ? existingProp.pendingReauditData.media.filter(isPhotoMediaItem) : [])
+  ];
+
+  const cleanOrderedKeys = (Array.isArray(orderedKeys) ? orderedKeys : []).map((k) => String(k || '').trim()).filter(Boolean);
+  const cleanPrimaryKey = String(primaryKey || '').trim();
+
+  if (cleanOrderedKeys.length === 0 && !cleanPrimaryKey) {
+    throw new Error('Ordered photo list or cover photo identifier is required.');
+  }
+
+  if (cleanOrderedKeys.length > 0) {
+    validateKeysAgainstPool(cleanOrderedKeys, allExistingPhotos);
+  }
+  if (cleanPrimaryKey) {
+    validateKeysAgainstPool([cleanPrimaryKey], allExistingPhotos);
+  }
+
+  const nextMedia = Array.isArray(existingProp.media)
+    ? reorderPhotoCollection(existingProp.media, { orderedKeys: cleanOrderedKeys, primaryKey: cleanPrimaryKey })
+    : existingProp.media;
+
+  const nextApprovedMedia = Array.isArray(existingProp.publicApprovedMedia)
+    ? reorderPhotoCollection(existingProp.publicApprovedMedia, { orderedKeys: cleanOrderedKeys, primaryKey: cleanPrimaryKey })
+    : existingProp.publicApprovedMedia;
+
+  // Build ordered photos array matching updated live/approved order when photos[] exists
+  let nextPhotos = existingProp.photos;
+  const sourcePhotoObjects = Array.isArray(nextApprovedMedia) && nextApprovedMedia.length > 0
+    ? nextApprovedMedia.filter(isPhotoMediaItem)
+    : (Array.isArray(nextMedia) ? nextMedia.filter(isPhotoMediaItem) : []);
+
+  if (Array.isArray(existingProp.photos)) {
+    if (sourcePhotoObjects.length > 0 && existingProp.photos.every((p) => typeof p === 'string')) {
+      nextPhotos = sourcePhotoObjects.map((item) => getMediaItemUrl(item)).filter(Boolean);
+    } else {
+      nextPhotos = reorderPhotoCollection(existingProp.photos, { orderedKeys: cleanOrderedKeys, primaryKey: cleanPrimaryKey });
+    }
+  }
+
+  const chosenCover = sourcePhotoObjects.find((item) => typeof item === 'object' && item.isPrimary) || sourcePhotoObjects[0] || null;
+  const chosenCoverUrl = chosenCover ? getMediaItemUrl(chosenCover) : '';
+
+  const updated = {
+    ...existingProp,
+    ...(Array.isArray(nextMedia) ? { media: nextMedia } : {}),
+    ...(Array.isArray(nextApprovedMedia) ? { publicApprovedMedia: nextApprovedMedia } : {}),
+    ...(Array.isArray(nextPhotos) ? { photos: nextPhotos } : {}),
+    updatedAt: new Date().toISOString()
+  };
+
+  if (chosenCoverUrl) {
+    for (const field of ['coverImage', 'primaryImage', 'thumbnail', 'imageUrl']) {
+      if (typeof existingProp[field] === 'string' && existingProp[field].trim().length > 0) {
+        updated[field] = chosenCoverUrl;
+      }
+    }
+  }
+
+  if (existingProp.pendingReauditData && typeof existingProp.pendingReauditData === 'object') {
+    const nextPendingMedia = Array.isArray(existingProp.pendingReauditData.media)
+      ? reorderPhotoCollection(existingProp.pendingReauditData.media, { orderedKeys: cleanOrderedKeys, primaryKey: cleanPrimaryKey })
+      : existingProp.pendingReauditData.media;
+    let nextPendingPhotos = existingProp.pendingReauditData.photos;
+    if (Array.isArray(existingProp.pendingReauditData.photos)) {
+      if (Array.isArray(nextPendingMedia) && existingProp.pendingReauditData.photos.every((p) => typeof p === 'string')) {
+        nextPendingPhotos = nextPendingMedia.filter(isPhotoMediaItem).map(getMediaItemUrl).filter(Boolean);
+      } else {
+        nextPendingPhotos = reorderPhotoCollection(existingProp.pendingReauditData.photos, { orderedKeys: cleanOrderedKeys, primaryKey: cleanPrimaryKey });
+      }
+    }
+    updated.pendingReauditData = {
+      ...existingProp.pendingReauditData,
+      ...(Array.isArray(nextPendingMedia) ? { media: nextPendingMedia } : {}),
+      ...(Array.isArray(nextPendingPhotos) ? { photos: nextPendingPhotos } : {})
+    };
+  }
+
+  return {
+    updatedProperty: updated
+  };
+}

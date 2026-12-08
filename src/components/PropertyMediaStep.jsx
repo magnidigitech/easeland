@@ -19,14 +19,15 @@ import {
   Move,
   RotateCcw,
   RotateCw,
+  Save,
   X
 } from 'lucide-react';
 import { MediaType } from '../firebase/schema.js';
 import {
   uploadPropertyMediaFile,
   rotatePropertyPhotoDirect,
+  savePropertyPhotoPresentationDirect,
   removePropertyMediaFile,
-  setPrimaryPropertyPhoto,
   updatePropertyMediaOrder,
   addPropertyVideoLink
 } from '../firebase/mediaService.js';
@@ -58,6 +59,7 @@ export default function PropertyMediaStep({
   const [rotatingPhotoId, setRotatingPhotoId] = useState(null);
   const [savingAllRotations, setSavingAllRotations] = useState(false);
   const [pendingCardRotations, setPendingCardRotations] = useState({});
+  const [pendingCoverOrOrder, setPendingCoverOrOrder] = useState(false);
   const pendingPhotosRef = React.useRef([]);
 
   useEffect(() => {
@@ -280,9 +282,9 @@ export default function PropertyMediaStep({
     }
   };
 
-  // Persist all pending card rotations live directly in sequence
-  const handleSaveAllCardRotations = async () => {
-    const entries = photos
+  // Persist all pending photo adjustments (rotated pixels + cover selection + image sequence) directly live
+  const handleSavePhotoPresentationLive = async (forceSave = false) => {
+    const rotationEntries = photos
       .map((photo, idx) => {
         const key = getPhotoKey(photo, idx);
         const angleDeg = normalizeRotationDegrees(pendingCardRotations[key] || 0);
@@ -290,9 +292,12 @@ export default function PropertyMediaStep({
       })
       .filter((entry) => entry.angleDeg !== 0);
 
-    if (entries.length === 0) return { rotatedCount: 0, ok: true };
+    const hasPresentationPending = pendingCoverOrOrder || rotationEntries.length > 0 || forceSave === true;
+    if (!hasPresentationPending) {
+      return { rotatedCount: 0, savedPresentation: false, ok: true };
+    }
     if (rotatingPhotoId || savingAllRotations || uploading) {
-      return { rotatedCount: 0, ok: false };
+      return { rotatedCount: 0, savedPresentation: false, ok: false };
     }
 
     setSavingAllRotations(true);
@@ -303,7 +308,7 @@ export default function PropertyMediaStep({
     let rotatedCount = 0;
 
     try {
-      for (const entry of entries) {
+      for (const entry of rotationEntries) {
         setRotatingPhotoId(entry.key);
         const saved = await saveSingleRotatedPhoto(entry.photo, entry.key, entry.angleDeg, workingMedia);
         workingMedia = saved.nextMedia;
@@ -318,6 +323,28 @@ export default function PropertyMediaStep({
         });
       }
 
+      const workingPhotos = workingMedia.filter((item) => item && item.type === MediaType.PHOTO);
+      const chosenPrimary = workingPhotos.find((p) => p && p.isPrimary) || workingPhotos[0] || null;
+
+      if (workingPhotos.length > 0 && (pendingCoverOrOrder || forceSave === true || rotatedCount > 0)) {
+        const presRes = await savePropertyPhotoPresentationDirect(
+          propertyId,
+          ownerId,
+          workingPhotos,
+          chosenPrimary
+        );
+        if (!presRes.success) {
+          throw new Error(presRes.error || 'Failed to save cover photo or sequence live.');
+        }
+        latestProperty = presRes.property;
+        if (Array.isArray(latestProperty?.media) && latestProperty.media.length > 0) {
+          workingMedia = latestProperty.media;
+          setInternalMedia(workingMedia);
+        }
+      }
+
+      setPendingCoverOrOrder(false);
+
       if (onRotatePhotoDirect) {
         onRotatePhotoDirect(workingMedia, latestProperty);
       } else if (onUpdateMedia) {
@@ -326,14 +353,14 @@ export default function PropertyMediaStep({
 
       setSuccessMsg(
         isAlreadyLive
-          ? `${rotatedCount} rotated photo(s) saved live directly (no admin verification required).`
-          : `${rotatedCount} rotated photo(s) saved cleanly.`
+          ? 'Saved directly live! Cover photo, rotations & image sequence updated without admin verification.'
+          : 'Photo cover, rotations & sequence saved cleanly.'
       );
-      setTimeout(() => setSuccessMsg(null), 4000);
-      return { rotatedCount, ok: true };
+      setTimeout(() => setSuccessMsg(null), 4500);
+      return { rotatedCount, savedPresentation: true, ok: true };
     } catch (err) {
-      setErrorMsg(err?.message || 'Unable to save rotated photos.');
-      return { rotatedCount, ok: false, error: err?.message };
+      setErrorMsg(err?.message || 'Unable to save photo changes live.');
+      return { rotatedCount, savedPresentation: false, ok: false, error: err?.message };
     } finally {
       setRotatingPhotoId(null);
       setSavingAllRotations(false);
@@ -342,7 +369,7 @@ export default function PropertyMediaStep({
 
   useEffect(() => {
     if (!flushRotationsRef) return undefined;
-    flushRotationsRef.current = handleSaveAllCardRotations;
+    flushRotationsRef.current = () => handleSavePhotoPresentationLive(false);
     return () => {
       flushRotationsRef.current = null;
     };
@@ -442,35 +469,39 @@ export default function PropertyMediaStep({
     }
   };
 
-  // Set Primary Photo Handler
-  const handleSetPrimary = async (mediaId) => {
-    if (!propertyId || !mediaId) return;
+  // Set Primary Photo Handler (staged locally until user clicks Save Changes Live / Save)
+  const handleSetPrimary = (targetKeyOrId) => {
+    if (!targetKeyOrId) return;
     setErrorMsg(null);
-    const nextMedia = internalMedia.map(m => ({
-      ...m,
-      isPrimary: m.type === MediaType.PHOTO ? m.mediaId === mediaId : m.isPrimary
-    }));
+    let photoCounter = -1;
+    const nextMedia = internalMedia.map((m) => {
+      if (!m || m.type !== MediaType.PHOTO) return m;
+      photoCounter += 1;
+      const itemKey = getPhotoKey(m, photoCounter);
+      const isMatch = itemKey === String(targetKeyOrId) || (m.mediaId && m.mediaId === targetKeyOrId);
+      return {
+        ...m,
+        isPrimary: Boolean(isMatch)
+      };
+    });
     setInternalMedia(nextMedia);
-    if (onUpdateMedia) onUpdateMedia(nextMedia);
-
-    const res = await setPrimaryPropertyPhoto(propertyId, ownerId, mediaId);
-    if (res.success) {
-      setSuccessMsg('Cover photo updated.');
-      setTimeout(() => setSuccessMsg(null), 3000);
-    } else {
-      setErrorMsg(res.error);
+    setPendingCoverOrOrder(true);
+    if (onRotatePhotoDirect) {
+      onRotatePhotoDirect(nextMedia);
+    } else if (onUpdateMedia) {
+      onUpdateMedia(nextMedia);
     }
   };
 
   // Single-Step Move Photo Order Handler (Left / Right)
-  const handleMovePhoto = async (index, direction) => {
+  const handleMovePhoto = (index, direction) => {
     const targetIndex = index + direction;
     if (targetIndex < 0 || targetIndex >= photos.length) return;
     handlePhotoDrop(index, targetIndex);
   };
 
-  // Drag & Drop Photo Reorder Handler
-  const handlePhotoDrop = async (fromIdx, toIdx) => {
+  // Drag & Drop Photo Reorder Handler (staged cleanly until Save Changes Live / Save)
+  const handlePhotoDrop = (fromIdx, toIdx) => {
     if (fromIdx === null || toIdx === null || fromIdx === toIdx) return;
     const newPhotos = [...photos];
     const [draggedItem] = newPhotos.splice(fromIdx, 1);
@@ -479,13 +510,14 @@ export default function PropertyMediaStep({
     const nonPhotos = internalMedia.filter(m => m.type !== MediaType.PHOTO);
     const combined = [...newPhotos, ...nonPhotos];
     setInternalMedia(combined);
-    if (onUpdateMedia) onUpdateMedia(combined);
-
+    setPendingCoverOrOrder(true);
     setDraggedPhotoIndex(null);
     setDragOverPhotoIndex(null);
 
-    if (propertyId) {
-      await updatePropertyMediaOrder(propertyId, ownerId, combined);
+    if (onRotatePhotoDirect) {
+      onRotatePhotoDirect(combined);
+    } else if (onUpdateMedia) {
+      onUpdateMedia(combined);
     }
   };
 
@@ -611,12 +643,16 @@ export default function PropertyMediaStep({
             <div className="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-2 w-full md:w-auto shrink-0 min-w-0 max-w-full">
               <span className="text-xs font-bold text-amber-900 shrink-0">Selected Cover:</span>
               <select
-                value={photos.find(p => p.isPrimary)?.mediaId || (photos[0] && photos[0].mediaId) || ''}
+                value={(() => {
+                  const primaryIdx = photos.findIndex(p => p.isPrimary);
+                  const targetIdx = primaryIdx >= 0 ? primaryIdx : 0;
+                  return photos[targetIdx] ? getPhotoKey(photos[targetIdx], targetIdx) : '';
+                })()}
                 onChange={(e) => handleSetPrimary(e.target.value)}
                 className="w-full md:w-auto min-w-0 max-w-full p-2 bg-white border border-amber-300 rounded-lg text-xs font-extrabold text-slate-900 focus:ring-2 focus:ring-amber-500 focus:outline-none cursor-pointer shadow-sm"
               >
                 {photos.map((photo, idx) => (
-                  <option key={photo.mediaId || idx} value={photo.mediaId}>
+                  <option key={photo.mediaId || idx} value={getPhotoKey(photo, idx)}>
                     Photo #{idx + 1} {photo.isPrimary ? '★ (Cover Photo)' : ''}
                   </option>
                 ))}
@@ -625,31 +661,35 @@ export default function PropertyMediaStep({
           </div>
         )}
 
-        {/* DIRECT LIVE ROTATION EXCEPTION NOTICE & UNSAVED ROTATIONS ACTION BAR */}
+        {/* DIRECT LIVE EXCEPTION NOTICE (ROTATE / SET COVER / SEQUENCE CHANGE) & SAVE BAR */}
         {isAlreadyLive && (
           <div className="p-3 bg-emerald-50/80 border border-emerald-200 rounded-xl text-[11px] font-semibold text-emerald-900 flex items-center gap-2">
-            <RotateCw className="w-4 h-4 text-emerald-600 shrink-0" />
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
             <span>
-              <strong>Direct Rotation Exception:</strong> Rotating existing photos and clicking <strong>Save Live</strong> updates your live listing immediately without admin verification. Adding new photos or other listing edits still undergo standard verification.
+              <strong>Direct Live Exception:</strong> <strong>Set Cover</strong>, <strong>Rotate Image</strong>, and <strong>Sequence Change</strong> can be saved directly to your live listing without admin verification. Uploading new photos or deleting media still goes through verification.
             </span>
           </div>
         )}
 
-        {Object.keys(pendingCardRotations).length > 0 && (
+        {(pendingCoverOrOrder || Object.keys(pendingCardRotations).length > 0) && (
           <div className="p-3.5 bg-emerald-600 text-white rounded-xl shadow-md flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="text-xs font-bold flex items-center gap-2">
-              <RotateCw className={`w-4 h-4 text-amber-300 shrink-0 ${savingAllRotations ? 'animate-spin' : ''}`} />
+              <Save className={`w-4 h-4 text-amber-300 shrink-0 ${savingAllRotations ? 'animate-pulse' : ''}`} />
               <span>
-                {Object.keys(pendingCardRotations).length} photo(s) rotated in preview. Save directly to publish live (no verification needed).
+                Unsaved photo updates ({[
+                  Object.keys(pendingCardRotations).length > 0 ? `${Object.keys(pendingCardRotations).length} rotated` : null,
+                  pendingCoverOrOrder ? 'cover / order updated' : null
+                ].filter(Boolean).join(' & ')}) ready to save live without verification.
               </span>
             </div>
             <button
               type="button"
               disabled={savingAllRotations || Boolean(rotatingPhotoId) || uploading}
-              onClick={handleSaveAllCardRotations}
-              className="px-4 py-2 rounded-lg bg-brand-yellow hover:bg-brand-yellowHover text-slate-950 font-black text-xs shadow-sm shrink-0 cursor-pointer disabled:opacity-50"
+              onClick={() => handleSavePhotoPresentationLive(false)}
+              className="px-4 py-2 rounded-lg bg-brand-yellow hover:bg-brand-yellowHover text-slate-950 font-black text-xs shadow-sm shrink-0 cursor-pointer disabled:opacity-50 flex items-center justify-center gap-1.5"
             >
-              {savingAllRotations ? 'Saving Live...' : 'Save Rotations Live'}
+              <Save className="w-3.5 h-3.5" />
+              <span>{savingAllRotations ? 'Saving Live...' : 'Save Changes Live'}</span>
             </button>
           </div>
         )}
@@ -738,7 +778,7 @@ export default function PropertyMediaStep({
                       ) : (
                         <button
                           type="button"
-                          onClick={() => handleSetPrimary(photo.mediaId)}
+                          onClick={() => handleSetPrimary(photoKey)}
                           className="absolute top-1.5 left-1.5 bg-slate-900/80 backdrop-blur-sm text-amber-300 text-[10px] font-bold px-2 py-0.5 rounded opacity-0 group-hover/img:opacity-100 transition-opacity flex items-center gap-1"
                         >
                           <Star className="w-3 h-3 fill-amber-400 text-amber-400" /> Set Cover
@@ -767,7 +807,7 @@ export default function PropertyMediaStep({
                         ) : (
                           <button
                             type="button"
-                            onClick={() => handleSetPrimary(photo.mediaId)}
+                            onClick={() => handleSetPrimary(photoKey)}
                             className="text-[11px] font-extrabold text-slate-700 hover:text-amber-900 bg-slate-100 hover:bg-amber-100 border border-slate-200 hover:border-amber-300 px-2 py-1 rounded-md flex items-center gap-1 whitespace-nowrap transition-all cursor-pointer"
                           >
                             <Star className="w-3 h-3 text-amber-500 shrink-0" />
@@ -819,7 +859,7 @@ export default function PropertyMediaStep({
                               <button
                                 type="button"
                                 disabled={isSavingThisPhoto || savingAllRotations || uploading}
-                                onClick={() => handleSaveCardRotationLive(photo, idx)}
+                                onClick={() => (pendingCoverOrOrder ? handleSavePhotoPresentationLive(false) : handleSaveCardRotationLive(photo, idx))}
                                 title="Save Rotation Live (No Verification Needed)"
                                 aria-label={`Save rotation for Photo #${idx + 1} live`}
                                 className="px-2 py-1 text-[11px] font-extrabold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 rounded-md flex items-center gap-1 whitespace-nowrap cursor-pointer shadow-xs transition-all"
@@ -856,6 +896,34 @@ export default function PropertyMediaStep({
                   </div>
                 );
               })}
+            </div>
+
+            {/* DEDICATED SAVE TRIGGER FOR COVER PHOTO, IMAGE ROTATION & DISPLAY SEQUENCE */}
+            <div className="pt-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 border-t border-gray-200/80">
+              <span className="text-[11px] font-semibold text-slate-600">
+                {pendingCoverOrOrder || Object.keys(pendingCardRotations).length > 0
+                  ? 'You have unsaved Cover Photo, Rotation, or Sequence changes ready to publish live.'
+                  : 'Adjusted Cover Photo, Rotation, or Sequence? Click Save to apply directly.'}
+              </span>
+              <button
+                type="button"
+                disabled={savingAllRotations || Boolean(rotatingPhotoId) || uploading}
+                onClick={() => handleSavePhotoPresentationLive(true)}
+                className={`px-4 py-2 rounded-xl text-xs font-extrabold flex items-center justify-center gap-2 shrink-0 cursor-pointer transition-all shadow-sm disabled:opacity-50 ${
+                  pendingCoverOrOrder || Object.keys(pendingCardRotations).length > 0
+                    ? 'bg-emerald-600 hover:bg-emerald-700 text-white ring-2 ring-emerald-200'
+                    : 'bg-brand-navy hover:bg-black text-brand-yellow'
+                }`}
+              >
+                <Save className="w-4 h-4 shrink-0" />
+                <span>
+                  {savingAllRotations
+                    ? 'Saving Live...'
+                    : isAlreadyLive
+                    ? 'Save Photo Changes Live'
+                    : 'Save Cover, Rotation & Order'}
+                </span>
+              </button>
             </div>
           </div>
         ) : (

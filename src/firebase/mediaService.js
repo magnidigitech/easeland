@@ -676,6 +676,65 @@ export async function uploadPropertyMediaFile(
   }
 }
 
+async function syncUpdatedPropertyClientState(propertyId, updatedProp) {
+  if (!updatedProp) return;
+  const pIdStr = String(updatedProp.propertyId || updatedProp.id || propertyId);
+
+  try {
+    const { mockApi } = await import('../services/mockApi.js');
+    mockApi.addProperty(updatedProp, false);
+  } catch {}
+
+  if (typeof window !== 'undefined') {
+    try {
+      if (Array.isArray(updatedProp.media)) {
+        localStorage.setItem(`easeland_media_${pIdStr}`, JSON.stringify(updatedProp.media));
+      }
+
+      const updateStorageList = (storageKey) => {
+        const raw = localStorage.getItem(storageKey);
+        if (!raw) return;
+        const parsed = JSON.parse(raw);
+        if (!Array.isArray(parsed)) return;
+        const next = parsed.map((p) => {
+          if (!p) return p;
+          const idMatch = String(p.id || p.propertyId || '') === pIdStr;
+          return idMatch ? { ...p, ...updatedProp } : p;
+        });
+        localStorage.setItem(storageKey, JSON.stringify(next));
+      };
+
+      updateStorageList('easeland_properties');
+      updateStorageList('easeland_user_properties');
+
+      const rawEditing = sessionStorage.getItem('easeland_editing_property');
+      if (rawEditing) {
+        const parsedEdit = JSON.parse(rawEditing);
+        const editId = String(parsedEdit?.propertyId || parsedEdit?.id || '');
+        if (editId === pIdStr) {
+          sessionStorage.setItem('easeland_editing_property', JSON.stringify({
+            ...parsedEdit,
+            ...updatedProp
+          }));
+        }
+      }
+
+      window.dispatchEvent(new CustomEvent('easeland-property-updated', { detail: updatedProp }));
+    } catch {}
+  }
+
+  try {
+    const propRef = doc(db, 'properties', pIdStr);
+    await setDoc(propRef, {
+      media: updatedProp.media || [],
+      ...(Array.isArray(updatedProp.publicApprovedMedia) ? { publicApprovedMedia: updatedProp.publicApprovedMedia } : {}),
+      ...(Array.isArray(updatedProp.photos) ? { photos: updatedProp.photos } : {}),
+      ...(updatedProp.coverImage ? { coverImage: updatedProp.coverImage } : {}),
+      updatedAt: serverTimestamp()
+    }, { merge: true });
+  } catch {}
+}
+
 /**
  * Rotate an EXISTING property photo in-place and publish live directly without needing re-audit verification.
  */
@@ -724,72 +783,77 @@ export async function rotatePropertyPhotoDirect(
       };
     }
 
-    const updatedProp = payload.property;
-    const pIdStr = String(updatedProp.propertyId || updatedProp.id || propertyId);
-
-    // Sync local client stores & events immediately so Live listing cards & detail pages update
-    try {
-      const { mockApi } = await import('../services/mockApi.js');
-      mockApi.addProperty(updatedProp, false);
-    } catch {}
-
-    if (typeof window !== 'undefined') {
-      try {
-        if (Array.isArray(updatedProp.media)) {
-          localStorage.setItem(`easeland_media_${pIdStr}`, JSON.stringify(updatedProp.media));
-        }
-
-        const updateStorageList = (storageKey) => {
-          const raw = localStorage.getItem(storageKey);
-          if (!raw) return;
-          const parsed = JSON.parse(raw);
-          if (!Array.isArray(parsed)) return;
-          const next = parsed.map((p) => {
-            if (!p) return p;
-            const idMatch = String(p.id || p.propertyId || '') === pIdStr;
-            return idMatch ? { ...p, ...updatedProp } : p;
-          });
-          localStorage.setItem(storageKey, JSON.stringify(next));
-        };
-
-        updateStorageList('easeland_properties');
-        updateStorageList('easeland_user_properties');
-
-        const rawEditing = sessionStorage.getItem('easeland_editing_property');
-        if (rawEditing) {
-          const parsedEdit = JSON.parse(rawEditing);
-          const editId = String(parsedEdit?.propertyId || parsedEdit?.id || '');
-          if (editId === pIdStr) {
-            sessionStorage.setItem('easeland_editing_property', JSON.stringify({
-              ...parsedEdit,
-              ...updatedProp
-            }));
-          }
-        }
-
-        window.dispatchEvent(new CustomEvent('easeland-property-updated', { detail: updatedProp }));
-      } catch {}
-    }
-
-    // Best-effort Firestore mirror update
-    try {
-      const propRef = doc(db, 'properties', pIdStr);
-      await setDoc(propRef, {
-        media: updatedProp.media || [],
-        ...(Array.isArray(updatedProp.publicApprovedMedia) ? { publicApprovedMedia: updatedProp.publicApprovedMedia } : {}),
-        ...(Array.isArray(updatedProp.photos) ? { photos: updatedProp.photos } : {}),
-        updatedAt: serverTimestamp()
-      }, { merge: true });
-    } catch {}
+    await syncUpdatedPropertyClientState(propertyId, payload.property);
 
     return {
       success: true,
       rotatedDirectLive: true,
       mediaItem: payload.mediaItem,
-      property: updatedProp
+      property: payload.property
     };
   } catch (error) {
     return { success: false, error: error?.message || 'Failed to rotate photo.' };
+  }
+}
+
+/**
+ * Save existing photo cover selection and display sequence changes directly to the live listing
+ * without requiring Admin verification / re-audit.
+ */
+export async function savePropertyPhotoPresentationDirect(
+  propertyId,
+  ownerId,
+  orderedPhotos = [],
+  primaryPhoto = null
+) {
+  try {
+    if (!propertyId) {
+      return { success: false, error: 'Property ID is required.' };
+    }
+
+    const orderedKeys = (Array.isArray(orderedPhotos) ? orderedPhotos : [])
+      .map((p) => String(p?.mediaId || p?.publicUrl || p?.url || p?.mediaUrl || '').trim())
+      .filter(Boolean);
+    const chosenPrimary = primaryPhoto || (Array.isArray(orderedPhotos) ? orderedPhotos.find((p) => p && p.isPrimary) : null);
+    const primaryKey = String(chosenPrimary?.mediaId || chosenPrimary?.publicUrl || chosenPrimary?.url || chosenPrimary?.mediaUrl || '').trim();
+
+    if (orderedKeys.length === 0 && !primaryKey) {
+      return { success: false, error: 'No photos available to update.' };
+    }
+
+    const res = await fetch('/api/properties/' + encodeURIComponent(propertyId) + '/photos/live-presentation', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ownerId: ownerId || '',
+        orderedKeys,
+        primaryKey
+      })
+    });
+
+    let payload = null;
+    try {
+      payload = await res.json();
+    } catch {
+      return { success: false, error: `Server returned invalid response (${res.status}).` };
+    }
+
+    if (!res.ok || !payload?.success || !payload?.property) {
+      return {
+        success: false,
+        error: payload?.error || `Failed to save cover photo or sequence (${res.status}).`
+      };
+    }
+
+    await syncUpdatedPropertyClientState(propertyId, payload.property);
+
+    return {
+      success: true,
+      savedDirectLive: true,
+      property: payload.property
+    };
+  } catch (error) {
+    return { success: false, error: error?.message || 'Failed to save cover photo or sequence.' };
   }
 }
 

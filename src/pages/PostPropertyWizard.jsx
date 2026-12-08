@@ -689,21 +689,23 @@ export default function PostPropertyWizard({ onComplete, onCancel, onGoToAccount
     setErrorMsg(null);
 
     try {
-      let directRotatedCount = 0;
+      let directSavedMediaChanges = false;
       if (step === 5 && flushMediaRotationsRef.current) {
         const flushRes = await flushMediaRotationsRef.current();
         if (flushRes && flushRes.ok === false) {
-          setErrorMsg(flushRes.error || 'Failed to save rotated photos.');
+          setErrorMsg(flushRes.error || 'Failed to save photo changes.');
           return;
         }
-        directRotatedCount = flushRes?.rotatedCount || 0;
+        directSavedMediaChanges = Boolean(
+          flushRes?.savedPresentation || (flushRes?.rotatedCount || 0) > 0
+        );
       }
 
-      // Direct Rotation Exception: if ONLY existing photos were rotated on a live listing
+      // Direct Exception: if ONLY cover photo, image rotation, or image sequence was updated on a live listing
       // and no other step was modified, skip staging pendingReauditData / verification draft.
-      if (directRotatedCount > 0 && formData.isAlreadyLive && !customUpdates && modifiedSteps.size === 0) {
-        setSuccessMsg('Rotated photo(s) saved live directly (no admin verification needed).');
-        setTimeout(() => setSuccessMsg(null), 4000);
+      if (directSavedMediaChanges && formData.isAlreadyLive && !customUpdates && modifiedSteps.size === 0) {
+        setSuccessMsg('Saved directly & live! Cover photo, rotations & sequence updated without admin verification.');
+        setTimeout(() => setSuccessMsg(null), 4500);
         return;
       }
 
@@ -2004,10 +2006,20 @@ export default function PostPropertyWizard({ onComplete, onCancel, onGoToAccount
                   type="button"
                   onClick={() => handleSaveDraft(step)}
                   disabled={savingDraft}
-                  className="px-4 py-2.5 bg-gray-100 hover:bg-gray-200 text-slate-800 font-bold text-xs rounded-xl flex items-center gap-1.5 transition-colors border border-gray-200"
+                  className={`px-4 py-2.5 font-bold text-xs rounded-xl flex items-center gap-1.5 transition-colors border ${
+                    step === 5 && formData.isAlreadyLive
+                      ? 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-600 shadow-sm font-extrabold'
+                      : 'bg-gray-100 hover:bg-gray-200 text-slate-800 border-gray-200'
+                  }`}
                 >
-                  <Save className="w-4 h-4 text-brand-navy" />
-                  <span>{savingDraft ? 'Saving...' : 'Save Draft'}</span>
+                  <Save className={`w-4 h-4 ${step === 5 && formData.isAlreadyLive ? 'text-white' : 'text-brand-navy'}`} />
+                  <span>
+                    {savingDraft
+                      ? 'Saving...'
+                      : step === 5 && formData.isAlreadyLive
+                      ? 'Save Photos Live'
+                      : 'Save Draft'}
+                  </span>
                 </button>
 
                 <button
@@ -2043,11 +2055,21 @@ export default function PostPropertyWizard({ onComplete, onCancel, onGoToAccount
                 type="button"
                 onClick={() => handleSaveDraft(step)}
                 disabled={savingDraft}
-                className="px-3 py-2.5 bg-gray-100 hover:bg-gray-200 active:bg-gray-300 text-slate-800 font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 transition-colors border border-gray-200 shrink-0"
-                title="Save Draft"
+                className={`px-3 py-2.5 font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 transition-colors border shrink-0 ${
+                  step === 5 && formData.isAlreadyLive
+                    ? 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-600 font-extrabold'
+                    : 'bg-gray-100 hover:bg-gray-200 active:bg-gray-300 text-slate-800 border-gray-200'
+                }`}
+                title={step === 5 && formData.isAlreadyLive ? 'Save Photos Live' : 'Save Draft'}
               >
-                <Save className="w-4 h-4 text-brand-navy" />
-                <span>{savingDraft ? 'Saving...' : 'Save'}</span>
+                <Save className={`w-4 h-4 ${step === 5 && formData.isAlreadyLive ? 'text-white' : 'text-brand-navy'}`} />
+                <span>
+                  {savingDraft
+                    ? 'Saving...'
+                    : step === 5 && formData.isAlreadyLive
+                    ? 'Save Live'
+                    : 'Save'}
+                </span>
               </button>
 
               <button
