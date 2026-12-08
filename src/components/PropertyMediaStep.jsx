@@ -16,7 +16,10 @@ import {
   ExternalLink,
   Youtube,
   GripVertical,
-  Move
+  Move,
+  RotateCcw,
+  RotateCw,
+  X
 } from 'lucide-react';
 import { MediaType } from '../firebase/schema.js';
 import {
@@ -26,6 +29,11 @@ import {
   updatePropertyMediaOrder,
   addPropertyVideoLink
 } from '../firebase/mediaService.js';
+import {
+  normalizeRotationDegrees,
+  rotateImageFile,
+  stepRotationDegrees
+} from '../utils/imageRotation.js';
 
 export default function PropertyMediaStep({ propertyId, ownerId, mediaList = [], onUpdateMedia }) {
   const [internalMedia, setInternalMedia] = useState(mediaList || []);
@@ -37,6 +45,13 @@ export default function PropertyMediaStep({ propertyId, ownerId, mediaList = [],
 
   const [errorMsg, setErrorMsg] = useState(null);
   const [successMsg, setSuccessMsg] = useState(null);
+  const [pendingPhotos, setPendingPhotos] = useState([]);
+  const [rotatingPhotoId, setRotatingPhotoId] = useState(null);
+  const pendingPhotosRef = React.useRef([]);
+
+  useEffect(() => {
+    pendingPhotosRef.current = pendingPhotos;
+  }, [pendingPhotos]);
 
   // Drag & Drop State
   const [draggedPhotoIndex, setDraggedPhotoIndex] = useState(null);
@@ -51,32 +66,80 @@ export default function PropertyMediaStep({ propertyId, ownerId, mediaList = [],
     }
   }, [mediaList]);
 
+  useEffect(() => {
+    return () => {
+      pendingPhotosRef.current.forEach((item) => {
+        if (item?.previewUrl) URL.revokeObjectURL(item.previewUrl);
+      });
+    };
+  }, []);
+
   // Filter photos and videos from internal state
   const photos = internalMedia.filter(item => item && item.type === MediaType.PHOTO);
   const videos = internalMedia.filter(
     item => item && (item.type === MediaType.WALKTHROUGH_VIDEO || item.type === MediaType.DRONE_VIDEO)
   );
 
-  // Photo Upload Handler
-  const handlePhotoUpload = async (e) => {
+  // Open Pre-Upload Review & Rotate Modal when files are selected
+  const handlePhotoUpload = (e) => {
     const files = Array.from(e.target.files || []);
+    e.target.value = '';
     if (files.length === 0) return;
     if (!propertyId) {
       setErrorMsg('Please complete step 1 (Basic Details) before uploading property media.');
       return;
     }
 
+    setErrorMsg(null);
+    const queued = files.map((file, idx) => ({
+      id: `pending-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 7)}`,
+      file,
+      previewUrl: URL.createObjectURL(file),
+      rotation: 0
+    }));
+    setPendingPhotos(queued);
+  };
+
+  const handleRotatePendingPhoto = (pendingId, deltaDeg) => {
+    setPendingPhotos((prev) =>
+      prev.map((item) =>
+        item.id === pendingId
+          ? { ...item, rotation: stepRotationDegrees(item.rotation, deltaDeg) }
+          : item
+      )
+    );
+  };
+
+  const handleRemovePendingPhoto = (pendingId) => {
+    setPendingPhotos((prev) => {
+      const target = prev.find((item) => item.id === pendingId);
+      if (target?.previewUrl) URL.revokeObjectURL(target.previewUrl);
+      return prev.filter((item) => item.id !== pendingId);
+    });
+  };
+
+  const handleCancelPendingPhotos = () => {
+    pendingPhotos.forEach((item) => {
+      if (item?.previewUrl) URL.revokeObjectURL(item.previewUrl);
+    });
+    setPendingPhotos([]);
+  };
+
+  const handleConfirmPendingPhotosUpload = async () => {
+    if (pendingPhotos.length === 0 || uploading) return;
+    const queueSnapshot = [...pendingPhotos];
     setUploading(true);
     setErrorMsg(null);
     setUploadProgress(0);
 
     try {
       const newlyAdded = [];
-      for (let i = 0; i < files.length; i++) {
-        const file = files[i];
+      for (let i = 0; i < queueSnapshot.length; i++) {
+        const item = queueSnapshot[i];
         const isFirstPhoto = photos.length === 0 && i === 0;
+        const readyFile = await rotateImageFile(item.file, item.rotation, item.file.name);
 
-        const result = await uploadPropertyMediaFile(propertyId, ownerId, file, {
+        const result = await uploadPropertyMediaFile(propertyId, ownerId, readyFile, {
           mediaType: MediaType.PHOTO,
           isPrimary: isFirstPhoto,
           onProgress: (pct) => setUploadProgress(pct)
@@ -85,7 +148,7 @@ export default function PropertyMediaStep({ propertyId, ownerId, mediaList = [],
         if (result.success && result.mediaItem) {
           newlyAdded.push(result.mediaItem);
         } else if (!result.success) {
-          setErrorMsg(`Failed to upload ${file.name}: ${result.error || 'Upload error'}`);
+          setErrorMsg(`Failed to upload ${item.file.name}: ${result.error || 'Upload error'}`);
           return;
         }
       }
@@ -95,11 +158,54 @@ export default function PropertyMediaStep({ propertyId, ownerId, mediaList = [],
       setSuccessMsg('Photo(s) uploaded successfully.');
       setTimeout(() => setSuccessMsg(null), 3000);
       if (onUpdateMedia) onUpdateMedia(nextMedia);
+      handleCancelPendingPhotos();
     } catch (err) {
       setErrorMsg(`Upload failed: ${err.message || 'Network error'}`);
     } finally {
       setUploading(false);
       setUploadProgress(0);
+    }
+  };
+
+  // Rotate an already-uploaded photo in-place (+90 deg) and re-persist upright image bytes
+  const handleRotateExistingPhoto = async (photo) => {
+    const sourceUrl = photo?.publicUrl || photo?.url;
+    if (!propertyId || !photo?.mediaId || !sourceUrl || rotatingPhotoId || uploading) return;
+    setRotatingPhotoId(photo.mediaId);
+    setErrorMsg(null);
+
+    try {
+      const res = await fetch(sourceUrl);
+      if (!res.ok) throw new Error('Could not load photo for rotation.');
+      const blob = await res.blob();
+      const rotatedFile = await rotateImageFile(blob, 90, photo.fileName || 'property-photo.jpg');
+
+      const uploadRes = await uploadPropertyMediaFile(propertyId, ownerId, rotatedFile, {
+        mediaType: MediaType.PHOTO,
+        isPrimary: Boolean(photo.isPrimary)
+      });
+
+      if (!uploadRes.success || !uploadRes.mediaItem) {
+        throw new Error(uploadRes.error || 'Failed to save rotated photo.');
+      }
+
+      const nextMedia = internalMedia.map((m) =>
+        m && m.mediaId === photo.mediaId
+          ? { ...uploadRes.mediaItem, isPrimary: Boolean(photo.isPrimary) }
+          : m
+      );
+      setInternalMedia(nextMedia);
+      if (onUpdateMedia) onUpdateMedia(nextMedia);
+
+      await removePropertyMediaFile(propertyId, ownerId, photo.mediaId);
+      await updatePropertyMediaOrder(propertyId, ownerId, nextMedia);
+
+      setSuccessMsg('Photo rotated and saved cleanly.');
+      setTimeout(() => setSuccessMsg(null), 3000);
+    } catch (err) {
+      setErrorMsg(err?.message || 'Unable to rotate photo.');
+    } finally {
+      setRotatingPhotoId(null);
     }
   };
 
@@ -425,11 +531,11 @@ export default function PropertyMediaStep({ propertyId, ownerId, mediaList = [],
                     }`}
                   >
                     {/* Top Drag Handle & Cover Badge Overlay */}
-                    <div className="relative aspect-video bg-gray-100 overflow-hidden group/img">
+                    <div className="relative aspect-video bg-slate-900 overflow-hidden group/img flex items-center justify-center">
                       <img
                         src={photo.publicUrl || photo.url}
                         alt={photo.fileName || `Photo #${idx + 1}`}
-                        className="w-full h-full object-cover group-hover/img:scale-105 transition-transform duration-300 pointer-events-none"
+                        className="w-full h-full object-contain group-hover/img:scale-105 transition-transform duration-300 pointer-events-none"
                       />
 
                       {/* Drag Handle Icon */}
@@ -476,8 +582,19 @@ export default function PropertyMediaStep({ propertyId, ownerId, mediaList = [],
                         </button>
                       )}
 
-                      {/* Reposition Arrows & Delete */}
+                      {/* Reposition Arrows, Rotate & Delete */}
                       <div className="flex items-center gap-0.5 ml-auto">
+                        <button
+                          type="button"
+                          disabled={rotatingPhotoId === photo.mediaId || uploading}
+                          onClick={() => handleRotateExistingPhoto(photo)}
+                          title="Rotate Photo 90°"
+                          aria-label={`Rotate Photo #${idx + 1} 90 degrees`}
+                          className="p-1 text-slate-700 hover:text-amber-700 disabled:opacity-40 rounded hover:bg-amber-50 cursor-pointer"
+                        >
+                          <RotateCw className={`w-3.5 h-3.5 ${rotatingPhotoId === photo.mediaId ? 'animate-spin text-amber-600' : ''}`} />
+                        </button>
+
                         <button
                           type="button"
                           disabled={idx === 0}
@@ -722,6 +839,125 @@ export default function PropertyMediaStep({ propertyId, ownerId, mediaList = [],
           </div>
         )}
       </div>
+
+      {/* PRE-UPLOAD REVIEW & ROTATE PHOTOS MODAL */}
+      {pendingPhotos.length > 0 && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Review and rotate photos before upload"
+        >
+          <div className="bg-white w-full max-w-3xl max-h-[90vh] rounded-2xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden">
+            <div className="bg-brand-charcoal px-5 py-4 text-white flex items-center justify-between">
+              <div>
+                <h4 className="text-base font-extrabold text-white flex items-center gap-2">
+                  <RotateCw className="w-4 h-4 text-amber-400" />
+                  <span>Review &amp; Rotate Photos Before Upload</span>
+                </h4>
+                <p className="text-[11px] text-slate-300 mt-0.5">
+                  Verify layout maps and photos are upright before saving. Rotate any sideways photo cleanly.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={uploading}
+                onClick={handleCancelPendingPhotos}
+                aria-label="Cancel upload"
+                className="p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-white/10 disabled:opacity-40 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-4 sm:p-5 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-4 bg-slate-50">
+              {pendingPhotos.map((item, idx) => {
+                const normDeg = normalizeRotationDegrees(item.rotation);
+                const isQuarter = normDeg === 90 || normDeg === 270;
+                return (
+                  <div key={item.id} className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden flex flex-col">
+                    <div className="relative h-52 bg-slate-900 flex items-center justify-center overflow-hidden p-2">
+                      <img
+                        src={item.previewUrl}
+                        alt={item.file?.name || `Selected Photo ${idx + 1}`}
+                        style={{
+                          transform: `rotate(${item.rotation}deg)`,
+                          transition: 'transform 0.2s ease-out',
+                          maxWidth: isQuarter ? '185px' : '100%',
+                          maxHeight: isQuarter ? '240px' : '100%'
+                        }}
+                        className="w-full h-full object-contain pointer-events-none"
+                      />
+                      {normDeg !== 0 && (
+                        <span className="absolute top-2 left-2 bg-amber-400 text-slate-950 text-[10px] font-black px-2 py-0.5 rounded shadow">
+                          Rotated {normDeg} deg
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        disabled={uploading}
+                        onClick={() => handleRemovePendingPhoto(item.id)}
+                        title="Remove from upload"
+                        className="absolute top-2 right-2 bg-red-600/90 hover:bg-red-700 text-white p-1.5 rounded-lg shadow cursor-pointer disabled:opacity-40"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+
+                    <div className="p-2.5 flex items-center justify-between gap-2 border-t border-slate-100">
+                      <span className="text-[11px] font-bold text-slate-700 truncate max-w-[140px]">
+                        {item.file?.name || `Photo #${idx + 1}`}
+                      </span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          disabled={uploading}
+                          onClick={() => handleRotatePendingPhoto(item.id, -90)}
+                          className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-[11px] font-extrabold flex items-center gap-1 cursor-pointer disabled:opacity-40"
+                          title="Rotate Left 90°"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5 text-amber-600" />
+                          <span>Left</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={uploading}
+                          onClick={() => handleRotatePendingPhoto(item.id, 90)}
+                          className="px-2.5 py-1.5 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-950 text-[11px] font-extrabold flex items-center gap-1 cursor-pointer disabled:opacity-40"
+                          title="Rotate Right 90°"
+                        >
+                          <RotateCw className="w-3.5 h-3.5 text-amber-700" />
+                          <span>Right</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="px-5 py-3.5 bg-white border-t border-slate-200 flex items-center justify-between gap-3">
+              <button
+                type="button"
+                disabled={uploading}
+                onClick={handleCancelPendingPhotos}
+                className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold cursor-pointer disabled:opacity-40"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={uploading || pendingPhotos.length === 0}
+                onClick={handleConfirmPendingPhotosUpload}
+                className="px-5 py-2.5 rounded-xl bg-brand-charcoal hover:bg-black text-brand-yellow text-xs font-extrabold shadow-md flex items-center gap-2 cursor-pointer disabled:opacity-60"
+              >
+                <Upload className="w-4 h-4" />
+                <span>{uploading ? `Uploading (${uploadProgress}%)...` : `Confirm & Upload (${pendingPhotos.length})`}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

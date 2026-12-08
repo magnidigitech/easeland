@@ -7198,7 +7198,7 @@ export default function AdminPortal({ onNavigate }) {
                                           <img
                                             src={imgUrl}
                                             alt={'User property photo ' + (idx + 1)}
-                                            className="w-full h-full object-cover group-hover:scale-105 transition-transform cursor-pointer"
+                                            className="w-full h-full object-contain bg-slate-900/5 group-hover:scale-105 transition-transform cursor-pointer"
                                             onClick={() => setEnlargedMediaUrl(imgUrl)}
                                             onError={(e) => {
                                               if (e.currentTarget && e.currentTarget.parentElement) {

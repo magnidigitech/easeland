@@ -346,7 +346,7 @@ export default function PropertyDetailsView({ property, onBack, isWishlisted, on
                     e.target.onerror = null;
                     e.target.src = getCategoryFallbackImage(property);
                   }}
-                  className="w-full h-full object-cover"
+                  className="w-full h-full object-contain bg-slate-900"
                 />
               </button>
             ))}

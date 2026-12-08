@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
-import { ZoomIn, ZoomOut, RotateCcw, X, ChevronLeft, ChevronRight, Maximize2, ShieldCheck, Plane, Video } from 'lucide-react';
+import { ZoomIn, ZoomOut, RotateCcw, RotateCw, X, ChevronLeft, ChevronRight, Maximize2, ShieldCheck, Plane, Video } from 'lucide-react';
 import { getVideoThumbnailUrl } from '../utils/categoryUtils.js';
+import { getRotatedViewerConstraints, normalizeRotationDegrees, stepRotationDegrees } from '../utils/imageRotation.js';
 
 /**
  * PropertyMediaZoomViewer
@@ -18,9 +19,10 @@ export default function PropertyMediaZoomViewer({
   defaultFallback = '/easeland_hero_bg.jpg',
   className = ''
 }) {
-  // In-place inline canvas zoom state
+  // In-place inline canvas zoom & rotation state
   const [inlineScale, setInlineScale] = useState(1);
   const [inlinePosition, setInlinePosition] = useState({ x: 0, y: 0 });
+  const [inlineRotation, setInlineRotation] = useState(0);
   const [isInteracting, setIsInteracting] = useState(false);
   const [videoLoadError, setVideoLoadError] = useState(false);
 
@@ -28,26 +30,31 @@ export default function PropertyMediaZoomViewer({
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [modalScale, setModalScale] = useState(1);
   const [modalPosition, setModalPosition] = useState({ x: 0, y: 0 });
+  const [modalRotation, setModalRotation] = useState(0);
 
   const inlineCanvasRef = useRef(null);
   const touchStartRef = useRef({ dist: 0, startScale: 1, lastTap: 0, startPos: { x: 0, y: 0 }, panStart: { x: 0, y: 0 } });
   const modalTouchRef = useRef({ dist: 0, startScale: 1, lastTap: 0, startPos: { x: 0, y: 0 }, panStart: { x: 0, y: 0 } });
 
-  // Reset inline zoom & error state when the active media changes
+  // Reset inline zoom, rotation & error state when the active media changes
   useEffect(() => {
     setInlineScale(1);
     setInlinePosition({ x: 0, y: 0 });
+    setInlineRotation(0);
     setVideoLoadError(false);
   }, [activeMediaIndex, activeMedia]);
 
-  // Reset modal zoom when opening or switching photo
+  // Reset modal zoom & rotation when opening or switching photo
   const resetModalZoom = useCallback(() => {
     setModalScale(1);
     setModalPosition({ x: 0, y: 0 });
+    setModalRotation(0);
   }, []);
 
   const openModal = () => {
-    resetModalZoom();
+    setModalScale(1);
+    setModalPosition({ x: 0, y: 0 });
+    setModalRotation(inlineRotation);
     setIsModalOpen(true);
   };
 
@@ -76,6 +83,9 @@ export default function PropertyMediaZoomViewer({
       }
       if (e.key === '-') {
         setModalScale((s) => Math.max(s - 0.5, 1));
+      }
+      if (e.key === 'r' || e.key === 'R') {
+        setModalRotation((deg) => stepRotationDegrees(deg, 90));
       }
     };
     window.addEventListener('keydown', handleKeyDown);
@@ -199,6 +209,10 @@ export default function PropertyMediaZoomViewer({
   const mediaUrl = (typeof activeMedia === 'string' ? activeMedia : (activeMedia?.url || activeMedia?.publicUrl)) || defaultFallback;
   const mediaKey = activeMedia?.embedUrl || mediaUrl || String(activeMediaIndex);
   const caption = (typeof activeMedia === 'object' && activeMedia?.caption) ? activeMedia.caption : propertyTitle;
+  const inlineConstraints = getRotatedViewerConstraints(inlineRotation, { isFullscreen: false });
+  const modalConstraints = getRotatedViewerConstraints(modalRotation, { isFullscreen: true });
+  const isInlineRotated = normalizeRotationDegrees(inlineRotation) !== 0;
+  const isModalRotated = normalizeRotationDegrees(modalRotation) !== 0;
 
   return (
     <div className={'property-zoom-container relative ' + className}>
@@ -263,11 +277,13 @@ export default function PropertyMediaZoomViewer({
                 e.target.src = defaultFallback;
               }}
               style={{
-                transform: 'translate(' + inlinePosition.x + 'px, ' + inlinePosition.y + 'px) scale(' + inlineScale + ')',
+                transform: 'translate(' + inlinePosition.x + 'px, ' + inlinePosition.y + 'px) rotate(' + inlineRotation + 'deg) scale(' + inlineScale + ')',
                 transition: isInteracting ? 'none' : 'transform 0.25s ease-out',
-                touchAction: 'none'
+                touchAction: 'none',
+                maxWidth: inlineConstraints.maxWidth,
+                maxHeight: inlineConstraints.maxHeight
               }}
-              className="w-full h-full object-cover pointer-events-none"
+              className="w-full h-full object-contain pointer-events-none"
             />
           </div>
         )}
@@ -288,24 +304,39 @@ export default function PropertyMediaZoomViewer({
           )}
         </div>
 
-        {/* TOP RIGHT INSPECT / FULLSCREEN ZOOM BUTTON */}
+        {/* TOP RIGHT INSPECT / ROTATE / FULLSCREEN ZOOM BUTTONS */}
         {!isVideo && (
           <div className="absolute top-4 right-4 z-10 flex items-center gap-2">
-            {inlineScale > 1 && (
+            {(inlineScale > 1 || isInlineRotated) && (
               <button
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
                   setInlineScale(1);
                   setInlinePosition({ x: 0, y: 0 });
+                  setInlineRotation(0);
                 }}
                 className="bg-brand-charcoal/85 hover:bg-brand-charcoal text-white text-xs font-bold px-2.5 py-1.5 rounded-lg backdrop-blur-md border border-white/20 shadow flex items-center gap-1.5 transition-all cursor-pointer"
-                title="Reset zoom"
+                title="Reset zoom & rotation"
               >
                 <RotateCcw className="w-3.5 h-3.5 text-amber-400" />
-                <span>Reset 1x</span>
+                <span>Reset</span>
               </button>
             )}
+
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setInlineRotation((deg) => stepRotationDegrees(deg, 90));
+              }}
+              className="bg-brand-charcoal/85 hover:bg-slate-900 text-amber-400 hover:text-white px-2.5 py-1.5 rounded-lg backdrop-blur-md border border-amber-400/40 shadow-lg flex items-center gap-1.5 text-xs font-extrabold transition-all cursor-pointer"
+              title="Rotate photo 90 degrees"
+              aria-label="Rotate photo 90 degrees"
+            >
+              <RotateCw className="w-3.5 h-3.5 text-amber-400" />
+              <span className="hidden sm:inline">Rotate</span>
+            </button>
 
             <button
               type="button"
@@ -355,7 +386,29 @@ export default function PropertyMediaZoomViewer({
             </div>
 
             {/* ACTION BUTTONS */}
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5 sm:gap-2">
+              <button
+                type="button"
+                onClick={() => setModalRotation((deg) => stepRotationDegrees(deg, -90))}
+                className="bg-white/10 hover:bg-white/20 text-white p-2 sm:px-3 sm:py-2 rounded-xl text-xs font-extrabold flex items-center gap-1.5 transition-all cursor-pointer"
+                title="Rotate Left 90°"
+                aria-label="Rotate Left 90 degrees"
+              >
+                <RotateCcw className="w-4 h-4 text-amber-400" />
+                <span className="hidden md:inline">Rotate Left</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setModalRotation((deg) => stepRotationDegrees(deg, 90))}
+                className="bg-white/10 hover:bg-white/20 text-white p-2 sm:px-3 sm:py-2 rounded-xl text-xs font-extrabold flex items-center gap-1.5 transition-all cursor-pointer"
+                title="Rotate Right 90° (R)"
+                aria-label="Rotate Right 90 degrees"
+              >
+                <RotateCw className="w-4 h-4 text-amber-400" />
+                <span className="hidden sm:inline">Rotate</span>
+              </button>
+
               <button
                 type="button"
                 onClick={() => setModalScale((s) => Math.min(s + 0.5, 4.5))}
@@ -382,15 +435,15 @@ export default function PropertyMediaZoomViewer({
                 <span className="hidden sm:inline">Zoom Out</span>
               </button>
 
-              {modalScale > 1 && (
+              {(modalScale > 1 || isModalRotated) && (
                 <button
                   type="button"
                   onClick={resetModalZoom}
                   className="bg-amber-400 hover:bg-amber-300 text-slate-950 p-2 sm:px-3 sm:py-2 rounded-xl text-xs font-extrabold flex items-center gap-1.5 transition-all cursor-pointer shadow-md"
-                  title="Reset Zoom to 1x"
+                  title="Reset Zoom & Rotation"
                 >
                   <RotateCcw className="w-4 h-4" />
-                  <span className="hidden sm:inline">Reset 1x</span>
+                  <span className="hidden sm:inline">Reset</span>
                 </button>
               )}
 
@@ -422,10 +475,10 @@ export default function PropertyMediaZoomViewer({
                 e.target.src = defaultFallback;
               }}
               style={{
-                transform: 'translate(' + modalPosition.x + 'px, ' + modalPosition.y + 'px) scale(' + modalScale + ')',
-                transition: 'transform 0.15s ease-out',
-                maxWidth: '92vw',
-                maxHeight: '78vh'
+                transform: 'translate(' + modalPosition.x + 'px, ' + modalPosition.y + 'px) rotate(' + modalRotation + 'deg) scale(' + modalScale + ')',
+                transition: 'transform 0.2s ease-out',
+                maxWidth: modalConstraints.maxWidth,
+                maxHeight: modalConstraints.maxHeight
               }}
               className="object-contain rounded-xl shadow-2xl pointer-events-none select-none"
             />
@@ -467,7 +520,7 @@ export default function PropertyMediaZoomViewer({
           {/* MODAL BOTTOM BAR WITH THUMBNAILS & HINT */}
           <div className="p-3 sm:p-5 z-20 bg-gradient-to-t from-slate-950/90 to-transparent flex flex-col items-center gap-2">
             <div className="text-gray-400 text-[11px] font-semibold">
-              {'Pinch to zoom • Double-tap to toggle zoom • Drag to pan • Zoom ' + modalScale.toFixed(1) + 'x'}
+              {'Pinch to zoom • Double-tap to toggle zoom • Drag to pan • Zoom ' + modalScale.toFixed(1) + 'x' + (isModalRotated ? ' • Rotated ' + String(normalizeRotationDegrees(modalRotation)) + ' deg' : '')}
             </div>
 
             {mediaList.length > 1 && (
@@ -500,7 +553,7 @@ export default function PropertyMediaZoomViewer({
                             e.target.onerror = null;
                             e.target.src = defaultFallback;
                           }}
-                          className="w-full h-full object-cover"
+                          className="w-full h-full object-contain bg-slate-900"
                         />
                       )}
                     </button>

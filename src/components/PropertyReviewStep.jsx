@@ -607,7 +607,7 @@ export default function PropertyReviewStep({
                     <img
                       src={thumbUrl}
                       alt={item.fileName || `Media ${idx + 1}`}
-                      className="w-full h-full object-cover"
+                      className="w-full h-full object-contain"
                       onError={(e) => {
                         // If image fails, fallback to video element or hidden
                         e.currentTarget.style.display = 'none';

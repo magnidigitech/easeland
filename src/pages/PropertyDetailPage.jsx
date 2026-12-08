@@ -1142,7 +1142,7 @@ export default function PropertyDetailPage({ propertyId: propIdFromProps, onNavi
                         e.target.onerror = null;
                         e.target.src = defaultCategoryFallback;
                       }}
-                      className="w-full h-full object-cover"
+                      className="w-full h-full object-contain bg-slate-900"
                     />
                   )}
                 </button>
