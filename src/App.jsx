@@ -35,7 +35,7 @@ import { parseRouteFromUrl } from './utils/routeUtils.js';
 import { isPropertyInDeletedLedger } from './utils/authoritativePropertySync.js';
 import { formatEaselandFooterPhoneDisplay, getEaselandTelHref, getEaselandWhatsAppHref } from './utils/easelandContact.js';
 import { buildGeneralContactWhatsAppUrl, formatInquiryTimestamp } from './utils/generalContactMessage.js';
-import { ShieldCheck, Search, Building2, MapPin, Heart, ChevronRight, Send, CheckCircle2, ChevronDown, ChevronUp, AlertTriangle, X, Settings, User, Sparkles, PlusCircle, Facebook, Instagram, MessageCircle, Copy, Check, Phone } from 'lucide-react';
+import { ShieldCheck, Search, Building2, MapPin, Heart, ChevronRight, Send, CheckCircle2, ChevronDown, ChevronUp, AlertTriangle, X, Settings, User, Sparkles, PlusCircle, Facebook, Instagram, MessageCircle, Copy, Check, Phone, Mail } from 'lucide-react';
 import { DEFAULT_SHOWCASE_PROPERTIES } from './services/showcaseProperties.js';
 import AnimatedPromotionBanner from './components/AnimatedPromotionBanner.jsx';
 import RegionalHubsSection from './components/RegionalHubsSection.jsx';
@@ -1857,29 +1857,46 @@ export default function App() {
 
             <div>
               <h4 className="font-extrabold text-brand-yellow uppercase tracking-wider mb-3">Legal & Support</h4>
-              <ul className="space-y-2 text-gray-400 text-xs">
-                <li><button onClick={() => changeActivePage('privacy-policy')} className="hover:text-white font-bold text-brand-yellow underline">Privacy Policy</button></li>
+              <ul className="space-y-2.5 text-gray-300 text-xs">
                 <li>
-                  <span>Phone: </span>
+                  <button
+                    onClick={() => changeActivePage('privacy-policy')}
+                    className="inline-flex items-center gap-1.5 hover:text-white font-bold text-brand-yellow underline cursor-pointer"
+                  >
+                    <ShieldCheck className="w-3.5 h-3.5 text-brand-yellow shrink-0" />
+                    <span>Privacy Policy</span>
+                  </button>
+                </li>
+                <li className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
                   <a
                     href={getEaselandTelHref(siteConfig?.footer?.supportPhone)}
-                    className="hover:text-white font-semibold underline"
+                    className="inline-flex items-center gap-1.5 hover:text-white font-semibold transition-colors"
                     aria-label="Call EaseLand Support"
                   >
-                    <span>{formatEaselandFooterPhoneDisplay(siteConfig?.footer?.supportPhone)}</span>
+                    <Phone className="w-3.5 h-3.5 text-brand-yellow shrink-0" />
+                    <span className="underline">{formatEaselandFooterPhoneDisplay(siteConfig?.footer?.supportPhone)}</span>
                   </a>
-                  {' · '}
                   <a
                     href={getEaselandWhatsAppHref('Hello EaseLand Team, I need assistance on EaseLand.', siteConfig?.footer?.supportPhone)}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="hover:text-emerald-300 font-semibold underline"
+                    className="inline-flex items-center gap-1.5 hover:text-emerald-300 font-semibold transition-colors"
                     aria-label="WhatsApp EaseLand Support"
                   >
-                    <span>WhatsApp</span>
+                    <MessageCircle className="w-3.5 h-3.5 text-[#25D366] shrink-0" />
+                    <span className="underline">WhatsApp</span>
                   </a>
                 </li>
-                <li><span>Email: {siteConfig?.footer?.supportEmail}</span></li>
+                <li>
+                  <a
+                    href={`mailto:${siteConfig?.footer?.supportEmail || 'support@easeland.in'}`}
+                    className="inline-flex items-center gap-1.5 hover:text-white font-semibold transition-colors"
+                    aria-label="Email EaseLand Support"
+                  >
+                    <Mail className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                    <span className="underline">{siteConfig?.footer?.supportEmail || 'support@easeland.in'}</span>
+                  </a>
+                </li>
               </ul>
             </div>
           </div>

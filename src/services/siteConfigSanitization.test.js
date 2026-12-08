@@ -152,6 +152,9 @@ describe('EaseLand Site Config Sanitization & Zero-Claims Scrubbing Suite', () =
     const appSource = fs.readFileSync(path.join(rootDir, 'src/App.jsx'), 'utf8');
     assert.ok(appSource.includes('formatEaselandFooterPhoneDisplay(siteConfig?.footer?.supportPhone)'));
     assert.ok(appSource.includes('getEaselandTelHref(siteConfig?.footer?.supportPhone)'));
+    assert.ok(appSource.includes('<Phone className="w-3.5 h-3.5 text-brand-yellow shrink-0" />'));
+    assert.ok(appSource.includes('<MessageCircle className="w-3.5 h-3.5 text-[#25D366] shrink-0" />'));
+    assert.ok(appSource.includes('<Mail className="w-3.5 h-3.5 text-sky-400 shrink-0" />'));
   });
 
   it('removes officeAddress completely from footer UI and default CMS config', () => {
