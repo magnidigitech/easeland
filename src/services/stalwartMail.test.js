@@ -67,6 +67,8 @@ describe('Stalwart JMAP Mail Service', () => {
     assert.ok(emailCreate.bodyValues.bHtml.value.includes('user-select:all'));
     assert.ok(emailCreate.bodyValues.bHtml.value.includes('https://easeland.in/easeland_logo.png'));
     assert.ok(emailCreate.bodyValues.bHtml.value.includes('#071026'));
+    assert.ok(emailCreate.bodyValues.bHtml.value.includes('<body style="margin:0;padding:0;background-color:#ffffff;'));
+    assert.ok(!emailCreate.bodyValues.bHtml.value.includes('padding:28px 16px'));
   });
 
   it('detects JMAP notCreated and method errors cleanly', () => {
