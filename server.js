@@ -742,6 +742,17 @@ function saveLocalProperty(p, existingOverride = null) {
       finalIsVerified = Boolean(existing.isPlatformVerified);
     }
 
+    const isEditsRejectedAction = isAdminAction && String(p.reAuditStatus || '').toUpperCase() === 'EDITS_REJECTED';
+    const promotedMedia = (isAdminAction && finalStatus === 'LIVE' && !isEditsRejectedAction)
+      ? cleanMedia.map(m => (m && typeof m === 'object' ? { ...m, verificationStatus: 'APPROVED' } : m))
+      : cleanMedia;
+
+    const approvedBaselinePublic = (isAdminAction && finalStatus === 'LIVE' && !isEditsRejectedAction)
+      ? promotedMedia
+      : (Array.isArray(p.publicApprovedMedia)
+        ? p.publicApprovedMedia
+        : (Array.isArray(existing.publicApprovedMedia) ? existing.publicApprovedMedia : undefined));
+
     updated = {
       ...existing,
       ...p,
@@ -766,12 +777,16 @@ function saveLocalProperty(p, existingOverride = null) {
         ? null
         : (p.pendingReauditData ?? existing.pendingReauditData ?? null),
       reAuditStatus: (isAdminAction || finalStatus !== 'LIVE')
-        ? (String(p.reAuditStatus || '').toUpperCase() === 'EDITS_REJECTED' ? 'EDITS_REJECTED' : null)
+        ? (isEditsRejectedAction ? 'EDITS_REJECTED' : null)
         : (p.reAuditStatus ?? existing.reAuditStatus ?? null),
+      reAuditRequestedAt: (isAdminAction || finalStatus !== 'LIVE')
+        ? null
+        : (p.reAuditRequestedAt ?? existing.reAuditRequestedAt ?? null),
       location: p.location || existing.location || null,
       boundary: p.boundary || p.ownerSubmittedBoundary || existing.boundary || existing.ownerSubmittedBoundary || null,
       ownerSubmittedBoundary: p.ownerSubmittedBoundary || p.boundary || existing.ownerSubmittedBoundary || existing.boundary || null,
-      media: cleanMedia,
+      media: promotedMedia,
+      ...(approvedBaselinePublic !== undefined ? { publicApprovedMedia: approvedBaselinePublic } : {}),
       photos: finalPhotos,
       documents: cleanDocs,
       videoUrl: p.videoUrl || existing.videoUrl || null,
@@ -791,12 +806,14 @@ function saveLocalProperty(p, existingOverride = null) {
     }
   }
 
-  // Strip transient request-intent flags so they never persist into raw_data and hijack future owner edits
+  // Strip transient request-intent flags so they never persist into raw_data and hijack future owner or admin actions
   delete updated.isExplicitVerificationSubmit;
   delete updated.isAdminAction;
   delete updated.isAdminApproval;
   delete updated.isAdmin;
   delete updated.adminVerified;
+  delete updated.isOwnerDraftEdit;
+  delete updated.isOwnerSubmission;
 
   localPropsMap.set(pId, updated);
 

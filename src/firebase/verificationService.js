@@ -233,16 +233,28 @@ export async function startPropertyReview(propertyId, adminUid, adminName = 'Eas
 /**
  * Admin Action: Approve Property Verification & Transition to LIVE
  */
-export async function approvePropertyVerification(propertyId, adminUid, adminName = 'EaseLand Auditor', notes = '') {
+export async function approvePropertyVerification(propertyId, adminUid, adminName = 'EaseLand Auditor', notes = '', options = {}) {
   try {
     if (!propertyId || !adminUid) return { success: false, error: 'Property ID and Admin UID are required.' };
-    
-    let propData = {};
-    try {
-      const propRef = doc(db, 'properties', propertyId);
-      const snap = await getDoc(propRef);
-      if (snap.exists()) propData = snap.data();
-    } catch (e) {}
+    const { skipPostgresSync = false, authoritativeProperty = null } = options || {};
+
+    let propData = authoritativeProperty && typeof authoritativeProperty === 'object' ? { ...authoritativeProperty } : {};
+    if (Object.keys(propData).length === 0 && typeof window !== 'undefined') {
+      try {
+        const pgRes = await fetch('/api/properties/' + encodeURIComponent(propertyId));
+        if (pgRes.ok) {
+          const pgJson = await pgRes.json();
+          if (pgJson.success && pgJson.property) propData = pgJson.property;
+        }
+      } catch (e) {}
+    }
+    if (Object.keys(propData).length === 0) {
+      try {
+        const propRef = doc(db, 'properties', propertyId);
+        const snap = await getDoc(propRef);
+        if (snap.exists()) propData = snap.data();
+      } catch (e) {}
+    }
 
     if (!propData || Object.keys(propData).length === 0) {
       try {
@@ -254,6 +266,9 @@ export async function approvePropertyVerification(propertyId, adminUid, adminNam
 
     const pendingEdits = propData.pendingReauditData || propData.pendingEdits || {};
     const merged = { ...propData, ...pendingEdits };
+    const approvedMedia = (Array.isArray(merged.media) ? merged.media : []).map((m) => (
+      m && typeof m === 'object' ? { ...m, verificationStatus: MediaStatus.APPROVED } : m
+    ));
     let derived = {};
     try {
       const { computeDerivedPropertyFields } = await import('./propertyService.js');
@@ -264,6 +279,8 @@ export async function approvePropertyVerification(propertyId, adminUid, adminNam
       ...propData,
       ...pendingEdits,
       ...derived,
+      media: approvedMedia,
+      publicApprovedMedia: approvedMedia,
       propertyId,
       id: propertyId,
       hasPendingEdits: false,
@@ -277,18 +294,24 @@ export async function approvePropertyVerification(propertyId, adminUid, adminNam
       isPublished: true,
       is_published: true,
       isAdmin: true,
+      isAdminAction: true,
       isAdminApproval: true,
       adminVerified: true,
+      isOwnerDraftEdit: false,
+      isOwnerSubmission: false,
+      isExplicitVerificationSubmit: false,
       verificationNotes: notes || 'Verified & Approved by EaseLand Senior Admin Auditor.',
       verifiedDate: new Date().toISOString(),
       updatedAt: new Date().toISOString()
     };
 
-    // 1. ALWAYS sync to PostgreSQL API (/api/properties)
-    try {
-      const { syncPropertyToPostgres } = await import('./propertyService.js');
-      await syncPropertyToPostgres(updatedPayload);
-    } catch (e) {}
+    // 1. ALWAYS sync to PostgreSQL API (/api/properties) unless caller already synced authoritatively
+    if (!skipPostgresSync) {
+      try {
+        const { syncPropertyToPostgres } = await import('./propertyService.js');
+        await syncPropertyToPostgres(updatedPayload);
+      } catch (e) {}
+    }
 
     // 2. ALWAYS sync to mockApi & local storage
     try {
@@ -315,6 +338,8 @@ export async function approvePropertyVerification(propertyId, adminUid, adminNam
       await updateDoc(propRef, {
         ...pendingEdits,
         ...derived,
+        media: approvedMedia,
+        publicApprovedMedia: approvedMedia,
         hasPendingEdits: false,
         reAuditStatus: null,
         pendingReauditData: null,
@@ -328,6 +353,9 @@ export async function approvePropertyVerification(propertyId, adminUid, adminNam
         isAdmin: true,
         isAdminApproval: true,
         adminVerified: true,
+        isOwnerDraftEdit: false,
+        isOwnerSubmission: false,
+        isExplicitVerificationSubmit: false,
         verificationStatus: 'Platform Verified',
         verifiedDate: serverTimestamp(),
         verificationNotes: notes || 'Verified & Approved by EaseLand Senior Admin Auditor.',
@@ -362,16 +390,19 @@ export async function approvePropertyVerification(propertyId, adminUid, adminNam
 /**
  * Admin Action: Reject Proposed Edits on a LIVE property (Previous Approved Listing remains LIVE)
  */
-export async function rejectPropertyEdits(propertyId, adminUid, adminName = 'EaseLand Auditor', notes = '') {
+export async function rejectPropertyEdits(propertyId, adminUid, adminName = 'EaseLand Auditor', notes = '', options = {}) {
   try {
     if (!propertyId || !adminUid) return { success: false, error: 'Property ID and Admin UID are required.' };
-    
-    let propData = {};
-    try {
-      const propRef = doc(db, 'properties', propertyId);
-      const snap = await getDoc(propRef);
-      if (snap.exists()) propData = snap.data();
-    } catch (e) {}
+    const { skipPostgresSync = false, authoritativeProperty = null } = options || {};
+
+    let propData = authoritativeProperty && typeof authoritativeProperty === 'object' ? { ...authoritativeProperty } : {};
+    if (Object.keys(propData).length === 0) {
+      try {
+        const propRef = doc(db, 'properties', propertyId);
+        const snap = await getDoc(propRef);
+        if (snap.exists()) propData = snap.data();
+      } catch (e) {}
+    }
 
     if (!propData || Object.keys(propData).length === 0) {
       try {
@@ -396,15 +427,21 @@ export async function rejectPropertyEdits(propertyId, adminUid, adminName = 'Eas
       isPublished: true,
       is_published: true,
       isAdmin: true,
+      isAdminAction: true,
+      isOwnerDraftEdit: false,
+      isOwnerSubmission: false,
+      isExplicitVerificationSubmit: false,
       adminFeedback: notes || 'Proposed changes rejected by Admin. Previously approved details remain live.',
       verificationNotes: notes || 'Proposed changes rejected by Admin. Previously approved details remain live.',
       updatedAt: new Date().toISOString()
     };
 
-    try {
-      const { syncPropertyToPostgres } = await import('./propertyService.js');
-      await syncPropertyToPostgres(updatedPayload);
-    } catch (e) {}
+    if (!skipPostgresSync) {
+      try {
+        const { syncPropertyToPostgres } = await import('./propertyService.js');
+        await syncPropertyToPostgres(updatedPayload);
+      } catch (e) {}
+    }
 
     try {
       const { mockApi } = await import('../services/mockApi.js');
@@ -504,16 +541,19 @@ export async function updateMediaItemVerificationStatus(propertyId, adminUid, me
 /**
  * Admin Action: Request Changes from Property Owner
  */
-export async function requestVerificationChanges(propertyId, adminUid, adminName = 'EaseLand Auditor', notes = '', checklist = []) {
+export async function requestVerificationChanges(propertyId, adminUid, adminName = 'EaseLand Auditor', notes = '', checklist = [], options = {}) {
   try {
     if (!propertyId || !adminUid) return { success: false, error: 'Property ID and Admin UID are required.' };
-    
-    let propData = {};
-    try {
-      const propRef = doc(db, 'properties', propertyId);
-      const snap = await getDoc(propRef);
-      if (snap.exists()) propData = snap.data();
-    } catch (e) {}
+    const { skipPostgresSync = false, authoritativeProperty = null } = options || {};
+
+    let propData = authoritativeProperty && typeof authoritativeProperty === 'object' ? { ...authoritativeProperty } : {};
+    if (Object.keys(propData).length === 0) {
+      try {
+        const propRef = doc(db, 'properties', propertyId);
+        const snap = await getDoc(propRef);
+        if (snap.exists()) propData = snap.data();
+      } catch (e) {}
+    }
 
     const updatedPayload = {
       ...propData,
@@ -526,6 +566,10 @@ export async function requestVerificationChanges(propertyId, adminUid, adminName
       is_published: false,
       isPlatformVerified: false,
       isAdmin: true,
+      isAdminAction: true,
+      isOwnerDraftEdit: false,
+      isOwnerSubmission: false,
+      isExplicitVerificationSubmit: false,
       hasPendingEdits: false,
       pendingReauditData: null,
       reAuditStatus: null,
@@ -537,8 +581,10 @@ export async function requestVerificationChanges(propertyId, adminUid, adminName
     };
 
     try {
-      const { syncPropertyToPostgres } = await import('./propertyService.js');
-      await syncPropertyToPostgres(updatedPayload);
+      if (!skipPostgresSync) {
+        const { syncPropertyToPostgres } = await import('./propertyService.js');
+        await syncPropertyToPostgres(updatedPayload);
+      }
       const { mockApi } = await import('../services/mockApi.js');
       mockApi.addProperty(updatedPayload, true);
     } catch (e) {}
@@ -611,19 +657,22 @@ export async function requestVerificationChanges(propertyId, adminUid, adminName
 /**
  * Admin Action: Reject Property Listing
  */
-export async function rejectPropertyVerification(propertyId, adminUid, adminName = 'EaseLand Auditor', notes = '') {
+export async function rejectPropertyVerification(propertyId, adminUid, adminName = 'EaseLand Auditor', notes = '', options = {}) {
   try {
     if (!propertyId || !adminUid) return { success: false, error: 'Property ID and Admin UID are required.' };
     if (!notes || notes.trim().length < 5) {
       return { success: false, error: 'Detailed rejection explanation is required before rejecting a listing.' };
     }
+    const { skipPostgresSync = false, authoritativeProperty = null } = options || {};
 
-    let propData = {};
-    try {
-      const propRef = doc(db, 'properties', propertyId);
-      const snap = await getDoc(propRef);
-      if (snap.exists()) propData = snap.data();
-    } catch (e) {}
+    let propData = authoritativeProperty && typeof authoritativeProperty === 'object' ? { ...authoritativeProperty } : {};
+    if (Object.keys(propData).length === 0) {
+      try {
+        const propRef = doc(db, 'properties', propertyId);
+        const snap = await getDoc(propRef);
+        if (snap.exists()) propData = snap.data();
+      } catch (e) {}
+    }
 
     const updatedPayload = {
       ...propData,
@@ -636,6 +685,13 @@ export async function rejectPropertyVerification(propertyId, adminUid, adminName
       is_published: false,
       isPlatformVerified: false,
       isAdmin: true,
+      isAdminAction: true,
+      isOwnerDraftEdit: false,
+      isOwnerSubmission: false,
+      isExplicitVerificationSubmit: false,
+      hasPendingEdits: false,
+      pendingReauditData: null,
+      reAuditStatus: null,
       verificationNotes: notes,
       ownerFacingNotes: notes,
       adminNotes: notes,
@@ -644,8 +700,10 @@ export async function rejectPropertyVerification(propertyId, adminUid, adminName
     };
 
     try {
-      const { syncPropertyToPostgres } = await import('./propertyService.js');
-      await syncPropertyToPostgres(updatedPayload);
+      if (!skipPostgresSync) {
+        const { syncPropertyToPostgres } = await import('./propertyService.js');
+        await syncPropertyToPostgres(updatedPayload);
+      }
       const { mockApi } = await import('../services/mockApi.js');
       mockApi.addProperty(updatedPayload, true);
     } catch (e) {}

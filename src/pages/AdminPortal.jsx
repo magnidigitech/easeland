@@ -2309,13 +2309,31 @@ export default function AdminPortal({ onNavigate }) {
         allProperties.find(p => String(p.id) === String(propId) || String(p.propertyId) === String(propId) || String(p.referenceId) === String(propId)) ||
         selectedProperty || {};
       const pendingEdits = currentTarget.pendingReauditData || currentTarget.pendingEdits || selectedProperty?.pendingReauditData || selectedProperty?.pendingEdits || {};
+      const mergedMediaSource = (Array.isArray(pendingEdits.media) && pendingEdits.media.length > 0)
+        ? pendingEdits.media
+        : (Array.isArray(currentTarget.media) ? currentTarget.media : []);
+      const promotedMedia = mergedMediaSource.map((m) => (
+        m && typeof m === 'object' ? { ...m, verificationStatus: 'APPROVED' } : m
+      ));
+      const promotedPhotos = (Array.isArray(pendingEdits.photos) && pendingEdits.photos.length > 0)
+        ? pendingEdits.photos.map((ph) => (ph && typeof ph === 'object' ? { ...ph, verificationStatus: 'APPROVED' } : ph))
+        : promotedMedia;
+      const mergedDocs = (Array.isArray(pendingEdits.documents) && pendingEdits.documents.length > 0)
+        ? pendingEdits.documents
+        : (Array.isArray(currentTarget.documents) ? currentTarget.documents : []);
+
       const payload = {
         ...currentTarget,
         ...pendingEdits,
+        media: promotedMedia,
+        publicApprovedMedia: promotedMedia,
+        photos: promotedPhotos,
+        documents: mergedDocs,
         propertyId: propId,
         id: propId,
         hasPendingEdits: false,
         reAuditStatus: null,
+        reAuditRequestedAt: null,
         pendingReauditData: null,
         pendingEdits: null,
         listingStatus: 'LIVE',
@@ -2330,21 +2348,30 @@ export default function AdminPortal({ onNavigate }) {
         adminVerified: true,
         isOwnerDraftEdit: false,
         isOwnerSubmission: false,
+        isExplicitVerificationSubmit: false,
         verifiedDate: new Date().toISOString(),
         verificationNotes: note,
         verificationStatus: 'Platform Verified'
       };
-      try {
-        await fetch('/api/properties', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload)
-        });
-      } catch (pgErr) { }
+      let savedPg = null;
+      const pgRes = await fetch('/api/properties', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      if (!pgRes.ok) {
+        const pgErrJson = await pgRes.json().catch(() => ({}));
+        throw new Error(pgErrJson?.error || `Server rejected approval (${pgRes.status}).`);
+      }
+      const pgJson = await pgRes.json().catch(() => ({}));
+      savedPg = pgJson?.property || payload;
 
-      // 2. Cloud Firestore update
+      // 2. Cloud Firestore update (skip duplicate PG overwrite so approved media/state stays intact)
       try {
-        await approvePropertyVerification(propId, adminUid, adminName, note);
+        await approvePropertyVerification(propId, adminUid, adminName, note, {
+          skipPostgresSync: true,
+          authoritativeProperty: savedPg
+        });
       } catch (e1) { }
 
       // 3. Mock API memory store update
@@ -2380,6 +2407,10 @@ export default function AdminPortal({ onNavigate }) {
                     return {
                       ...p,
                       ...pendingEdits,
+                      media: promotedMedia,
+                      publicApprovedMedia: promotedMedia,
+                      photos: promotedPhotos,
+                      documents: mergedDocs,
                       hasPendingEdits: false,
                       reAuditStatus: null,
                       pendingReauditData: null,
@@ -2422,6 +2453,10 @@ export default function AdminPortal({ onNavigate }) {
           return {
             ...p,
             ...pendingEdits,
+            media: promotedMedia,
+            publicApprovedMedia: promotedMedia,
+            photos: promotedPhotos,
+            documents: mergedDocs,
             hasPendingEdits: false,
             reAuditStatus: null,
             pendingReauditData: null,
@@ -2451,6 +2486,9 @@ export default function AdminPortal({ onNavigate }) {
       setActiveTab('verification');
       await loadData();
       setTimeout(() => setPublishSuccessMessage(''), 4000);
+    } catch (err) {
+      console.error('Admin approval failed:', err);
+      alert(err?.message || 'Failed to approve property. Please try again.');
     } finally {
       setAdminActionProcessing(false);
     }
@@ -2486,22 +2524,30 @@ export default function AdminPortal({ onNavigate }) {
         isAdminAction: true,
         isOwnerDraftEdit: false,
         isOwnerSubmission: false,
+        isExplicitVerificationSubmit: false,
         verificationNotes: note,
         adminFeedback: note,
         ownerFacingNotes: note
       };
 
-      try {
-        await fetch('/api/properties', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload)
-        });
-      } catch (pgErr) { }
+      const pgRes = await fetch('/api/properties', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      if (!pgRes.ok) {
+        const pgErrJson = await pgRes.json().catch(() => ({}));
+        throw new Error(pgErrJson?.error || `Server rejected edit rejection (${pgRes.status}).`);
+      }
+      const pgJson = await pgRes.json().catch(() => ({}));
+      const savedPg = pgJson?.property || payload;
 
-      // 2. Cloud Firestore update
+      // 2. Cloud Firestore update (skip duplicate PG overwrite)
       try {
-        await rejectPropertyEdits(propId, adminUid, adminName, note);
+        await rejectPropertyEdits(propId, adminUid, adminName, note, {
+          skipPostgresSync: true,
+          authoritativeProperty: savedPg
+        });
       } catch (e1) { }
 
       // 3. Mock API memory store update
@@ -2606,6 +2652,9 @@ export default function AdminPortal({ onNavigate }) {
       setActiveTab('verification');
       await loadData();
       setTimeout(() => setPublishSuccessMessage(''), 4000);
+    } catch (err) {
+      console.error('Admin reject-edits failed:', err);
+      alert(err?.message || 'Failed to reject proposed edits. Please try again.');
     } finally {
       setAdminActionProcessing(false);
     }
@@ -2641,6 +2690,7 @@ export default function AdminPortal({ onNavigate }) {
         isAdminAction: true,
         isOwnerDraftEdit: false,
         isOwnerSubmission: false,
+        isExplicitVerificationSubmit: false,
         hasPendingEdits: false,
         pendingReauditData: null,
         reAuditStatus: null,
@@ -2651,17 +2701,24 @@ export default function AdminPortal({ onNavigate }) {
         rejectionReason: note
       };
 
-      try {
-        await fetch('/api/properties', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload)
-        });
-      } catch (pgErr) { }
+      const pgRes = await fetch('/api/properties', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      if (!pgRes.ok) {
+        const pgErrJson = await pgRes.json().catch(() => ({}));
+        throw new Error(pgErrJson?.error || `Server rejected listing rejection (${pgRes.status}).`);
+      }
+      const pgJson = await pgRes.json().catch(() => ({}));
+      const savedPg = pgJson?.property || payload;
 
-      // 2. Cloud Firestore update
+      // 2. Cloud Firestore update (skip duplicate PG overwrite)
       try {
-        await rejectPropertyVerification(propId, adminUid, adminName, note);
+        await rejectPropertyVerification(propId, adminUid, adminName, note, {
+          skipPostgresSync: true,
+          authoritativeProperty: savedPg
+        });
       } catch (e1) { }
 
       // 3. Mock API memory store update
@@ -2762,6 +2819,9 @@ export default function AdminPortal({ onNavigate }) {
       setActiveTab('verification');
       await loadData();
       setTimeout(() => setPublishSuccessMessage(''), 4000);
+    } catch (err) {
+      console.error('Admin reject listing failed:', err);
+      alert(err?.message || 'Failed to reject listing. Please try again.');
     } finally {
       setAdminActionProcessing(false);
     }
@@ -2797,6 +2857,7 @@ export default function AdminPortal({ onNavigate }) {
         isAdminAction: true,
         isOwnerDraftEdit: false,
         isOwnerSubmission: false,
+        isExplicitVerificationSubmit: false,
         hasPendingEdits: false,
         pendingReauditData: null,
         reAuditStatus: null,
@@ -2806,17 +2867,24 @@ export default function AdminPortal({ onNavigate }) {
         adminFeedback: note
       };
 
-      try {
-        await fetch('/api/properties', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload)
-        });
-      } catch (pgErr) { }
+      const pgRes = await fetch('/api/properties', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      if (!pgRes.ok) {
+        const pgErrJson = await pgRes.json().catch(() => ({}));
+        throw new Error(pgErrJson?.error || `Server rejected change request (${pgRes.status}).`);
+      }
+      const pgJson = await pgRes.json().catch(() => ({}));
+      const savedPg = pgJson?.property || payload;
 
-      // 2. Cloud Firestore update
+      // 2. Cloud Firestore update (skip duplicate PG overwrite)
       try {
-        await requestVerificationChanges(propId, adminUid, adminName, note);
+        await requestVerificationChanges(propId, adminUid, adminName, note, [], {
+          skipPostgresSync: true,
+          authoritativeProperty: savedPg
+        });
       } catch (e1) { }
 
       // 3. Mock API memory store update
@@ -2913,6 +2981,9 @@ export default function AdminPortal({ onNavigate }) {
       setActiveTab('verification');
       await loadData();
       setTimeout(() => setPublishSuccessMessage(''), 4000);
+    } catch (err) {
+      console.error('Admin request-changes failed:', err);
+      alert(err?.message || 'Failed to request changes. Please try again.');
     } finally {
       setAdminActionProcessing(false);
     }

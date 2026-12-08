@@ -493,6 +493,48 @@ describe('EaseLand Re-Audit & Modifications Lifecycle Regression Suite', () => {
     assert.match(serverSrc, /delete updated\.isAdminApproval;/);
     assert.match(serverSrc, /delete updated\.isAdmin;/);
     assert.match(serverSrc, /delete updated\.adminVerified;/);
+    assert.match(serverSrc, /delete updated\.isOwnerDraftEdit;/);
+    assert.match(serverSrc, /delete updated\.isOwnerSubmission;/);
+  });
+
+  it('12. Admin approval of re-audit updates publicApprovedMedia, marks media APPROVED, skips stale Firestore Postgres overwrite, and clears queue', async () => {
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const { shouldIncludeInVerificationQueue } = await import('../utils/verificationQueueFilter.js');
+
+    const adminSrc = fs.readFileSync(path.join(process.cwd(), 'src', 'pages', 'AdminPortal.jsx'), 'utf8');
+    const verSvcSrc = fs.readFileSync(path.join(process.cwd(), 'src', 'firebase', 'verificationService.js'), 'utf8');
+    const serverSrc = fs.readFileSync(path.join(process.cwd(), 'server.js'), 'utf8');
+
+    assert.match(adminSrc, /publicApprovedMedia:\s*promotedMedia/);
+    assert.match(adminSrc, /skipPostgresSync:\s*true/);
+    assert.match(adminSrc, /isExplicitVerificationSubmit:\s*false/);
+    assert.match(verSvcSrc, /if \(!skipPostgresSync\)/);
+    assert.match(serverSrc, /const promotedMedia = \(isAdminAction && finalStatus === 'LIVE' && !isEditsRejectedAction\)/);
+
+    const postApprovalProp = {
+      id: 'prop_1796706606263',
+      propertyId: 'prop_1796706606263',
+      status: 'LIVE',
+      listingStatus: 'LIVE',
+      isPublished: true,
+      isPlatformVerified: true,
+      hasPendingEdits: false,
+      reAuditStatus: null,
+      pendingReauditData: null,
+      publicApprovedMedia: [
+        { mediaId: 'm1', url: 'https://easeland.in/uploads/new1.jpg', verificationStatus: 'APPROVED' }
+      ],
+      media: [
+        { mediaId: 'm1', url: 'https://easeland.in/uploads/new1.jpg', verificationStatus: 'APPROVED' }
+      ]
+    };
+
+    assert.strictEqual(
+      shouldIncludeInVerificationQueue(postApprovalProp),
+      false,
+      'Approved re-audit property must leave Admin Verification Queue immediately'
+    );
   });
 });
 
