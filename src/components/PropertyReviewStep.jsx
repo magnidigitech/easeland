@@ -38,6 +38,14 @@ export default function PropertyReviewStep({
   const [errorMsg, setErrorMsg] = useState(null);
   const [submittedSuccess, setSubmittedSuccess] = useState(false);
 
+  useEffect(() => {
+    if (!submittedSuccess || typeof onSubmissionComplete !== 'function') return;
+    const timer = setTimeout(() => {
+      onSubmissionComplete();
+    }, 1800);
+    return () => clearTimeout(timer);
+  }, [submittedSuccess, onSubmissionComplete]);
+
   const [isExistingLive, setIsExistingLive] = useState(() => {
     if (resolveIsAlreadyLiveProperty(formData)) {
       return true;
@@ -211,13 +219,19 @@ export default function PropertyReviewStep({
     setErrorMsg(null);
 
     try {
-      const res = await submitPropertyForVerification(propertyId, ownerId, formData);
+      const submissionPayload = {
+        ...formData,
+        isAlreadyLive: Boolean(formData?.isAlreadyLive || isExistingLive),
+        location: activeLoc || formData.location,
+        media: (Array.isArray(formData.media) && formData.media.length > 0) ? formData.media : reviewMedia,
+        documents: (Array.isArray(formData.documents) && formData.documents.length > 0) ? formData.documents : documents
+      };
+      const res = await submitPropertyForVerification(propertyId, ownerId, submissionPayload);
       setSubmitting(false);
       setShowConfirmModal(false);
 
       if (res && res.success === true) {
         setSubmittedSuccess(true);
-        if (onSubmissionComplete) onSubmissionComplete();
       } else {
         setErrorMsg(res?.error || 'Failed to submit property for verification.');
       }
@@ -270,6 +284,18 @@ export default function PropertyReviewStep({
             <span>
               Your property is currently in <strong>PENDING_VERIFICATION</strong> status. It will remain private and unlisted until EaseLand Admins approve the listing. You can monitor verification progress from your owner dashboard.
             </span>
+          </div>
+        )}
+
+        {typeof onSubmissionComplete === 'function' && (
+          <div className="pt-2">
+            <button
+              type="button"
+              onClick={onSubmissionComplete}
+              className="px-6 py-2.5 bg-brand-charcoal hover:bg-black text-brand-yellow font-extrabold text-xs rounded-xl shadow-md cursor-pointer transition-all"
+            >
+              Return to My Dashboard
+            </button>
           </div>
         )}
       </div>

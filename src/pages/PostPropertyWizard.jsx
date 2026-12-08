@@ -610,14 +610,17 @@ export default function PostPropertyWizard({ onComplete, onCancel, onGoToAccount
       const pRes = await getPropertyById(propertyId, user?.uid, true);
       if (pRes.success && pRes.property) {
         const prop = pRes.property;
-        const mList = Array.isArray(prop.media) && prop.media.length > 0 ? prop.media : (formData.media || []);
+        const pendingMedia = Array.isArray(prop.pendingReauditData?.media) ? prop.pendingReauditData.media : [];
+        const mList = pendingMedia.length > 0
+          ? pendingMedia
+          : (Array.isArray(prop.media) && prop.media.length > 0 ? prop.media : (formData.media || []));
         setFormData(prev => ({
           ...prev,
           media: mList,
           photos: mList.filter(m => m.type === 'PHOTO'),
-          videoUrl: prop.videoUrl || prop.videoLink || prev.videoUrl || null,
-          videoLink: prop.videoLink || prop.videoUrl || prev.videoLink || null,
-          embeddedVideoUrl: prop.embeddedVideoUrl || prev.embeddedVideoUrl || null
+          videoUrl: prop.pendingReauditData?.videoUrl || prop.videoUrl || prop.videoLink || prev.videoUrl || null,
+          videoLink: prop.pendingReauditData?.videoLink || prop.videoLink || prop.videoUrl || prev.videoLink || null,
+          embeddedVideoUrl: prop.pendingReauditData?.embeddedVideoUrl || prop.embeddedVideoUrl || prev.embeddedVideoUrl || null
         }));
       } else {
         const { mockApi } = await import('../services/mockApi.js');

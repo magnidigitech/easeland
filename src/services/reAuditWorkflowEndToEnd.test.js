@@ -374,5 +374,42 @@ describe('EaseLand Re-Audit & Modifications Lifecycle Regression Suite', () => {
     assert.ok(adminSource.includes('handleDownloadConfidentialDoc('), 'Documents tab and preview modal must provide Download action');
     assert.ok(serverSource.includes("app.get('/api/admin/documents'"), 'server.js must expose /api/admin/documents endpoint');
   });
+
+  it('10. Re-audit submission preserves LIVE publication flags, enforces strict PG sync, and merges uploaded media/docs', async () => {
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const { mergeAuthoritativeProperty, shouldIncludeInVerificationQueue } = await import('../utils/verificationQueueFilter.js');
+
+    const mergedLiveReaudit = mergeAuthoritativeProperty(
+      { id: 'prop_reaudit_1', status: 'LIVE', isPublished: true },
+      {
+        id: 'prop_reaudit_1',
+        propertyId: 'prop_reaudit_1',
+        status: 'LIVE',
+        listingStatus: 'LIVE',
+        isPublished: true,
+        isPlatformVerified: true,
+        hasPendingEdits: true,
+        reAuditStatus: 'PENDING_VERIFICATION',
+        pendingReauditData: { title: 'Updated Re-Audit Plot Title' }
+      }
+    );
+
+    assert.strictEqual(mergedLiveReaudit.listingStatus, 'LIVE');
+    assert.strictEqual(mergedLiveReaudit.isPublished, true, 'LIVE property under re-audit must remain published');
+    assert.strictEqual(mergedLiveReaudit.isPlatformVerified, true, 'LIVE property under re-audit must remain verified');
+    assert.strictEqual(shouldIncludeInVerificationQueue(mergedLiveReaudit), true, 'LIVE re-audit property must enter admin verification queue');
+
+    const propSvcSrc = fs.readFileSync(path.join(process.cwd(), 'src', 'firebase', 'propertyService.js'), 'utf8');
+    const reviewStepSrc = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'PropertyReviewStep.jsx'), 'utf8');
+    const wizardSrc = fs.readFileSync(path.join(process.cwd(), 'src', 'pages', 'PostPropertyWizard.jsx'), 'utf8');
+
+    assert.match(propSvcSrc, /syncPropertyToPostgres\([^)]*\{ strict: true \}/);
+    assert.match(propSvcSrc, /stripLifecycleKeysForReaudit/);
+    assert.match(propSvcSrc, /applyAuthoritativeLocalFields/);
+    assert.match(reviewStepSrc, /submissionPayload/);
+    assert.match(reviewStepSrc, /Return to My Dashboard/);
+    assert.match(wizardSrc, /prop\.pendingReauditData\?\.media/);
+  });
 });
 

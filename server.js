@@ -620,7 +620,16 @@ function saveLocalProperty(p, existingOverride = null) {
   // 2. Owner Draft Staging for verified LIVE properties when submitting/saving pending edits
   else if (!isAdminAction && (
     (p.isOwnerDraftEdit === true || p.hasPendingEdits === true || Boolean(p.pendingReauditData) || isExplicitOwnerSubmission) &&
-    (existingStatusUpper === 'LIVE' || existingListingStatusUpper === 'LIVE' || (existing.isPublished && existing.isPlatformVerified) || existing.isAlreadyLive === true || p.isAlreadyLive === true || existing.hasPendingEdits === true || Boolean(existing.reAuditStatus) || Boolean(existing.pendingReauditData))
+    (
+      existingStatusUpper === 'LIVE' || existingStatusUpper === 'APPROVED' || existingStatusUpper === 'APPROVED_LIVE' ||
+      existingListingStatusUpper === 'LIVE' || existingListingStatusUpper === 'APPROVED' || existingListingStatusUpper === 'APPROVED_LIVE' ||
+      (existing.isPublished && existing.isPlatformVerified) ||
+      existing.isAlreadyLive === true ||
+      p.isAlreadyLive === true ||
+      existing.hasPendingEdits === true ||
+      Boolean(existing.reAuditStatus) ||
+      Boolean(existing.pendingReauditData)
+    )
   )) {
     const incomingProposed = p.pendingReauditData || p.pendingEdits || p;
     const existingPending = existing.pendingReauditData || existing.pendingEdits || {};
@@ -630,12 +639,49 @@ function saveLocalProperty(p, existingOverride = null) {
       'ownerId', 'owner_id', 'listingStatus', 'listing_status', 'status',
       'isPublished', 'is_published', 'isPlatformVerified', 'verificationStatus',
       'createdAt', 'created_at', 'views', 'enquiriesCount', 'isAlreadyLive',
-      'isAdmin', 'isAdminApproval', 'adminVerified', 'verifiedBy', 'isExplicitVerificationSubmit'
+      'isAdmin', 'isAdminAction', 'isAdminApproval', 'adminVerified', 'verifiedBy', 'isExplicitVerificationSubmit',
+      'reAuditStatus', 'reAuditRequestedAt', 'hasPendingEdits', 'pendingReauditData', 'pendingEdits',
+      'adminFeedback', 'ownerFacingNotes', 'verificationNotes', 'rejectionReason',
+      'isOwnerDraftEdit', 'isOwnerSubmission'
     ];
     for (const [k, v] of Object.entries(incomingProposed)) {
       if (!protectedKeys.includes(k) && v !== undefined && v !== null && v !== '') {
         cleanProposed[k] = v;
       }
+    }
+
+    const modifiedStepsArr = Array.isArray(cleanProposed.modifiedSteps)
+      ? cleanProposed.modifiedSteps
+      : (Array.isArray(p.modifiedSteps) ? p.modifiedSteps : []);
+
+    if (
+      Array.isArray(cleanProposed.documents) &&
+      cleanProposed.documents.length === 0 &&
+      Array.isArray(existingPending.documents) &&
+      existingPending.documents.length > 0 &&
+      !modifiedStepsArr.includes(6)
+    ) {
+      cleanProposed.documents = existingPending.documents;
+    }
+
+    if (
+      Array.isArray(cleanProposed.media) &&
+      cleanProposed.media.length === 0 &&
+      Array.isArray(existingPending.media) &&
+      existingPending.media.length > 0 &&
+      !modifiedStepsArr.includes(5)
+    ) {
+      cleanProposed.media = existingPending.media;
+    }
+
+    if (
+      Array.isArray(cleanProposed.photos) &&
+      cleanProposed.photos.length === 0 &&
+      Array.isArray(existingPending.photos) &&
+      existingPending.photos.length > 0 &&
+      !modifiedStepsArr.includes(5)
+    ) {
+      cleanProposed.photos = existingPending.photos;
     }
 
     const mergedPending = {
@@ -644,7 +690,7 @@ function saveLocalProperty(p, existingOverride = null) {
       updatedAt: new Date().toISOString()
     };
 
-    const targetReAuditStatus = p.reAuditStatus || (incomingProposed && incomingProposed.reAuditStatus) || 'PENDING_VERIFICATION';
+    const targetReAuditStatus = p.reAuditStatus || (isExplicitOwnerSubmission ? 'PENDING_VERIFICATION' : 'DRAFT');
 
     // RETAIN LIVE BASELINE: Existing property details stay LIVE on marketplace!
     // Proposed edits are saved ONLY in pendingReauditData.
@@ -652,7 +698,9 @@ function saveLocalProperty(p, existingOverride = null) {
       ...existing,
       hasPendingEdits: true,
       reAuditStatus: targetReAuditStatus,
-      reAuditRequestedAt: existing.reAuditRequestedAt || p.reAuditRequestedAt || new Date().toISOString(),
+      reAuditRequestedAt: isExplicitOwnerSubmission
+        ? (p.reAuditRequestedAt || new Date().toISOString())
+        : (existing.reAuditRequestedAt || p.reAuditRequestedAt || new Date().toISOString()),
       pendingReauditData: mergedPending,
       listing_status: 'LIVE',
       listingStatus: 'LIVE',

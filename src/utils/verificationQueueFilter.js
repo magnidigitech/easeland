@@ -73,8 +73,11 @@ export function mergeAuthoritativeProperty(stalePrev = {}, pgProp = {}) {
     ? (p.reAuditStatus || null)
     : (resolvedHasPendingEdits ? (prev.reAuditStatus || null) : null);
 
-  const isActivePending = PENDING_AUDIT_STATUSES.has(pgStatus) ||
-    (resolvedHasPendingEdits && (!resolvedReAuditStatus || PENDING_AUDIT_STATUSES.has(upper(resolvedReAuditStatus)) || upper(resolvedReAuditStatus) === 'PENDING'));
+  const isLivePg = pgStatus === 'LIVE' || pgStatus === 'APPROVED' || pgStatus === 'APPROVED_LIVE';
+  const isActivePending = !isLivePg && (
+    PENDING_AUDIT_STATUSES.has(pgStatus) ||
+    (resolvedHasPendingEdits && (!resolvedReAuditStatus || PENDING_AUDIT_STATUSES.has(upper(resolvedReAuditStatus)) || upper(resolvedReAuditStatus) === 'PENDING'))
+  );
 
   const resolvedStatus = p.status || p.listingStatus || p.listing_status || prev.status || 'DRAFT';
   const resolvedListingStatus = p.listingStatus || p.listing_status || p.status || prev.listingStatus || resolvedStatus;

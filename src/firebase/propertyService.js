@@ -22,9 +22,13 @@ import { resolveIsAlreadyLiveProperty } from '../utils/draftResumeUtils.js';
 /**
  * Helper to sync property payload to PostgreSQL database (/api/properties)
  */
-export async function syncPropertyToPostgres(propertyData) {
+export async function syncPropertyToPostgres(propertyData, options = {}) {
+  const { strict = false } = options || {};
   try {
-    if (!propertyData || (!propertyData.propertyId && !propertyData.id)) return null;
+    if (!propertyData || (!propertyData.propertyId && !propertyData.id)) {
+      if (strict) throw new Error('Property ID is required to save property.');
+      return null;
+    }
     const payload = {
       ...propertyData,
       propertyId: propertyData.propertyId || propertyData.id,
@@ -39,10 +43,36 @@ export async function syncPropertyToPostgres(propertyData) {
       const data = await res.json();
       return data?.property || payload;
     }
+    if (strict) {
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(errData?.error || `Server rejected property update (${res.status}).`);
+    }
   } catch (err) {
     console.warn('PostgreSQL sync note:', err);
+    if (strict) throw err;
   }
   return null;
+}
+
+function stripLifecycleKeysForReaudit(rawObj = {}) {
+  if (!rawObj || typeof rawObj !== 'object') return {};
+  const blocked = new Set([
+    'id', 'propertyId', 'property_id', 'referenceId', 'reference_id',
+    'ownerId', 'owner_id', 'listingStatus', 'listing_status', 'status',
+    'isPublished', 'is_published', 'isPlatformVerified', 'verificationStatus',
+    'reAuditStatus', 'reAuditRequestedAt', 'hasPendingEdits', 'pendingReauditData', 'pendingEdits',
+    'isAlreadyLive', 'isAdmin', 'isAdminAction', 'isAdminApproval', 'adminVerified', 'verifiedBy',
+    'adminFeedback', 'ownerFacingNotes', 'verificationNotes', 'rejectionReason',
+    'isOwnerDraftEdit', 'isOwnerSubmission', 'isExplicitVerificationSubmit',
+    'createdAt', 'created_at', 'views', 'enquiriesCount'
+  ]);
+  const clean = {};
+  for (const [k, v] of Object.entries(rawObj)) {
+    if (!blocked.has(k) && v !== undefined && v !== null) {
+      clean[k] = v;
+    }
+  }
+  return clean;
 }
 
 /**
@@ -952,7 +982,27 @@ export async function submitPropertyForVerification(propertyId, ownerId, formDat
     if (isAlreadyLive && formData) {
       // Re-Audit Submission: Existing property details stay LIVE on public marketplace.
       // Proposed modifications are staged ONLY inside pendingReauditData until Admin verifies & approves.
-      const derived = computeDerivedPropertyFields({ ...propData, ...formData });
+      const existingPending = propData.pendingReauditData || propData.pendingEdits || {};
+      const cleanFormEdits = stripLifecycleKeysForReaudit(formData);
+      if (
+        Array.isArray(cleanFormEdits.documents) &&
+        cleanFormEdits.documents.length === 0 &&
+        Array.isArray(existingPending.documents) &&
+        existingPending.documents.length > 0 &&
+        !formData.modifiedSteps?.includes(6)
+      ) {
+        cleanFormEdits.documents = existingPending.documents;
+      }
+      if (
+        Array.isArray(cleanFormEdits.media) &&
+        cleanFormEdits.media.length === 0 &&
+        Array.isArray(existingPending.media) &&
+        existingPending.media.length > 0 &&
+        !formData.modifiedSteps?.includes(5)
+      ) {
+        cleanFormEdits.media = existingPending.media;
+      }
+      const derived = computeDerivedPropertyFields({ ...propData, ...existingPending, ...cleanFormEdits });
 
       // Establish and protect publicApprovedMedia baseline
       const approvedBaseline = (Array.isArray(propData.publicApprovedMedia) && propData.publicApprovedMedia.length > 0)
@@ -970,11 +1020,13 @@ export async function submitPropertyForVerification(propertyId, ownerId, formDat
             return abUrl === u;
           });
         }) : (Array.isArray(propData.photos) ? propData.photos : []),
+        isAlreadyLive: true,
         hasPendingEdits: true,
         reAuditStatus: ListingStatus.PENDING_VERIFICATION,
         reAuditRequestedAt: new Date().toISOString(),
         pendingReauditData: {
-          ...formData,
+          ...existingPending,
+          ...cleanFormEdits,
           ...derived,
           submittedAt: new Date().toISOString(),
           updatedAt: new Date().toISOString()
@@ -1035,20 +1087,24 @@ export async function submitPropertyForVerification(propertyId, ownerId, formDat
       };
     }
 
-    // 1. ALWAYS sync directly to PostgreSQL Server API (/api/properties)
-    await syncPropertyToPostgres(publicPayload);
+    // 1. ALWAYS sync directly to PostgreSQL Server API (/api/properties) with strict error propagation
+    const syncedProperty = await syncPropertyToPostgres(
+      { ...publicPayload, id: propertyId, propertyId },
+      { strict: true }
+    );
+    const authoritativePayload = syncedProperty ? { ...publicPayload, ...syncedProperty } : publicPayload;
 
     // 2. ALWAYS sync to mockApi & Local Storage & dispatch events
     try {
       const { mockApi } = await import('../services/mockApi.js');
       mockApi.addProperty({
-        ...publicPayload,
+        ...authoritativePayload,
         id: propertyId,
         propertyId,
-        referenceId: publicPayload.referenceId || 'EL-PROP-' + propertyId,
+        referenceId: authoritativePayload.referenceId || 'EL-PROP-' + propertyId,
         ownerId,
-        ownerPrivateEmail: publicPayload.ownerPrivateEmail || '',
-        createdAt: publicPayload.createdAt || new Date().toISOString()
+        ownerPrivateEmail: authoritativePayload.ownerPrivateEmail || '',
+        createdAt: authoritativePayload.createdAt || new Date().toISOString()
       }, false);
     } catch (e) {}
 
@@ -1062,63 +1118,46 @@ export async function submitPropertyForVerification(propertyId, ownerId, formDat
           localStorage.setItem('easeland_submitted_properties', JSON.stringify(parsedSub));
         }
 
+        const applyAuthoritativeLocalFields = (p) => ({
+          ...p,
+          ...authoritativePayload,
+          listingStatus: authoritativePayload.listingStatus,
+          status: authoritativePayload.status,
+          listing_status: authoritativePayload.listingStatus,
+          verificationStatus: authoritativePayload.verificationStatus,
+          isPublished: Boolean(authoritativePayload.isPublished),
+          is_published: Boolean(authoritativePayload.isPublished),
+          isPlatformVerified: Boolean(authoritativePayload.isPlatformVerified),
+          hasPendingEdits: Boolean(authoritativePayload.hasPendingEdits),
+          reAuditStatus: authoritativePayload.reAuditStatus || null,
+          pendingReauditData: authoritativePayload.pendingReauditData || null
+        });
+
         const rawUserProps = localStorage.getItem('easeland_user_properties');
         if (rawUserProps) {
           const parsed = JSON.parse(rawUserProps);
-          const updated = parsed.map(p => {
-            if (p && String(p.id || p.propertyId) === pIdStr) {
-              return {
-                ...p,
-                ...publicPayload,
-                listingStatus: ListingStatus.PENDING_VERIFICATION,
-                status: ListingStatus.PENDING_VERIFICATION,
-                verificationStatus: 'Pending Verification',
-                isPublished: false,
-                isPlatformVerified: false,
-                hasPendingEdits: true,
-                reAuditStatus: ListingStatus.PENDING_VERIFICATION,
-                pendingReauditData: publicPayload.pendingReauditData
-              };
-            }
-            return p;
-          });
+          const updated = parsed.map(p => (p && String(p.id || p.propertyId) === pIdStr ? applyAuthoritativeLocalFields(p) : p));
           localStorage.setItem('easeland_user_properties', JSON.stringify(updated));
         }
 
         const rawAllProps = localStorage.getItem('easeland_properties');
         if (rawAllProps) {
           const parsedAll = JSON.parse(rawAllProps);
-          const updatedAll = parsedAll.map(p => {
-            if (p && String(p.id || p.propertyId) === pIdStr) {
-              return {
-                ...p,
-                ...publicPayload,
-                listingStatus: ListingStatus.PENDING_VERIFICATION,
-                status: ListingStatus.PENDING_VERIFICATION,
-                verificationStatus: 'Pending Verification',
-                isPublished: false,
-                isPlatformVerified: false,
-                hasPendingEdits: true,
-                reAuditStatus: ListingStatus.PENDING_VERIFICATION,
-                pendingReauditData: publicPayload.pendingReauditData
-              };
-            }
-            return p;
-          });
+          const updatedAll = parsedAll.map(p => (p && String(p.id || p.propertyId) === pIdStr ? applyAuthoritativeLocalFields(p) : p));
           localStorage.setItem('easeland_properties', JSON.stringify(updatedAll));
         }
       } catch (lErr) {}
 
-      window.dispatchEvent(new CustomEvent('easeland-property-submitted', { detail: publicPayload }));
-      window.dispatchEvent(new CustomEvent('easeland-property-status-updated', { detail: publicPayload }));
-      window.dispatchEvent(new CustomEvent('easeland-property-created', { detail: publicPayload }));
-      window.dispatchEvent(new CustomEvent('easeland-property-updated', { detail: publicPayload }));
+      window.dispatchEvent(new CustomEvent('easeland-property-submitted', { detail: authoritativePayload }));
+      window.dispatchEvent(new CustomEvent('easeland-property-status-updated', { detail: authoritativePayload }));
+      window.dispatchEvent(new CustomEvent('easeland-property-created', { detail: authoritativePayload }));
+      window.dispatchEvent(new CustomEvent('easeland-property-updated', { detail: authoritativePayload }));
     }
 
     // 3. Attempt Firestore write (non-blocking fallback for unauthenticated/dummy admin sessions)
     try {
       const fsPayload = {
-        ...publicPayload,
+        ...authoritativePayload,
         submittedAt: serverTimestamp(),
         updatedAt: serverTimestamp()
       };
@@ -1431,7 +1470,26 @@ export async function savePropertyDraftStep(propertyId, ownerId, stepData, lastS
       // Under NO circumstances overwrite root live fields or unpublish the property!
       // Stage the updates in pendingReauditData and flag for Admin Re-Verification.
       const existingPending = currentData.pendingReauditData || currentData.pendingEdits || {};
-      const mergedPending = { ...existingPending, ...permittedUpdates };
+      const cleanUpdates = stripLifecycleKeysForReaudit(permittedUpdates);
+      if (
+        Array.isArray(cleanUpdates.documents) &&
+        cleanUpdates.documents.length === 0 &&
+        Array.isArray(existingPending.documents) &&
+        existingPending.documents.length > 0 &&
+        !stepData.modifiedSteps?.includes(6)
+      ) {
+        cleanUpdates.documents = existingPending.documents;
+      }
+      if (
+        Array.isArray(cleanUpdates.media) &&
+        cleanUpdates.media.length === 0 &&
+        Array.isArray(existingPending.media) &&
+        existingPending.media.length > 0 &&
+        !stepData.modifiedSteps?.includes(5)
+      ) {
+        cleanUpdates.media = existingPending.media;
+      }
+      const mergedPending = { ...existingPending, ...cleanUpdates };
       const derived = computeDerivedPropertyFields({ ...currentData, ...mergedPending });
 
       const approvedBaseline = (Array.isArray(currentData.publicApprovedMedia) && currentData.publicApprovedMedia.length > 0)
@@ -1449,6 +1507,7 @@ export async function savePropertyDraftStep(propertyId, ownerId, stepData, lastS
             return abUrl === u;
           });
         }) : (Array.isArray(currentData.photos) ? currentData.photos : []),
+        isAlreadyLive: true,
         hasPendingEdits: true,
         reAuditStatus: currentData.reAuditStatus === ListingStatus.PENDING_VERIFICATION ? ListingStatus.PENDING_VERIFICATION : 'DRAFT',
         pendingReauditData: {
