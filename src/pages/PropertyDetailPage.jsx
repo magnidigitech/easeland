@@ -24,10 +24,16 @@ import {
   ExternalLink,
   Locate,
   Car,
-  Route
+  Route,
+  Copy,
+  Check,
+  Link2,
+  Mail,
+  X
 } from 'lucide-react';
 import { getPublicPropertyById } from '../firebase/propertyService.js';
 import { getEaselandTelHref, getEaselandWhatsAppHref } from '../utils/easelandContact.js';
+import { buildPropertySharePayload } from '../utils/propertyShare.js';
 import {
   loadGoogleMapsScript,
   extractCoordinates,
@@ -54,7 +60,7 @@ export default function PropertyDetailPage({ propertyId: propIdFromProps, onNavi
         : propIdFromProps;
     }
     const path = window.location.pathname;
-    const match = path.match(/\/property\/([a-zA-Z0-9_%-]+)/);
+    const match = path.match(/\/(?:property|property-detail)\/([a-zA-Z0-9_.%-]+)/i);
     return match ? decodeURIComponent(match[1]) : null;
   };
 
@@ -72,6 +78,12 @@ export default function PropertyDetailPage({ propertyId: propIdFromProps, onNavi
   // Wishlist state
   const [wishlisted, setWishlisted] = useState(false);
   const [wishlistLoading, setWishlistLoading] = useState(false);
+
+  // Share popover & clipboard state
+  const [shareMenuOpen, setShareMenuOpen] = useState(false);
+  const [linkCopied, setLinkCopied] = useState(false);
+  const shareMenuRef = useRef(null);
+  const copyResetTimerRef = useRef(null);
 
   // Enquiry Form State
   const [enquiryForm, setEnquiryForm] = useState({ name: '', phone: '', email: '', message: '' });
@@ -643,6 +655,84 @@ export default function PropertyDetailPage({ propertyId: propIdFromProps, onNavi
     }
   };
 
+  const sharePayload = useMemo(
+    () => buildPropertySharePayload({ property, propertyId }),
+    [property, propertyId]
+  );
+
+  const canUseNativeShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function';
+
+  useEffect(() => {
+    if (!shareMenuOpen) return;
+    const handleOutside = (e) => {
+      if (shareMenuRef.current && !shareMenuRef.current.contains(e.target)) {
+        setShareMenuOpen(false);
+      }
+    };
+    const handleEscape = (e) => {
+      if (e.key === 'Escape') setShareMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('touchstart', handleOutside);
+    document.addEventListener('keydown', handleEscape);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('touchstart', handleOutside);
+      document.removeEventListener('keydown', handleEscape);
+    };
+  }, [shareMenuOpen]);
+
+  useEffect(() => {
+    return () => {
+      if (copyResetTimerRef.current) clearTimeout(copyResetTimerRef.current);
+    };
+  }, []);
+
+  const handleCopyShareLink = async () => {
+    const shareUrl = sharePayload.url;
+    if (!shareUrl) return;
+    let copied = false;
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(shareUrl);
+        copied = true;
+      }
+    } catch {}
+    if (!copied && typeof document !== 'undefined') {
+      const textarea = document.createElement('textarea');
+      textarea.value = shareUrl;
+      textarea.setAttribute('readonly', '');
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+      try {
+        copied = document.execCommand('copy');
+      } catch {
+        copied = false;
+      } finally {
+        document.body.removeChild(textarea);
+      }
+    }
+    if (copied) {
+      setLinkCopied(true);
+      if (copyResetTimerRef.current) clearTimeout(copyResetTimerRef.current);
+      copyResetTimerRef.current = setTimeout(() => setLinkCopied(false), 2500);
+    }
+  };
+
+  const handleNativeShare = async () => {
+    if (!canUseNativeShare) return;
+    try {
+      await navigator.share({
+        title: sharePayload.title,
+        text: sharePayload.captionText,
+        url: sharePayload.url
+      });
+      setShareMenuOpen(false);
+    } catch {}
+  };
+
   // Enquiry submission handler with immediate double-click protection
   const handleEnquirySubmit = async (e) => {
     e.preventDefault();
@@ -854,9 +944,9 @@ export default function PropertyDetailPage({ propertyId: propIdFromProps, onNavi
             </p>
           </div>
 
-          {/* PRICE & WISHLIST BAR */}
-          <div className="flex items-center gap-3 bg-white p-4 rounded-2xl border border-brand-bordergray shadow-sm shrink-0">
-            <div>
+          {/* PRICE, SHARE & WISHLIST BAR */}
+          <div className="relative flex items-center gap-2.5 sm:gap-3 bg-white p-4 rounded-2xl border border-brand-bordergray shadow-sm shrink-0" ref={shareMenuRef}>
+            <div className="mr-1">
               <span className="text-[11px] text-gray-400 font-bold block uppercase tracking-wider">Listed Price</span>
               <span className="text-2xl sm:text-3xl font-extrabold text-emerald-700">
                 {property.priceDisplay}
@@ -864,9 +954,27 @@ export default function PropertyDetailPage({ propertyId: propIdFromProps, onNavi
             </div>
 
             <button
+              type="button"
+              onClick={() => setShareMenuOpen((prev) => !prev)}
+              aria-expanded={shareMenuOpen}
+              aria-label="Share this property link"
+              title="Share this property link"
+              className={`px-3 py-2.5 rounded-xl border shadow-sm transition-all flex items-center gap-1.5 text-xs font-extrabold cursor-pointer ${
+                linkCopied
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                  : shareMenuOpen
+                    ? 'bg-amber-50 border-amber-300 text-amber-900'
+                    : 'bg-gray-50 border-gray-200 text-gray-700 hover:bg-amber-50 hover:border-amber-200 hover:text-brand-charcoal'
+              }`}
+            >
+              {linkCopied ? <Check className="w-4 h-4 text-emerald-600" /> : <Share2 className="w-4 h-4" />}
+              <span>{linkCopied ? 'Copied' : 'Share'}</span>
+            </button>
+
+            <button
               onClick={handleWishlistToggle}
               disabled={wishlistLoading}
-              className={`p-3 rounded-xl border shadow-sm transition-all ${
+              className={`p-3 rounded-xl border shadow-sm transition-all cursor-pointer ${
                 wishlisted
                   ? 'bg-red-50 border-red-200 text-red-600'
                   : 'bg-gray-50 border-gray-200 text-gray-600 hover:bg-gray-100'
@@ -875,6 +983,91 @@ export default function PropertyDetailPage({ propertyId: propIdFromProps, onNavi
             >
               <Heart className={`w-5 h-5 ${wishlisted ? 'fill-current' : ''}`} />
             </button>
+
+            {shareMenuOpen && (
+              <div
+                role="dialog"
+                aria-label="Share property link options"
+                className="absolute right-0 top-[calc(100%+10px)] z-50 w-[min(88vw,340px)] bg-white rounded-2xl border border-slate-200 shadow-2xl p-4 space-y-3"
+              >
+                <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
+                  <div className="flex items-center gap-2">
+                    <span className="w-7 h-7 rounded-lg bg-amber-100 text-amber-800 flex items-center justify-center">
+                      <Share2 className="w-3.5 h-3.5" />
+                    </span>
+                    <span className="text-xs font-extrabold uppercase tracking-wider text-brand-charcoal">
+                      Share This Property
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShareMenuOpen(false)}
+                    aria-label="Close share menu"
+                    className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                {/* Direct Link Box + Copy */}
+                <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-xl p-1.5">
+                  <Link2 className="w-4 h-4 text-slate-400 shrink-0 ml-1.5" />
+                  <input
+                    type="text"
+                    readOnly
+                    value={sharePayload.url}
+                    onFocus={(e) => e.target.select()}
+                    aria-label="Property share URL"
+                    className="w-full bg-transparent text-[11px] font-semibold text-slate-700 focus:outline-none truncate"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleCopyShareLink}
+                    className={`shrink-0 px-3 py-1.5 rounded-lg text-[11px] font-extrabold flex items-center gap-1 transition-all cursor-pointer ${
+                      linkCopied
+                        ? 'bg-emerald-600 text-white'
+                        : 'bg-brand-charcoal hover:bg-black text-brand-yellow'
+                    }`}
+                  >
+                    {linkCopied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                    <span>{linkCopied ? 'Copied!' : 'Copy'}</span>
+                  </button>
+                </div>
+
+                {/* Quick Channel Actions */}
+                <div className="grid grid-cols-2 gap-2">
+                  <a
+                    href={sharePayload.whatsappShareUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => setShareMenuOpen(false)}
+                    className="py-2.5 px-3 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-xs font-extrabold flex items-center justify-center gap-1.5 transition-colors"
+                  >
+                    <MessageCircle className="w-4 h-4 fill-current" />
+                    <span>WhatsApp</span>
+                  </a>
+                  <a
+                    href={sharePayload.emailShareUrl}
+                    onClick={() => setShareMenuOpen(false)}
+                    className="py-2.5 px-3 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-800 text-xs font-extrabold flex items-center justify-center gap-1.5 transition-colors"
+                  >
+                    <Mail className="w-4 h-4 text-amber-600" />
+                    <span>Email</span>
+                  </a>
+                </div>
+
+                {canUseNativeShare && (
+                  <button
+                    type="button"
+                    onClick={handleNativeShare}
+                    className="w-full py-2.5 px-3 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 text-xs font-extrabold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    <span>More Share Apps</span>
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         </div>
 
@@ -1205,6 +1398,36 @@ export default function PropertyDetailPage({ propertyId: propIdFromProps, onNavi
                 <p className="text-[10px] text-gray-500 text-center font-medium leading-normal">
                   EaseLand assists all buyer and owner connections for 100% verified, private, and secure property deals.
                 </p>
+
+                {/* SHARE THIS PROPERTY STRIP */}
+                <div className="pt-3 border-t border-gray-100 space-y-2">
+                  <span className="block text-[10px] font-extrabold uppercase tracking-wider text-gray-400 text-center">
+                    Share This Property
+                  </span>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={handleCopyShareLink}
+                      className={`py-2.5 px-3 rounded-xl border text-xs font-extrabold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                        linkCopied
+                          ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                          : 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-800'
+                      }`}
+                    >
+                      {linkCopied ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5 text-amber-600" />}
+                      <span>{linkCopied ? 'Link Copied!' : 'Copy Link'}</span>
+                    </button>
+                    <a
+                      href={sharePayload.whatsappShareUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="py-2.5 px-3 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-xs font-extrabold flex items-center justify-center gap-1.5 transition-colors"
+                    >
+                      <Share2 className="w-3.5 h-3.5" />
+                      <span>Share</span>
+                    </a>
+                  </div>
+                </div>
               </div>
 
             </div>

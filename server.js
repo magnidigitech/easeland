@@ -41,6 +41,10 @@ import {
   createAuthActionToken,
   validateResetPasswordStrength
 } from './src/utils/authActionTokens.js';
+import {
+  buildPropertySharePayload,
+  injectPropertyOpenGraphHtml
+} from './src/utils/propertyShare.js';
 let PAN_INDIA_ADMINISTRATIVE_HIERARCHY = {};
 let getIndiaStates = () => Object.keys(PAN_INDIA_ADMINISTRATIVE_HIERARCHY);
 let getIndiaDistricts = (stateName) => PAN_INDIA_ADMINISTRATIVE_HIERARCHY[stateName] || [];
@@ -6637,6 +6641,103 @@ app.use('/__/auth', async (req, res) => {
   } catch (err) {
     console.error('Firebase Auth proxy error:', err.message);
     return res.status(502).send('Auth proxy service error');
+  }
+});
+
+// Dynamic Open Graph & Social Share Link Preview Handler for Dedicated Property Pages
+app.get(['/property/:id', '/property-detail/:id'], async (req, res, next) => {
+  const indexPath = path.join(__dirname, 'dist', 'index.html');
+  if (!fs.existsSync(indexPath)) {
+    return next();
+  }
+
+  try {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
+
+    const baseHtml = fs.readFileSync(indexPath, 'utf8');
+    const targetId = String(req.params.id || '').trim();
+    if (!targetId) {
+      return res.type('html').send(baseHtml);
+    }
+
+    let matchedProperty = null;
+    const tLower = targetId.toLowerCase();
+    const cleanNum = tLower.replace(/^(el-prop-|prop-)/i, '').trim();
+    const refWithPrefix = cleanNum ? ('el-prop-' + cleanNum) : '';
+    const propWithPrefix = cleanNum ? ('prop-' + cleanNum) : '';
+
+    if (pgPool) {
+      try {
+        const ph1 = String.fromCharCode(36) + '1';
+        const ph2 = String.fromCharCode(36) + '2';
+        const ph3 = String.fromCharCode(36) + '3';
+        const result = await pgPool.query(
+          "SELECT property_id, reference_id, title, property_type, purpose, price, area, location, specs, media, listing_status, is_published, raw_data " +
+          "FROM properties " +
+          "WHERE LOWER(property_id) = LOWER(" + ph1 + ") " +
+          "   OR LOWER(COALESCE(reference_id, '')) = LOWER(" + ph1 + ") " +
+          "   OR (" + ph2 + " <> '' AND (LOWER(property_id) = LOWER(" + ph2 + ") OR LOWER(COALESCE(reference_id, '')) = LOWER(" + ph2 + "))) " +
+          "   OR (" + ph3 + " <> '' AND (LOWER(property_id) = LOWER(" + ph3 + ") OR LOWER(COALESCE(reference_id, '')) = LOWER(" + ph3 + "))) " +
+          "   OR LOWER(COALESCE(raw_data->>'id', '')) = LOWER(" + ph1 + ") " +
+          "   OR LOWER(COALESCE(raw_data->>'propertyId', '')) = LOWER(" + ph1 + ") " +
+          "   OR LOWER(COALESCE(raw_data->>'referenceId', '')) = LOWER(" + ph1 + ") " +
+          "LIMIT 1;",
+          [tLower, cleanNum, refWithPrefix || propWithPrefix]
+        );
+
+        if (result.rows.length > 0) {
+          const row = result.rows[0];
+          const raw = row.raw_data || {};
+          const listingStatusUpper = String(row.listing_status || raw.listing_status || raw.listingStatus || '').toUpperCase();
+          const isAdminDeleted = listingStatusUpper === 'DELETED_BY_ADMIN' || String(raw.status || '').toUpperCase() === 'DELETED_BY_ADMIN' || raw.deletedByAdmin === true || raw.isDeleted === true;
+          const isPublic = !isAdminDeleted && (listingStatusUpper === 'LIVE' || listingStatusUpper === 'APPROVED' || listingStatusUpper === 'APPROVED_LIVE' || listingStatusUpper === 'PUBLISHED');
+          if (isPublic) {
+            matchedProperty = {
+              propertyId: row.property_id || raw.propertyId || raw.id || targetId,
+              id: row.property_id || raw.id || targetId,
+              referenceId: row.reference_id || raw.referenceId || '',
+              title: row.title || raw.title || '',
+              propertyType: row.property_type || raw.propertyType || '',
+              purpose: row.purpose || raw.purpose || 'SALE',
+              price: row.price !== null ? Number(row.price) : raw.price,
+              priceDisplay: raw.priceDisplay || '',
+              area: row.area !== null ? Number(row.area) : raw.area,
+              areaUnit: raw.areaUnit || row.specs?.areaUnit || raw.specs?.areaUnit || 'sq ft',
+              areaDisplay: raw.areaDisplay || '',
+              location: row.location || raw.location || {},
+              specs: row.specs || raw.specs || {},
+              media: (Array.isArray(row.media) && row.media.length > 0) ? row.media : (raw.media || [])
+            };
+          }
+        }
+      } catch {}
+    }
+
+    if (!matchedProperty && localPropsMap.has(targetId)) {
+      const candidate = localPropsMap.get(targetId);
+      const st = String(candidate?.listing_status || candidate?.listingStatus || candidate?.status || '').toUpperCase();
+      if (!candidate?.deletedByAdmin && !candidate?.isDeleted && (st === 'LIVE' || st === 'APPROVED' || st === 'APPROVED_LIVE' || st === 'PUBLISHED')) {
+        matchedProperty = candidate;
+      }
+    }
+
+    if (!matchedProperty) {
+      return res.type('html').send(baseHtml);
+    }
+
+    const appOrigin = String(process.env.PUBLIC_APP_URL || 'https://easeland.in').trim().replace(/\/+$/, '');
+    const sharePayload = buildPropertySharePayload({
+      property: matchedProperty,
+      propertyId: targetId,
+      origin: appOrigin
+    });
+    const hydratedHtml = injectPropertyOpenGraphHtml(baseHtml, sharePayload);
+    return res.type('html').send(hydratedHtml);
+  } catch (err) {
+    console.warn('[Property OG Preview] Fallback to default index.html:', err?.message || err);
+    return res.sendFile(indexPath);
   }
 });
 
