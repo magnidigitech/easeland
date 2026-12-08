@@ -32,6 +32,7 @@ import { getUserWishlistProperties, removeWishlistProperty } from './firebase/wi
 import { getFirstUploadedImage, getCategoryFallbackImage } from './utils/categoryUtils.js';
 import { trackPageView } from './utils/metaPixel.js';
 import { parseRouteFromUrl } from './utils/routeUtils.js';
+import { isPropertyInDeletedLedger } from './utils/authoritativePropertySync.js';
 import { formatEaselandFooterPhoneDisplay, getEaselandTelHref, getEaselandWhatsAppHref } from './utils/easelandContact.js';
 import { buildGeneralContactWhatsAppUrl, formatInquiryTimestamp } from './utils/generalContactMessage.js';
 import { ShieldCheck, Search, Building2, MapPin, Heart, ChevronRight, Send, CheckCircle2, ChevronDown, ChevronUp, AlertTriangle, X, Settings, User, Sparkles, PlusCircle, Facebook, Instagram, MessageCircle, Copy, Check, Phone } from 'lucide-react';
@@ -260,22 +261,32 @@ export default function App() {
   const [generalContactReceipt, setGeneralContactReceipt] = useState(null);
   const [generalContactCopied, setGeneralContactCopied] = useState(false);
 
-  // Fetch properties based on active filters (Live PostgreSQL + Firestore + LocalStorage)
+  // Fetch properties based on active filters (Authoritative PostgreSQL + Firestore, offline LocalStorage fallback only)
   const loadProperties = async () => {
     let pgProperties = [];
+    let pgFetchSucceeded = false;
+    let serverDeletedLedger = [];
     try {
       const res = await fetch('/api/properties?publicOnly=true');
       if (res.ok) {
         const json = await res.json();
         if (json.success && Array.isArray(json.properties)) {
+          pgFetchSucceeded = true;
           pgProperties = json.properties;
+          if (Array.isArray(json.adminDeletedLedger)) {
+            serverDeletedLedger = json.adminDeletedLedger;
+          }
         }
       } else {
         const fallbackRes = await fetch('/api/properties');
         if (fallbackRes.ok) {
           const fallbackJson = await fallbackRes.json();
           if (fallbackJson.success && Array.isArray(fallbackJson.properties)) {
+            pgFetchSucceeded = true;
             pgProperties = fallbackJson.properties.filter(p => isPropertyPubliclyVisible(p));
+            if (Array.isArray(fallbackJson.adminDeletedLedger)) {
+              serverDeletedLedger = fallbackJson.adminDeletedLedger;
+            }
           }
         }
       }
@@ -285,7 +296,11 @@ export default function App() {
         if (fallbackRes.ok) {
           const fallbackJson = await fallbackRes.json();
           if (fallbackJson.success && Array.isArray(fallbackJson.properties)) {
+            pgFetchSucceeded = true;
             pgProperties = fallbackJson.properties.filter(p => isPropertyPubliclyVisible(p));
+            if (Array.isArray(fallbackJson.adminDeletedLedger)) {
+              serverDeletedLedger = fallbackJson.adminDeletedLedger;
+            }
           }
         }
       } catch (fbErr) {}
@@ -302,13 +317,22 @@ export default function App() {
       }
     } catch (fsErr) {}
 
-    const localData = mockApi.getPublicProperties(filters) || [];
+    const localData = pgFetchSucceeded ? [] : (mockApi.getPublicProperties(filters) || []);
 
-    const candidateProps = [...pgProperties, ...fsProperties, ...localData].filter(p => !isPropertyDeleted(p) && !isFakeProperty(p) && isPropertyPubliclyVisible(p));
+    const candidateProps = [...pgProperties, ...fsProperties, ...localData].filter(
+      p =>
+        !isPropertyDeleted(p) &&
+        !isPropertyInDeletedLedger(p, serverDeletedLedger, []) &&
+        !isFakeProperty(p) &&
+        isPropertyPubliclyVisible(p)
+    );
     const hasActiveFilters = filters && Object.values(filters).some(v => v !== '' && v !== null && v !== undefined && v !== 'All' && v !== 'ALL');
     const filteredCandidates = hasActiveFilters ? candidateProps.filter(p => matchesSearchFilters(p, filters)) : candidateProps;
 
     const merged = deduplicateProperties(filteredCandidates);
+    if (pgFetchSucceeded && !hasActiveFilters && typeof mockApi.replaceProperties === 'function') {
+      mockApi.replaceProperties(merged);
+    }
     setProperties(merged);
     refreshWishlist();
   };

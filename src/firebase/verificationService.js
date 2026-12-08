@@ -20,6 +20,7 @@ import {
   mergeAuthoritativeProperty,
   shouldIncludeInVerificationQueue
 } from '../utils/verificationQueueFilter.js';
+import { isPropertyInDeletedLedger } from '../utils/authoritativePropertySync.js';
 
 /**
  * Log Administrative Action to activityLogs collection
@@ -97,7 +98,10 @@ export async function getVerificationQueue({
               getPropertyAliasKeys(merged).forEach(a => aliasToKey.set(a, existingKey));
             });
 
-            properties = Array.from(pMap.values()).filter(p => shouldIncludeInVerificationQueue(p));
+            const deletedLedger = Array.isArray(pgData.adminDeletedLedger) ? pgData.adminDeletedLedger : [];
+            properties = Array.from(pMap.values()).filter(
+              p => shouldIncludeInVerificationQueue(p) && !isPropertyInDeletedLedger(p, deletedLedger, [])
+            );
           }
         }
       } catch (e) {}

@@ -70,6 +70,11 @@ import {
   mergeAuthoritativeProperty,
   shouldIncludeInVerificationQueue
 } from '../utils/verificationQueueFilter.js';
+import {
+  isPropertyInDeletedLedger,
+  mergeServerAndFallbackProperties,
+  syncBrowserPropertyCachesFromServer
+} from '../utils/authoritativePropertySync.js';
 import { DEFAULT_SHOWCASE_PROPERTIES } from '../services/showcaseProperties.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import {
@@ -457,15 +462,28 @@ export default function AdminPortal({ onNavigate }) {
   const [allProperties, setAllProperties] = useState(() => {
     try {
       if (typeof window !== 'undefined') {
+        const rawDel = localStorage.getItem('easeland_deleted_properties');
+        const deletedIds = rawDel ? JSON.parse(rawDel) : [];
+        const rawAdminDel = localStorage.getItem('easeland_admin_deleted_properties');
+        const adminDeletedLedger = rawAdminDel ? JSON.parse(rawAdminDel) : [];
+
         const stored = localStorage.getItem('easeland_admin_cached_properties');
         if (stored) {
           const parsed = JSON.parse(stored);
-          if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            return parsed.filter(
+              (p) => p && !isPropertyInDeletedLedger(p, adminDeletedLedger, deletedIds)
+            );
+          }
         }
         const raw = localStorage.getItem('easeland_properties');
         if (raw) {
           const parsed = JSON.parse(raw);
-          if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            return parsed.filter(
+              (p) => p && !isPropertyInDeletedLedger(p, adminDeletedLedger, deletedIds)
+            );
+          }
         }
       }
     } catch (e) { }
@@ -1397,8 +1415,14 @@ export default function AdminPortal({ onNavigate }) {
       ]);
 
       let postgresProps = [];
+      let serverFetchSucceeded = false;
+      let serverAdminDeletedLedger = [];
       if (pgPropsSettled.status === 'fulfilled' && pgPropsSettled.value && pgPropsSettled.value.success && Array.isArray(pgPropsSettled.value.properties)) {
+        serverFetchSucceeded = true;
         postgresProps = pgPropsSettled.value.properties;
+        if (Array.isArray(pgPropsSettled.value.adminDeletedLedger)) {
+          serverAdminDeletedLedger = pgPropsSettled.value.adminDeletedLedger;
+        }
       }
 
       let firebaseProps = [];
@@ -1407,74 +1431,28 @@ export default function AdminPortal({ onNavigate }) {
       }
 
       let localProps = [];
-      try {
-        if (typeof window !== 'undefined') {
-          const keys = ['easeland_properties', 'easeland_user_properties', 'easeland_owner_properties'];
-          keys.forEach(k => {
-            const raw = localStorage.getItem(k);
-            if (raw) {
-              const parsed = JSON.parse(raw);
-              if (Array.isArray(parsed)) {
-                localProps.push(...parsed.filter(item => item && typeof item === 'object' && !Array.isArray(item) && (item.id || item.propertyId || item.title)));
-              } else if (parsed && typeof parsed === 'object') {
-                localProps.push(parsed);
+      if (!serverFetchSucceeded) {
+        try {
+          if (typeof window !== 'undefined') {
+            const keys = ['easeland_properties', 'easeland_user_properties', 'easeland_owner_properties'];
+            keys.forEach(k => {
+              const raw = localStorage.getItem(k);
+              if (raw) {
+                const parsed = JSON.parse(raw);
+                if (Array.isArray(parsed)) {
+                  localProps.push(...parsed.filter(item => item && typeof item === 'object' && !Array.isArray(item) && (item.id || item.propertyId || item.title)));
+                } else if (parsed && typeof parsed === 'object') {
+                  localProps.push(parsed);
+                }
               }
-            }
-          });
-        }
-      } catch (lErr) { }
+            });
+          }
+        } catch (lErr) { }
+      }
 
-      const queueMap = new Map();
-      const aliasToKey = new Map();
-
-      // 1. Seed fallback from local and firebase props (indexed across id/propertyId/referenceId aliases)
-      [...localProps, ...firebaseProps].forEach(p => {
-        if (!p || typeof p !== 'object') return;
-        const pId = String(p.id || p.propertyId || p.referenceId || '');
-        if (!pId) return;
-        const aliases = getPropertyAliasKeys(p);
-        const existingKey = aliases.map(a => aliasToKey.get(a)).find(Boolean) || pId;
-        queueMap.set(existingKey, { ...(queueMap.get(existingKey) || {}), ...p, id: existingKey, propertyId: existingKey });
-        aliases.forEach(a => aliasToKey.set(a, existingKey));
-      });
-
-      // 2. Authoritative PostgreSQL properties overlay: PostgreSQL ALWAYS takes precedence!
-      postgresProps.forEach(p => {
-        if (!p || typeof p !== 'object') return;
-        const pId = String(p.id || p.propertyId || p.referenceId || '');
-        if (!pId) return;
-        const aliases = getPropertyAliasKeys(p);
-        const existingKey = aliases.map(a => aliasToKey.get(a)).find(Boolean) || pId;
-        const prev = queueMap.get(existingKey) || {};
-        const mergedMedia = [
-          ...(Array.isArray(prev.media) ? prev.media : []),
-          ...(Array.isArray(p.media) ? p.media : []),
-          ...(Array.isArray(p.photos) ? p.photos : [])
-        ];
-        const mergedDocs = [
-          ...(Array.isArray(prev.documents) ? prev.documents : []),
-          ...(Array.isArray(p.documents) ? p.documents : []),
-          ...(Array.isArray(p.propertyDocuments) ? p.propertyDocuments : [])
-        ];
-
-        const merged = mergeAuthoritativeProperty(prev, {
-          ...p,
-          id: existingKey,
-          propertyId: existingKey,
-          deletedByAdmin: Boolean(p.deletedByAdmin || p.status === 'DELETED_BY_ADMIN' || p.listingStatus === 'DELETED_BY_ADMIN'),
-          isDeleted: Boolean(p.isDeleted || p.deletedByAdmin || p.status === 'DELETED_BY_ADMIN'),
-          media: (Array.isArray(p.media) && p.media.length > 0) ? p.media : (mergedMedia.length > 0 ? mergedMedia : prev.media || []),
-          photos: (Array.isArray(p.photos) && p.photos.length > 0) ? p.photos : (prev.photos || []),
-          documents: (Array.isArray(p.documents) && p.documents.length > 0) ? p.documents : (mergedDocs.length > 0 ? mergedDocs : prev.documents || []),
-          videoUrl: p.videoUrl || prev.videoUrl || null,
-          videoLink: p.videoLink || prev.videoLink || null,
-          embeddedVideoUrl: p.embeddedVideoUrl || prev.embeddedVideoUrl || null
-        });
-        queueMap.set(existingKey, merged);
-        aliases.forEach(a => aliasToKey.set(a, existingKey));
-      });
       let deletedIds = [];
       let submittedIds = [];
+      let localAdminDelLedger = [];
       try {
         if (typeof window !== 'undefined') {
           const rawDeleted = localStorage.getItem('easeland_deleted_properties');
@@ -1487,6 +1465,7 @@ export default function AdminPortal({ onNavigate }) {
             try {
               const parsedAdminDel = JSON.parse(rawAdminDel);
               if (Array.isArray(parsedAdminDel) && parsedAdminDel.length > 0) {
+                localAdminDelLedger = parsedAdminDel;
                 fetch('/api/properties/sync-deleted', {
                   method: 'POST',
                   headers: { 'Content-Type': 'application/json' },
@@ -1498,28 +1477,28 @@ export default function AdminPortal({ onNavigate }) {
         }
       } catch (e) { }
 
+      const combinedDeletedLedger = [...serverAdminDeletedLedger, ...localAdminDelLedger];
+      const reconciledList = mergeServerAndFallbackProperties({
+        serverProperties: postgresProps,
+        firestoreProperties: firebaseProps,
+        localProperties: localProps,
+        serverFetchSucceeded,
+        adminDeletedLedger: combinedDeletedLedger,
+        localDeletedIds: deletedIds,
+        getAliasKeys: getPropertyAliasKeys,
+        mergeProperty: mergeAuthoritativeProperty
+      });
+
       const FAKE_DEMO_IDS = ['prop-102', 'prop-104', 'prop-105'];
-      allMergedProps = Array.from(queueMap.values()).filter(p => {
+      allMergedProps = reconciledList.filter(p => {
         if (!p) return false;
         if (isPropertyDeleted(p) || isFakeProperty(p)) return false;
-        const st = String(p.status || p.listingStatus || '').toUpperCase();
-        const lst = String(p.listingStatus || '').toUpperCase();
-        if (st === 'DELETED_BY_ADMIN' || lst === 'DELETED_BY_ADMIN' || p.deletedByAdmin === true || p.isDeleted === true) return false;
+        if (isPropertyInDeletedLedger(p, serverAdminDeletedLedger, deletedIds, { allowTitleMatch: !serverFetchSucceeded })) {
+          return false;
+        }
         const id1 = String(p.id || '').toLowerCase().trim();
         const id2 = String(p.propertyId || '').toLowerCase().trim();
         const id3 = String(p.referenceId || '').toLowerCase().trim();
-        const num1 = id1.replace(/^(el-prop-|prop-)/i, '');
-        const num2 = id2.replace(/^(el-prop-|prop-)/i, '');
-        const num3 = id3.replace(/^(el-prop-|prop-)/i, '');
-        const isDel = deletedIds.some(d => {
-          const dStr = String(d || '').toLowerCase().trim();
-          const dNum = dStr.replace(/^(el-prop-|prop-)/i, '');
-          return (
-            (dStr && (dStr === id1 || dStr === id2 || dStr === id3)) ||
-            (dNum && ((num1 && dNum === num1) || (num2 && dNum === num2) || (num3 && dNum === num3)))
-          );
-        });
-        if (isDel) return false;
         if (FAKE_DEMO_IDS.includes(id1) || FAKE_DEMO_IDS.includes(id2) || FAKE_DEMO_IDS.includes(id3)) return false;
         const ownerName = String(p.owner?.name || p.ownerPublicName || '').toLowerCase();
         const ownerEmail = String(p.owner?.email || p.ownerPrivateEmail || '').toLowerCase();
@@ -1550,11 +1529,18 @@ export default function AdminPortal({ onNavigate }) {
       const initialEnrichedQueue = enrichPropertiesWithOwnerDetails(queue, registeredUsersList, verificationQueue);
       setAllProperties(allMergedProps);
       setVerificationQueue(initialEnrichedQueue);
-      try {
-        if (typeof window !== 'undefined') {
-          localStorage.setItem('easeland_admin_cached_properties', JSON.stringify(allMergedProps));
+      if (serverFetchSucceeded) {
+        if (typeof mockApi.replaceProperties === 'function') {
+          mockApi.replaceProperties(allMergedProps);
         }
-      } catch (eCache) { }
+        syncBrowserPropertyCachesFromServer(allMergedProps, serverAdminDeletedLedger);
+      } else {
+        try {
+          if (typeof window !== 'undefined') {
+            localStorage.setItem('easeland_admin_cached_properties', JSON.stringify(allMergedProps));
+          }
+        } catch (eCache) { }
+      }
 
       if (initialEnrichedQueue.length > 0) {
         setSelectedProperty(prev => {
@@ -1820,6 +1806,12 @@ export default function AdminPortal({ onNavigate }) {
       window.removeEventListener('storage', handleStorageChange);
     };
   }, []);
+
+  useEffect(() => {
+    if (isAdminAuthenticated && !isDataLoadingRef.current) {
+      loadData();
+    }
+  }, [isAdminAuthenticated]);
 
   const filteredAllProperties = React.useMemo(() => {
     return allProperties.filter(p => {

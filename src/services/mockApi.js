@@ -1566,6 +1566,14 @@ export const mockApi = {
     return true;
   },
 
+  replaceProperties: (nextProperties = []) => {
+    const cleanList = Array.isArray(nextProperties) ? nextProperties.filter(p => p && !isFakeProperty(p)) : [];
+    rawProperties = cleanList;
+    properties = deduplicateProperties(cleanList);
+    setStoredData('easeland_properties', properties);
+    return properties;
+  },
+
   // -------------------------------------------------------------
   // 3. ADMIN VERIFICATION & MANAGEMENT APIS
   // -------------------------------------------------------------
