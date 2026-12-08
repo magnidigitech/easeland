@@ -61,6 +61,9 @@ test('Property viewers and uploaders use object-contain fit and provide rotate c
   assert.match(mediaStepSrc, /handleRotateExistingPhoto/);
   assert.match(mediaStepSrc, /className="w-full h-full object-contain group-hover\/img:scale-105/);
   assert.match(mediaStepSrc, /pendingPhotosRef/);
+  assert.match(mediaStepSrc, /grid-cols-1 sm:grid-cols-2 lg:grid-cols-3/);
+  assert.match(mediaStepSrc, /Rotate 90°/);
+  assert.match(mediaStepSrc, /min-w-0 max-w-full/);
 
   assert.match(detailPageSrc, /className="w-full h-full object-contain bg-slate-900"/);
   assert.match(detailsViewSrc, /className="w-full h-full object-contain bg-slate-900"/);
