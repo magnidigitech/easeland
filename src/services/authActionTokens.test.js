@@ -139,6 +139,9 @@ test('buildActionLinkEmailPayload uses deliverability-safe headers and avoids sp
   assert.ok(emailCreate['header:X-Entity-Ref-ID']);
   assert.equal(emailCreate['header:Auto-Submitted'], undefined);
   assert.equal(emailCreate['header:X-Auto-Response-Suppress'], undefined);
+  for (const key of Object.keys(emailCreate)) {
+    assert.equal(/^header:Content-/i.test(key), false, `Forbidden top-level RFC 8621 header: ${key}`);
+  }
 
   const html = emailCreate.bodyValues.bHtml.value;
   assert.match(html, /<title>Reset Your Password — EaseLand<\/title>/);

@@ -201,7 +201,6 @@ export function buildJmapEmailPayload({
               subject,
               'header:Message-ID': `<${uniqueId}@${senderDomain}>`,
               'header:X-Entity-Ref-ID': entityRefId,
-              'header:Content-Language': 'en',
               bodyValues: {
                 bText: { value: plainTextBody, isEncodingProblem: false },
                 bHtml: { value: htmlBody, isEncodingProblem: false }
