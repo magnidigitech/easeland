@@ -5,6 +5,46 @@
 
 const ADMIN_DECISION_STATUSES = ['LIVE', 'APPROVED', 'CHANGES_REQUIRED', 'CHANGES_REQUESTED', 'REJECTED'];
 
+/**
+ * Returns true when payload carries an explicit owner action signal.
+ * Owner submission/draft flags must always override stale admin attribution keys
+ * persisted in legacy property records.
+ */
+export function isExplicitOwnerPropertySubmission(p = {}) {
+  if (!p || typeof p !== 'object') return false;
+  return Boolean(
+    p.isOwnerSubmission === true ||
+    p.isOwnerDraftEdit === true ||
+    p.isExplicitVerificationSubmit === true
+  );
+}
+
+/**
+ * Single authoritative classifier deciding whether a property upsert payload
+ * originates from an Admin auditor or an Owner submission/draft edit.
+ */
+export function resolveIsAdminPropertyAction(p = {}) {
+  if (!p || typeof p !== 'object') return false;
+  if (isExplicitOwnerPropertySubmission(p)) return false;
+
+  const incomingStatusUpper = upper(p.status || p.listing_status || p.listingStatus);
+  const isExplicitDeleteByAdmin = Boolean(
+    p.deletedByAdmin === true ||
+    incomingStatusUpper === 'DELETED_BY_ADMIN'
+  );
+
+  return Boolean(
+    p.isAdminAction === true ||
+    p.isAdminApproval === true ||
+    p.adminVerified === true ||
+    (p.isAdmin === true && (
+      ADMIN_DECISION_STATUSES.includes(incomingStatusUpper) ||
+      isExplicitDeleteByAdmin
+    )) ||
+    (p.verifiedBy && incomingStatusUpper !== 'PENDING_VERIFICATION')
+  );
+}
+
 function upper(val) {
   return String(val || '').trim().toUpperCase();
 }
@@ -116,13 +156,11 @@ export function detectVerificationMailEvent({
     return null;
   }
 
-  const isAdminAction = Boolean(
-    incoming.isAdminAction === true ||
-    incoming.isAdminApproval === true ||
-    incoming.adminVerified === true ||
-    (incoming.isAdmin === true && ADMIN_DECISION_STATUSES.includes(nextStatus)) ||
-    (incoming.verifiedBy && nextStatus !== 'PENDING_VERIFICATION')
-  );
+  const isAdminAction = resolveIsAdminPropertyAction({
+    ...incoming,
+    status: next.listingStatus || next.listing_status || next.status || incoming.status,
+    listingStatus: next.listingStatus || next.listing_status || next.status || incoming.listingStatus
+  });
 
   const notes = String(
     next.ownerFacingNotes ||

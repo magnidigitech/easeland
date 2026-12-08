@@ -863,8 +863,14 @@ export async function updateOwnerProperty(propertyId, ownerId, updates) {
         status: ListingStatus.LIVE,
         isPublished: true,
         isPlatformVerified: true,
+        isAdmin: false,
+        isAdminAction: false,
+        isAdminApproval: false,
+        adminVerified: false,
+        verifiedBy: null,
         updatedAt: new Date().toISOString(),
         isOwnerDraftEdit: true,
+        isOwnerSubmission: true,
         isExplicitVerificationSubmit: true
       };
 
@@ -1039,6 +1045,7 @@ export async function submitPropertyForVerification(propertyId, ownerId, formDat
         is_published: true,
         isPlatformVerified: true,
         isAdmin: false,
+        isAdminAction: false,
         isAdminApproval: false,
         adminVerified: false,
         verifiedBy: null,
@@ -1080,6 +1087,11 @@ export async function submitPropertyForVerification(propertyId, ownerId, formDat
         hasPendingEdits: false,
         pendingReauditData: null,
         reAuditStatus: null,
+        isAdmin: false,
+        isAdminAction: false,
+        isAdminApproval: false,
+        adminVerified: false,
+        verifiedBy: null,
         submittedAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
         isOwnerSubmission: true,
@@ -1520,6 +1532,11 @@ export async function savePropertyDraftStep(propertyId, ownerId, stepData, lastS
         status: ListingStatus.LIVE,
         isPublished: true,
         isPlatformVerified: true,
+        isAdmin: false,
+        isAdminAction: false,
+        isAdminApproval: false,
+        adminVerified: false,
+        verifiedBy: null,
         updatedAt: new Date().toISOString(),
         isOwnerDraftEdit: true
       };

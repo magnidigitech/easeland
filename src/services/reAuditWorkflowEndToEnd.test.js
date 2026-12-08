@@ -411,5 +411,88 @@ describe('EaseLand Re-Audit & Modifications Lifecycle Regression Suite', () => {
     assert.match(reviewStepSrc, /Return to My Dashboard/);
     assert.match(wizardSrc, /prop\.pendingReauditData\?\.media/);
   });
+
+  it('11. Owner re-audit submission overrides legacy persisted admin flags in raw_data and triggers ADMIN REAUDIT event', async () => {
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const {
+      resolveIsAdminPropertyAction,
+      detectVerificationMailEvent
+    } = await import('../utils/verificationNotifications.js');
+
+    const legacyApprovedPayloadWithOwnerSubmit = {
+      propertyId: 'prop_1796706606263',
+      title: 'Kaza Venture',
+      status: 'LIVE',
+      listingStatus: 'LIVE',
+      isPublished: true,
+      isPlatformVerified: true,
+      isAdmin: true,
+      isAdminAction: true,
+      isAdminApproval: true,
+      adminVerified: true,
+      verifiedBy: 'admin_auditor',
+      isOwnerDraftEdit: true,
+      isOwnerSubmission: true,
+      isExplicitVerificationSubmit: true,
+      hasPendingEdits: true,
+      reAuditStatus: 'PENDING_VERIFICATION',
+      pendingReauditData: {
+        title: 'Kaza Venture Phase 2',
+        price: 8500000
+      }
+    };
+
+    assert.strictEqual(
+      resolveIsAdminPropertyAction(legacyApprovedPayloadWithOwnerSubmit),
+      false,
+      'Owner re-audit submission MUST NOT be misclassified as admin action even with legacy raw_data flags'
+    );
+
+    const adminApprovePayload = {
+      propertyId: 'prop_1796706606263',
+      status: 'LIVE',
+      listingStatus: 'LIVE',
+      isAdmin: true,
+      isAdminAction: true,
+      isAdminApproval: true,
+      adminVerified: true,
+      isOwnerDraftEdit: false,
+      isOwnerSubmission: false
+    };
+    assert.strictEqual(
+      resolveIsAdminPropertyAction(adminApprovePayload),
+      true,
+      'Explicit Admin approval without owner submission flags must still classify as admin action'
+    );
+
+    const mailEvent = detectVerificationMailEvent({
+      previousProperty: {
+        propertyId: 'prop_1796706606263',
+        listingStatus: 'LIVE',
+        status: 'LIVE',
+        hasPendingEdits: false,
+        reAuditStatus: null
+      },
+      nextProperty: {
+        propertyId: 'prop_1796706606263',
+        listingStatus: 'LIVE',
+        status: 'LIVE',
+        hasPendingEdits: true,
+        reAuditStatus: 'PENDING_VERIFICATION',
+        pendingReauditData: { title: 'Kaza Venture Phase 2' }
+      },
+      incomingPayload: legacyApprovedPayloadWithOwnerSubmit
+    });
+
+    assert.strictEqual(mailEvent?.eventType, 'ADMIN_NEW_SUBMISSION');
+    assert.strictEqual(mailEvent?.submissionKind, 'REAUDIT');
+
+    const serverSrc = fs.readFileSync(path.join(process.cwd(), 'server.js'), 'utf8');
+    assert.match(serverSrc, /delete updated\.isAdminAction;/);
+    assert.match(serverSrc, /delete updated\.isAdminApproval;/);
+    assert.match(serverSrc, /delete updated\.isAdmin;/);
+    assert.match(serverSrc, /delete updated\.adminVerified;/);
+  });
 });
 

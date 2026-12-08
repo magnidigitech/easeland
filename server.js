@@ -24,7 +24,9 @@ import {
 } from './src/services/stalwartMail.js';
 import {
   detectVerificationMailEvent,
-  extractOwnerEmailCandidates
+  extractOwnerEmailCandidates,
+  isExplicitOwnerPropertySubmission,
+  resolveIsAdminPropertyAction as resolveSharedAdminPropertyAction
 } from './src/utils/verificationNotifications.js';
 import {
   detectAdminUserActionMailEvent,
@@ -509,26 +511,7 @@ function recordAdminDeletedItem(item) {
 
 
 function resolveIsAdminPropertyAction(p = {}) {
-  if (!p || typeof p !== 'object') return false;
-  const incomingStatusUpper = String(p.status || p.listing_status || p.listingStatus || '').toUpperCase();
-  const isExplicitDeleteByAdmin = Boolean(
-    p.deletedByAdmin === true ||
-    incomingStatusUpper === 'DELETED_BY_ADMIN'
-  );
-  return Boolean(
-    p.isAdminAction === true ||
-    p.isAdminApproval === true ||
-    p.adminVerified === true ||
-    (p.isAdmin === true && (
-      incomingStatusUpper === 'LIVE' ||
-      incomingStatusUpper === 'APPROVED' ||
-      incomingStatusUpper === 'CHANGES_REQUIRED' ||
-      incomingStatusUpper === 'CHANGES_REQUESTED' ||
-      incomingStatusUpper === 'REJECTED' ||
-      isExplicitDeleteByAdmin
-    )) ||
-    (p.verifiedBy && incomingStatusUpper !== 'PENDING_VERIFICATION')
-  );
+  return resolveSharedAdminPropertyAction(p);
 }
 
 function saveLocalProperty(p, existingOverride = null) {
@@ -546,7 +529,11 @@ function saveLocalProperty(p, existingOverride = null) {
     existing.deletedByAdmin === true
   );
 
-  const isAdminAction = resolveIsAdminPropertyAction(p) || (p.isAdmin === true && existing.deletedByAdmin === true);
+  const isAdminAction = resolveIsAdminPropertyAction(p) || (
+    !isExplicitOwnerPropertySubmission(p) &&
+    p.isAdmin === true &&
+    existing.deletedByAdmin === true
+  );
 
   const isExplicitOwnerSubmission = !isAdminAction && Boolean(
     p.isOwnerSubmission === true ||
@@ -804,8 +791,12 @@ function saveLocalProperty(p, existingOverride = null) {
     }
   }
 
-  // Strip transient submit trigger flag so it is never persisted across subsequent draft saves
+  // Strip transient request-intent flags so they never persist into raw_data and hijack future owner edits
   delete updated.isExplicitVerificationSubmit;
+  delete updated.isAdminAction;
+  delete updated.isAdminApproval;
+  delete updated.isAdmin;
+  delete updated.adminVerified;
 
   localPropsMap.set(pId, updated);
 
