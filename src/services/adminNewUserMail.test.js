@@ -761,6 +761,7 @@ test('buildUserWelcomeEmailPayload & sendStalwartWelcomeUserEmail render profess
   assert.match(emailObj.bodyValues.bHtml.value, /9848012345/);
   assert.match(emailObj.bodyValues.bHtml.value, /Vijayawada, Andhra Pradesh/);
   assert.match(emailObj.bodyValues.bHtml.value, /Open My EaseLand Dashboard/);
+  assert.match(emailObj.bodyValues.bHtml.value, /display:block;width:100%;box-sizing:border-box/);
   assert.match(emailObj.bodyValues.bText.value, /Google OAuth/);
 
   clearJmapContextCache();

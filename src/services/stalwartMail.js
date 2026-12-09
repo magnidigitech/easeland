@@ -226,6 +226,25 @@ export function buildJmapEmailPayload({
   };
 }
 
+function renderFullWidthCtaButtonHtml({
+  href,
+  label,
+  marginBottomPx = 16,
+  fontSizePx = 14,
+  paddingY = 13,
+  paddingX = 24,
+  escapeHref = true
+}) {
+  const finalHref = escapeHref ? escapeHtml(href) : href;
+  return `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="width:100%;margin:0 0 ${marginBottomPx}px 0;">
+          <tr>
+            <td align="center" width="100%" style="width:100%;border-radius:10px;background-color:#071026;border:2px solid #f59e0b;">
+              <a href="${finalHref}" target="_blank" rel="noopener noreferrer" style="display:block;width:100%;box-sizing:border-box;padding:${paddingY}px ${paddingX}px;font-size:${fontSizePx}px;font-weight:700;color:#f59e0b;text-decoration:none;text-align:center;">${escapeHtml(label)}</a>
+            </td>
+          </tr>
+        </table>`;
+}
+
 /**
  * Builds a clean, multipart (text/plain + text/html) 2FA OTP JMAP request payload.
  */
@@ -336,13 +355,7 @@ export function buildActionLinkEmailPayload({
     DEFAULT_APP_URL
   ].join('\n');
 
-  const primaryBlockHtml = `<table role="presentation" cellspacing="0" cellpadding="0" style="margin:0 0 18px 0;">
-          <tr>
-            <td align="center" style="border-radius:10px;background-color:#071026;border:2px solid #f59e0b;">
-              <a href="${safeActionUrl}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:14px 28px;font-size:15px;font-weight:700;color:#f59e0b;text-decoration:none;">${escapeHtml(ctaLabel)}</a>
-            </td>
-          </tr>
-        </table>
+  const primaryBlockHtml = `${renderFullWidthCtaButtonHtml({ href: safeActionUrl, label: ctaLabel, marginBottomPx: 18, fontSizePx: 15, paddingY: 14, paddingX: 28, escapeHref: false })}
         <p style="margin:0 0 18px 0;font-size:12px;line-height:1.5;color:#64748b;">Need the plain-text link? Open the plain-text view of this email or use the button above directly.</p>`;
 
   const htmlBody = renderEaseLandEmailHtml({
@@ -552,13 +565,7 @@ export function buildAdminPropertySubmissionEmailPayload({
   const primaryBlockHtml = `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:0 0 18px 0;background-color:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;overflow:hidden;">
           ${renderSummaryRowsHtml(rows)}
         </table>
-        <table role="presentation" cellspacing="0" cellpadding="0" style="margin:0 0 16px 0;">
-          <tr>
-            <td align="center" style="border-radius:10px;background-color:#071026;border:2px solid #f59e0b;">
-              <a href="${escapeHtml(adminQueueUrl)}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:13px 26px;font-size:14px;font-weight:700;color:#f59e0b;text-decoration:none;">Open Admin Verification Queue</a>
-            </td>
-          </tr>
-        </table>`;
+        ${renderFullWidthCtaButtonHtml({ href: adminQueueUrl, label: 'Open Admin Verification Queue' })}`;
 
   const htmlBody = renderEaseLandEmailHtml({
     eyebrow: copy.eyebrow,
@@ -659,13 +666,7 @@ export function buildOwnerPropertyDecisionEmailPayload({
         <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:0 0 18px 0;background-color:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;overflow:hidden;">
           ${renderSummaryRowsHtml(rows)}
         </table>
-        <table role="presentation" cellspacing="0" cellpadding="0" style="margin:0 0 16px 0;">
-          <tr>
-            <td align="center" style="border-radius:10px;background-color:#071026;border:2px solid #f59e0b;">
-              <a href="${escapeHtml(ctaUrl)}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:13px 26px;font-size:14px;font-weight:700;color:#f59e0b;text-decoration:none;">${escapeHtml(cfg.ctaLabel)}</a>
-            </td>
-          </tr>
-        </table>`;
+        ${renderFullWidthCtaButtonHtml({ href: ctaUrl, label: cfg.ctaLabel })}`;
 
   const htmlBody = renderEaseLandEmailHtml({
     eyebrow: cfg.eyebrow,
@@ -750,13 +751,7 @@ export function buildAdminNewUserEmailPayload({
         <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:0 0 18px 0;background-color:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;overflow:hidden;">
           ${renderSummaryRowsHtml(rows)}
         </table>
-        <table role="presentation" cellspacing="0" cellpadding="0" style="margin:0 0 16px 0;">
-          <tr>
-            <td align="center" style="border-radius:10px;background-color:#071026;border:2px solid #f59e0b;">
-              <a href="${escapeHtml(adminUsersUrl)}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:13px 26px;font-size:14px;font-weight:700;color:#f59e0b;text-decoration:none;">Open Admin User Directory</a>
-            </td>
-          </tr>
-        </table>`;
+        ${renderFullWidthCtaButtonHtml({ href: adminUsersUrl, label: 'Open Admin User Directory' })}`;
 
   const htmlBody = renderEaseLandEmailHtml({
     eyebrow: 'New Account Created',
@@ -878,13 +873,7 @@ export function buildAdminVisitorLeadEmailPayload({
         <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:0 0 18px 0;background-color:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;overflow:hidden;">
           ${renderSummaryRowsHtml(rows)}
         </table>
-        <table role="presentation" cellspacing="0" cellpadding="0" style="margin:0 0 16px 0;">
-          <tr>
-            <td align="center" style="border-radius:10px;background-color:#071026;border:2px solid #f59e0b;">
-              <a href="${escapeHtml(crmUrl)}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:13px 26px;font-size:14px;font-weight:700;color:#f59e0b;text-decoration:none;">Open EaseLand CRM</a>
-            </td>
-          </tr>
-        </table>`;
+        ${renderFullWidthCtaButtonHtml({ href: crmUrl, label: 'Open EaseLand CRM' })}`;
 
   const htmlBody = renderEaseLandEmailHtml({
     eyebrow: 'Free VIP Assistance Request',
@@ -977,13 +966,10 @@ export function buildAdminGeneralContactEmailPayload({
           <p style="margin:0 0 6px 0;font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:0.8px;color:#64748b;">Message</p>
           <p style="margin:0;font-size:14px;line-height:1.65;color:#0f172a;">${safeMessageHtml}</p>
         </div>
-        <table role="presentation" cellspacing="0" cellpadding="0" style="margin:0 0 16px 0;">
-          <tr>
-            <td align="center" style="border-radius:10px;background-color:#071026;border:2px solid #f59e0b;">
-              <a href="${escapeHtml(mailtoReplyHref)}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:13px 26px;font-size:14px;font-weight:700;color:#f59e0b;text-decoration:none;">${senderEmail ? `Reply to ${escapeHtml(senderName)}` : 'Open EaseLand CRM'}</a>
-            </td>
-          </tr>
-        </table>`;
+        ${renderFullWidthCtaButtonHtml({
+          href: mailtoReplyHref,
+          label: senderEmail ? `Reply to ${senderName}` : 'Open EaseLand CRM'
+        })}`;
 
   const htmlBody = renderEaseLandEmailHtml({
     eyebrow: 'Get in Touch Form',
@@ -1233,13 +1219,7 @@ export function buildUserGovernanceActionEmailPayload({
         <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:0 0 18px 0;background-color:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;overflow:hidden;">
           ${renderSummaryRowsHtml(rows)}
         </table>
-        <table role="presentation" cellspacing="0" cellpadding="0" style="margin:0 0 16px 0;">
-          <tr>
-            <td align="center" style="border-radius:10px;background-color:#071026;border:2px solid #f59e0b;">
-              <a href="${escapeHtml(ctaUrl)}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:13px 26px;font-size:14px;font-weight:700;color:#f59e0b;text-decoration:none;">${escapeHtml(cfg.ctaLabel)}</a>
-            </td>
-          </tr>
-        </table>`;
+        ${renderFullWidthCtaButtonHtml({ href: ctaUrl, label: cfg.ctaLabel })}`;
 
   const htmlBody = renderEaseLandEmailHtml({
     eyebrow: cfg.eyebrow,
@@ -1696,21 +1676,9 @@ export function buildUserWelcomeEmailPayload({
 
   const statusBadgeText = safeVerifyUrl ? 'ACCOUNT CREATED • VERIFY EMAIL' : 'ACCOUNT ACTIVE & ONBOARDED';
   const primaryCtaHtml = safeVerifyUrl
-    ? `<table role="presentation" cellspacing="0" cellpadding="0" style="margin:0 0 12px 0;">
-          <tr>
-            <td align="center" style="border-radius:10px;background-color:#071026;border:2px solid #f59e0b;">
-              <a href="${escapeHtml(safeVerifyUrl)}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:13px 26px;font-size:14px;font-weight:700;color:#f59e0b;text-decoration:none;">Verify Email Address</a>
-            </td>
-          </tr>
-        </table>
-        <p style="margin:0 0 16px 0;font-size:12px;color:#475569;">Or go straight to your <a href="${escapeHtml(dashboardUrl)}" style="color:#0b2545;font-weight:700;text-decoration:underline;">EaseLand Dashboard</a>.</p>`
-    : `<table role="presentation" cellspacing="0" cellpadding="0" style="margin:0 0 16px 0;">
-          <tr>
-            <td align="center" style="border-radius:10px;background-color:#071026;border:2px solid #f59e0b;">
-              <a href="${escapeHtml(dashboardUrl)}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:13px 26px;font-size:14px;font-weight:700;color:#f59e0b;text-decoration:none;">Open My EaseLand Dashboard</a>
-            </td>
-          </tr>
-        </table>`;
+    ? `${renderFullWidthCtaButtonHtml({ href: safeVerifyUrl, label: 'Verify Email Address', marginBottomPx: 12 })}
+        <p style="margin:0 0 16px 0;font-size:12px;color:#475569;text-align:center;">Or go straight to your <a href="${escapeHtml(dashboardUrl)}" style="color:#0b2545;font-weight:700;text-decoration:underline;">EaseLand Dashboard</a>.</p>`
+    : renderFullWidthCtaButtonHtml({ href: dashboardUrl, label: 'Open My EaseLand Dashboard' });
 
   const primaryBlockHtml = `<div style="margin:0 0 16px 0;">
           <span style="display:inline-block;padding:6px 12px;border-radius:999px;background-color:#ecfdf5;border:1px solid #10b981;color:#065f46;font-size:11px;font-weight:800;letter-spacing:0.8px;text-transform:uppercase;">${statusBadgeText}</span>
@@ -1861,13 +1829,7 @@ export function buildAdminUserProfileUpdatedEmailPayload({
         <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:0 0 18px 0;background-color:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;overflow:hidden;">
           ${renderSummaryRowsHtml(currentRows)}
         </table>
-        <table role="presentation" cellspacing="0" cellpadding="0" style="margin:0 0 16px 0;">
-          <tr>
-            <td align="center" style="border-radius:10px;background-color:#071026;border:2px solid #f59e0b;">
-              <a href="${escapeHtml(adminUsersUrl)}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:13px 26px;font-size:14px;font-weight:700;color:#f59e0b;text-decoration:none;">Open Admin User Directory</a>
-            </td>
-          </tr>
-        </table>`;
+        ${renderFullWidthCtaButtonHtml({ href: adminUsersUrl, label: 'Open Admin User Directory' })}`;
 
   const htmlBody = renderEaseLandEmailHtml({
     eyebrow: 'Profile Update Alert',
@@ -1980,13 +1942,7 @@ export function buildUserSelfDeletedConfirmationEmailPayload({
         <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:0 0 18px 0;background-color:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;overflow:hidden;">
           ${renderSummaryRowsHtml(summaryRows)}
         </table>
-        <table role="presentation" cellspacing="0" cellpadding="0" style="margin:0 0 16px 0;">
-          <tr>
-            <td align="center" style="border-radius:10px;background-color:#071026;border:2px solid #f59e0b;">
-              <a href="${escapeHtml(homeUrl)}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:13px 26px;font-size:14px;font-weight:700;color:#f59e0b;text-decoration:none;">Visit EaseLand</a>
-            </td>
-          </tr>
-        </table>`;
+        ${renderFullWidthCtaButtonHtml({ href: homeUrl, label: 'Visit EaseLand' })}`;
 
   const htmlBody = renderEaseLandEmailHtml({
     eyebrow: 'Account Deletion Confirmed',
@@ -2097,13 +2053,7 @@ export function buildAdminUserSelfDeletedEmailPayload({
         <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:0 0 18px 0;background-color:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;overflow:hidden;">
           ${renderSummaryRowsHtml(summaryRows)}
         </table>
-        <table role="presentation" cellspacing="0" cellpadding="0" style="margin:0 0 16px 0;">
-          <tr>
-            <td align="center" style="border-radius:10px;background-color:#071026;border:2px solid #f59e0b;">
-              <a href="${escapeHtml(adminUsersUrl)}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:13px 26px;font-size:14px;font-weight:700;color:#f59e0b;text-decoration:none;">Open Admin User Directory</a>
-            </td>
-          </tr>
-        </table>`;
+        ${renderFullWidthCtaButtonHtml({ href: adminUsersUrl, label: 'Open Admin User Directory' })}`;
 
   const htmlBody = renderEaseLandEmailHtml({
     eyebrow: 'Member Account Deleted',
