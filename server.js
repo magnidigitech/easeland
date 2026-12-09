@@ -4167,18 +4167,12 @@ app.post('/api/auth/security-setup-notification', async (req, res) => {
   try {
     const { uid, email, userName, twoFactorType, setupMethod, eventType, preferences, notifySetup } = req.body || {};
     const targetUid = String(uid || '').trim();
-    const isExplicitDisable = String(eventType || '').trim().toUpperCase() === 'DISABLED' || Boolean(notifySetup === true && preferences?.enable2FA === false);
-    const resolvedEventType = isExplicitDisable ? 'DISABLED' : 'ENABLED';
-    const shouldSendMail = Boolean(
-      notifySetup === true ||
-      isExplicitDisable ||
-      (preferences?.enable2FA === true && preferences?.twoFactorExplicitlyEnabled === true) ||
-      (!preferences && (setupMethod || twoFactorType))
-    );
 
     let targetEmail = normalizeEmailAddress(email);
     let targetName = String(userName || '').trim();
     let previousPgMethod = '';
+    let previousPgEnabled = false;
+    let previousPgSecret = '';
 
     const P = String.fromCharCode(36);
     if (pgPool && (targetUid || targetEmail)) {
@@ -4191,7 +4185,21 @@ app.post('/api/auth/security-setup-notification', async (req, res) => {
           const r = uRes.rows[0];
           if (!targetEmail) targetEmail = normalizeEmailAddress(r.email || r.raw_data?.email);
           if (!targetName) targetName = String(r.display_name || r.raw_data?.displayName || r.raw_data?.name || '').trim();
-          previousPgMethod = String(r.raw_data?.twoFactorType || r.raw_data?.security?.twoFactorType || '').trim().toUpperCase();
+          previousPgEnabled = Boolean(
+            r.raw_data?.security?.enable2FA === true ||
+            r.raw_data?.communicationPreferences?.enable2FA === true
+          );
+          previousPgSecret = String(
+            r.raw_data?.security?.totpSecret ||
+            r.raw_data?.communicationPreferences?.totpSecret ||
+            ''
+          ).trim();
+          previousPgMethod = String(
+            r.raw_data?.twoFactorType ||
+            r.raw_data?.security?.twoFactorType ||
+            r.raw_data?.communicationPreferences?.twoFactorType ||
+            (previousPgSecret ? 'AUTHENTICATOR_APP' : '')
+          ).trim().toUpperCase();
         }
         if (preferences && typeof preferences === 'object') {
           const patchPayload = {
@@ -4217,6 +4225,21 @@ app.post('/api/auth/security-setup-notification', async (req, res) => {
         previousPgMethod = String(cached?.twoFactorType || cached?.security?.twoFactorType || '').trim().toUpperCase();
       }
     }
+
+    const isExplicitDisable = Boolean(
+      String(eventType || '').trim().toUpperCase() === 'DISABLED' ||
+      (
+        preferences?.enable2FA === false &&
+        (notifySetup === true || previousPgEnabled || previousPgMethod || previousPgSecret || setupMethod || twoFactorType)
+      )
+    );
+    const resolvedEventType = isExplicitDisable ? 'DISABLED' : 'ENABLED';
+    const shouldSendMail = Boolean(
+      notifySetup === true ||
+      isExplicitDisable ||
+      (preferences?.enable2FA === true && preferences?.twoFactorExplicitlyEnabled === true) ||
+      (!preferences && (setupMethod || twoFactorType))
+    );
 
     const methodRaw = String(setupMethod || twoFactorType || preferences?.twoFactorType || previousPgMethod || '').trim().toUpperCase();
     const resolvedMethod = (methodRaw === 'AUTHENTICATOR_APP' || methodRaw === 'AUTHENTICATOR' || methodRaw === 'TOTP')

@@ -172,6 +172,9 @@ export default function App() {
   }, []);
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
   const [profileModalInitialTab, setProfileModalInitialTab] = useState('profile');
+  const [pendingSecuritySettingsOpen, setPendingSecuritySettingsOpen] = useState(
+    () => Boolean(initialPageState.page === 'dashboard' && initialPageState.tab === 'security')
+  );
   const openProfileSettings = (tab = 'profile') => {
     setProfileModalInitialTab(tab === 'security' ? 'security' : 'profile');
     setIsProfileModalOpen(true);
@@ -542,8 +545,14 @@ export default function App() {
           tabToUse = sessionStorage.getItem('easeland_active_dashboard_tab');
         } catch (e) {}
       }
-      setDashboardTab(tabToUse || 'overview');
-      setDashboardTabKey(Date.now());
+      if (tabToUse === 'security') {
+        setDashboardTab('account');
+        setDashboardTabKey(Date.now());
+        setPendingSecuritySettingsOpen(true);
+      } else {
+        setDashboardTab(tabToUse || 'overview');
+        setDashboardTabKey(Date.now());
+      }
     }
   };
 
@@ -584,6 +593,22 @@ export default function App() {
       window.removeEventListener('easeland-user-profile-updated', handleProfileUpdated);
     };
   }, []);
+
+  useEffect(() => {
+    if (!pendingSecuritySettingsOpen || authLoading) return;
+    if (!currentUser) {
+      setPendingSecuritySettingsOpen(false);
+      setAuthIntent('security');
+      setIsAuthModalOpen(true);
+      return;
+    }
+    if (isProfileIncomplete) return;
+    setPendingSecuritySettingsOpen(false);
+    setActivePage('dashboard');
+    setDashboardTab('account');
+    setDashboardTabKey(Date.now());
+    openProfileSettings('security');
+  }, [pendingSecuritySettingsOpen, authLoading, currentUser, isProfileIncomplete]);
 
   useEffect(() => {
     if (typeof window !== 'undefined') {
@@ -899,7 +924,13 @@ export default function App() {
     if (isProfileIncomplete) {
       return;
     }
-    if (intent === 'post-property') {
+    if (intent === 'security') {
+      setPendingSecuritySettingsOpen(false);
+      setDashboardTab('account');
+      setDashboardTabKey(Date.now());
+      changeActivePage('dashboard', { tab: 'account' });
+      openProfileSettings('security');
+    } else if (intent === 'post-property') {
       const missingFields = checkProfileComplete(authenticatedUser, authProfile);
       if (missingFields.length > 0) {
         setIncompleteProfileFields(missingFields);

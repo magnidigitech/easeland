@@ -2197,7 +2197,7 @@ export function buildSecuritySetupEmailPayload({
   const cfg = methodCfg[normalizedEvent];
   const isDisabled = normalizedEvent === 'DISABLED';
   const baseApp = String(appUrl || DEFAULT_APP_URL).replace(/\/+$/, '');
-  const securityUrl = normalizeActionUrl(`${baseApp}/dashboard`) || `${DEFAULT_APP_URL}/dashboard`;
+  const securityUrl = normalizeActionUrl(`${baseApp}/dashboard?tab=security`) || `${DEFAULT_APP_URL}/dashboard?tab=security`;
   const cleanName = String(userName || '').trim();
   const greetingName = cleanName && cleanName !== 'EaseLand User' ? cleanName : 'there';
   const safeTimeLabel = String(configuredAtLabel || formatAccountCreatedTimestamp(new Date().toISOString()));

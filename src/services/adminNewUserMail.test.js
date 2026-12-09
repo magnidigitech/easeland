@@ -1181,8 +1181,10 @@ test('Security disabled warning emails fire for Email OTP, Authenticator App, an
     assert.match(msg.subject, expectedSubject);
     assert.match(msg.bodyValues.bHtml.value, expectedBadge);
     assert.match(msg.bodyValues.bHtml.value, /Take Action — Secure My Account/);
+    assert.match(msg.bodyValues.bHtml.value, /https:\/\/easeland\.in\/dashboard\?tab=security/);
     assert.match(msg.bodyValues.bHtml.value, /If you did not/i);
     assert.match(msg.bodyValues.bHtml.value, /display:block;width:100%;box-sizing:border-box/);
+    assert.match(msg.bodyValues.bText.value, /https:\/\/easeland\.in\/dashboard\?tab=security/);
     assert.match(msg.bodyValues.bText.value, /Take immediate action/i);
   }
 
@@ -1214,4 +1216,18 @@ test('Security disabled warning emails fire for Email OTP, Authenticator App, an
   assert.match(sent[0].subject, /Security warning: 4-Digit MPIN disabled/i);
   assert.deepEqual(sent[0].to, [{ email: 'arjun@example.com' }]);
   clearJmapContextCache();
+
+  const rootDir = path.resolve(__dirname, '../..');
+  const appSource = fs.readFileSync(path.join(rootDir, 'src/App.jsx'), 'utf8');
+  const routeUtilsSource = fs.readFileSync(path.join(rootDir, 'src/utils/routeUtils.js'), 'utf8');
+  const dashboardSource = fs.readFileSync(path.join(rootDir, 'src/components/UserDashboard.jsx'), 'utf8');
+  const profileModalSource = fs.readFileSync(path.join(rootDir, 'src/components/ProfileSettingsModal.jsx'), 'utf8');
+  const authContextSource = fs.readFileSync(path.join(rootDir, 'src/context/AuthContext.jsx'), 'utf8');
+  assert.match(appSource, /pendingSecuritySettingsOpen/);
+  assert.match(appSource, /openProfileSettings\('security'\)/);
+  assert.match(routeUtilsSource, /\/dashboard\/security/);
+  assert.match(dashboardSource, /lower === 'security'/);
+  assert.match(profileModalSource, /setDisableTargetMethod\('AUTHENTICATOR_APP'\)/);
+  assert.match(profileModalSource, /disabledTwoFactorType:\s*activeMethodToDisable/);
+  assert.match(authContextSource, /explicitDisabledType/);
 });

@@ -94,7 +94,7 @@ export default function UserDashboard({
     if (lower === 'properties' || lower === 'my-properties' || lower === 'listings') return 'properties';
     if (lower === 'verification' || lower === 'verification-status') return 'verification';
     if (lower === 'wishlist' || lower === 'saved') return 'wishlist';
-    if (lower === 'account' || lower === 'account-settings' || lower === 'settings' || lower === 'profile') return 'account';
+    if (lower === 'account' || lower === 'account-settings' || lower === 'settings' || lower === 'profile' || lower === 'security' || lower === 'security-settings' || lower === 'password') return 'account';
     if (lower === 'enquiries' || lower === 'inquiries' || lower === 'messages') return 'enquiries';
     if (lower === 'notifications') return 'notifications';
     return 'overview';

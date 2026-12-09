@@ -1177,24 +1177,40 @@ export function AuthProvider({ children }) {
     const targetEmail = user.email || profile?.email || '';
     const targetName = user.displayName || user.name || profile?.displayName || profile?.name || '';
     const prev2FAConfig = resolveTwoFactorConfig(profile);
+    const { disabledTwoFactorType: explicitDisabledType, ...cleanPreferences } = preferences || {};
 
-    const fsRes = await updateCommunicationPreferences(effectiveUid, preferences).catch((err) => ({
+    const fsRes = await updateCommunicationPreferences(effectiveUid, cleanPreferences).catch((err) => ({
       success: false,
       error: err?.message || 'Firestore update failed'
     }));
 
     const isEnabling2FA = Boolean(
-      preferences?.enable2FA === true && preferences?.twoFactorExplicitlyEnabled === true
+      cleanPreferences?.enable2FA === true && cleanPreferences?.twoFactorExplicitlyEnabled === true
     );
     const isDisabling2FA = Boolean(
       !isEnabling2FA &&
-      preferences?.enable2FA === false &&
-      (prev2FAConfig.enabled || profile?.twoFactorType || profile?.security?.twoFactorType)
+      cleanPreferences?.enable2FA === false &&
+      (
+        explicitDisabledType ||
+        prev2FAConfig.enabled ||
+        profile?.twoFactorType ||
+        profile?.security?.twoFactorType ||
+        profile?.communicationPreferences?.twoFactorType ||
+        profile?.security?.totpSecret ||
+        profile?.communicationPreferences?.totpSecret
+      )
     );
     const twoFactorMethod = isEnabling2FA
-      ? String(preferences?.twoFactorType || 'EMAIL').trim().toUpperCase()
+      ? String(cleanPreferences?.twoFactorType || 'EMAIL').trim().toUpperCase()
       : (isDisabling2FA
-        ? String(prev2FAConfig.twoFactorType || profile?.twoFactorType || profile?.security?.twoFactorType || 'EMAIL').trim().toUpperCase()
+        ? String(
+            explicitDisabledType ||
+            prev2FAConfig.twoFactorType ||
+            profile?.twoFactorType ||
+            profile?.security?.twoFactorType ||
+            profile?.communicationPreferences?.twoFactorType ||
+            (profile?.security?.totpSecret || profile?.communicationPreferences?.totpSecret ? 'AUTHENTICATOR_APP' : 'EMAIL')
+          ).trim().toUpperCase()
         : '');
     const securityEventType = isDisabling2FA ? 'DISABLED' : (isEnabling2FA ? 'ENABLED' : '');
 
@@ -1212,7 +1228,7 @@ export function AuthProvider({ children }) {
             twoFactorType: twoFactorMethod,
             setupMethod: twoFactorMethod,
             eventType: securityEventType,
-            preferences,
+            preferences: cleanPreferences,
             notifySetup: isEnabling2FA || isDisabling2FA
           })
         });
@@ -1237,8 +1253,8 @@ export function AuthProvider({ children }) {
     try {
       const nextProfile = {
         ...(profile || {}),
-        security: { ...((profile && profile.security) || {}), ...preferences },
-        communicationPreferences: { ...((profile && profile.communicationPreferences) || {}), ...preferences }
+        security: { ...((profile && profile.security) || {}), ...cleanPreferences },
+        communicationPreferences: { ...((profile && profile.communicationPreferences) || {}), ...cleanPreferences }
       };
       setProfile(nextProfile);
       if (typeof window !== 'undefined' && effectiveUid) {

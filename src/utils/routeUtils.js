@@ -59,6 +59,10 @@ export function parseRouteFromUrl(customLocation = null) {
   if (cleanPath === '/sell') return { page: 'sell', propId: null, filters: null, tab: 'overview' };
   if (cleanPath === '/post-property') return { page: 'post-property', propId: null, filters: null, tab: 'overview' };
 
+  if (cleanPath === '/dashboard/security' || cleanPath === '/security') {
+    return { page: 'dashboard', propId: null, filters: null, tab: 'security' };
+  }
+
   if (cleanPath === '/dashboard') {
     let tabParam = urlParams.get('tab');
     if (!tabParam && !customLocation && typeof window !== 'undefined') {

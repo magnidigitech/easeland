@@ -105,6 +105,7 @@ export default function ProfileSettingsModal({ isOpen, onClose, onUserUpdated, i
   const [copiedSecret, setCopiedSecret] = useState(false);
 
   const [showDisable2FAModal, setShowDisable2FAModal] = useState(false);
+  const [disableTargetMethod, setDisableTargetMethod] = useState('');
   const [isDisabling2FA, setIsDisabling2FA] = useState(false);
 
   // Email OTP (2FA) Setup States
@@ -447,12 +448,16 @@ export default function ProfileSettingsModal({ isOpen, onClose, onUserUpdated, i
   };
 
   const handleDisable2FA = async () => {
+    const activeMethodToDisable =
+      disableTargetMethod ||
+      (isTotpActive ? 'AUTHENTICATOR_APP' : (isEmail2FAActive ? 'EMAIL' : ''));
     setIsDisabling2FA(true);
     const res = await updatePreferencesData({
       enable2FA: false,
       twoFactorExplicitlyEnabled: false,
       totpSecret: null,
-      twoFactorType: null
+      twoFactorType: null,
+      ...(activeMethodToDisable ? { disabledTwoFactorType: activeMethodToDisable } : {})
     });
     setIsDisabling2FA(false);
 
@@ -465,6 +470,7 @@ export default function ProfileSettingsModal({ isOpen, onClose, onUserUpdated, i
       clear2FAVerifiedForSession(user.uid);
     }
 
+    setDisableTargetMethod('');
     setShowDisable2FAModal(false);
     setSuccessMsg('Two-step verification has been turned off.');
     setTimeout(() => setSuccessMsg(null), 4000);
@@ -899,7 +905,10 @@ export default function ProfileSettingsModal({ isOpen, onClose, onUserUpdated, i
                         </button>
                         <button
                           type="button"
-                          onClick={() => setShowDisable2FAModal(true)}
+                          onClick={() => {
+                            setDisableTargetMethod('AUTHENTICATOR_APP');
+                            setShowDisable2FAModal(true);
+                          }}
                           className="px-3 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold text-xs rounded-xl border border-rose-200 flex items-center gap-1.5 transition-colors cursor-pointer"
                         >
                           <span>Turn Off</span>
@@ -959,7 +968,10 @@ export default function ProfileSettingsModal({ isOpen, onClose, onUserUpdated, i
                       <div className="flex items-center gap-2">
                         <button
                           type="button"
-                          onClick={() => setShowDisable2FAModal(true)}
+                          onClick={() => {
+                            setDisableTargetMethod('EMAIL');
+                            setShowDisable2FAModal(true);
+                          }}
                           className="px-3 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold text-xs rounded-xl border border-rose-200 flex items-center gap-1.5 transition-colors cursor-pointer"
                         >
                           <span>Turn Off</span>
@@ -1700,12 +1712,15 @@ export default function ProfileSettingsModal({ isOpen, onClose, onUserUpdated, i
             </div>
             <h3 className="text-sm font-black text-slate-900 text-center">Turn Off Two-Step Verification?</h3>
             <p className="text-xs text-slate-600 text-center mt-2 leading-relaxed">
-              Your account will only be protected by your password. Anyone with your password will be able to sign in without {isEmail2FAActive ? 'an email OTP code' : 'an authenticator code'}.
+              Your account will only be protected by your password. Anyone with your password will be able to sign in without {(disableTargetMethod ? disableTargetMethod === 'EMAIL' : isEmail2FAActive) ? 'an email OTP code' : 'an authenticator code'}.
             </p>
             <div className="mt-5 flex items-center justify-end gap-2.5">
               <button
                 type="button"
-                onClick={() => setShowDisable2FAModal(false)}
+                onClick={() => {
+                  setDisableTargetMethod('');
+                  setShowDisable2FAModal(false);
+                }}
                 disabled={isDisabling2FA}
                 className="px-3.5 py-2 text-xs font-bold text-slate-600 hover:bg-slate-100 rounded-xl cursor-pointer"
               >
