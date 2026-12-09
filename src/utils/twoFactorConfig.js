@@ -56,6 +56,98 @@ export function extractSixDigitOtp(raw) {
   return match ? match[0] : '';
 }
 
+export function getPendingTotpStorageKey(uidOrEmail) {
+  const cleanId = String(uidOrEmail || '').trim().toLowerCase();
+  return cleanId ? `easeland_pending_totp_${cleanId}` : '';
+}
+
+export function readPendingTotpSecret(uidOrEmail) {
+  if (typeof window === 'undefined' || !window.localStorage) return '';
+  try {
+    const key = getPendingTotpStorageKey(uidOrEmail);
+    if (!key) return '';
+    return String(window.localStorage.getItem(key) || '').trim();
+  } catch (e) {
+    return '';
+  }
+}
+
+export function writePendingTotpSecret(uidOrEmail, secret) {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    const key = getPendingTotpStorageKey(uidOrEmail);
+    if (!key) return;
+    const cleanSecret = String(secret || '').trim();
+    if (cleanSecret) {
+      window.localStorage.setItem(key, cleanSecret);
+    } else {
+      window.localStorage.removeItem(key);
+    }
+  } catch (e) {}
+}
+
+export function resolveAuthenticatorSetupState(profile, localPendingSecret = '') {
+  const twoFactorConfig = resolveTwoFactorConfig(profile);
+  const isTotpActive = Boolean(
+    twoFactorConfig.enabled &&
+    twoFactorConfig.twoFactorType === 'AUTHENTICATOR_APP' &&
+    twoFactorConfig.totpSecret
+  );
+  const currentTotpSecret = twoFactorConfig.totpSecret || '';
+  const savedTotpSecret =
+    currentTotpSecret ||
+    profile?.security?.savedTotpSecret ||
+    profile?.communicationPreferences?.savedTotpSecret ||
+    '';
+  const pendingTotpSecret =
+    profile?.security?.pendingTotpSecret ||
+    profile?.communicationPreferences?.pendingTotpSecret ||
+    localPendingSecret ||
+    '';
+
+  if (isTotpActive) {
+    return {
+      mode: 'active',
+      secret: currentTotpSecret,
+      savedTotpSecret,
+      pendingTotpSecret: '',
+      hasReusableSaved: Boolean(savedTotpSecret),
+      canRevertToSaved: false
+    };
+  }
+
+  if (pendingTotpSecret) {
+    return {
+      mode: 'pending',
+      secret: pendingTotpSecret,
+      savedTotpSecret,
+      pendingTotpSecret,
+      hasReusableSaved: false,
+      canRevertToSaved: Boolean(savedTotpSecret && savedTotpSecret !== pendingTotpSecret)
+    };
+  }
+
+  if (savedTotpSecret) {
+    return {
+      mode: 'reuse',
+      secret: savedTotpSecret,
+      savedTotpSecret,
+      pendingTotpSecret: '',
+      hasReusableSaved: true,
+      canRevertToSaved: false
+    };
+  }
+
+  return {
+    mode: 'fresh',
+    secret: '',
+    savedTotpSecret: '',
+    pendingTotpSecret: '',
+    hasReusableSaved: false,
+    canRevertToSaved: false
+  };
+}
+
 export async function readOtpFromClipboard() {
   if (typeof navigator === 'undefined' || !navigator.clipboard || typeof navigator.clipboard.readText !== 'function') {
     return {

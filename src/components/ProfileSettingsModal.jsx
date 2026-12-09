@@ -19,7 +19,14 @@ import {
   send2FAEmailOtp,
   verify2FAOtp
 } from '../firebase/securityService.js';
-import { resolveTwoFactorConfig, extractSixDigitOtp, readOtpFromClipboard } from '../utils/twoFactorConfig.js';
+import {
+  resolveTwoFactorConfig,
+  resolveAuthenticatorSetupState,
+  readPendingTotpSecret,
+  writePendingTotpSecret,
+  extractSixDigitOtp,
+  readOtpFromClipboard
+} from '../utils/twoFactorConfig.js';
 import {
   validateMpinSafety,
   isAccountTrustedOnDevice,
@@ -105,6 +112,7 @@ export default function ProfileSettingsModal({ isOpen, onClose, onUserUpdated, i
   const [copiedSecret, setCopiedSecret] = useState(false);
   const [isReusingSavedSecret, setIsReusingSavedSecret] = useState(false);
   const [showSavedQrInReuse, setShowSavedQrInReuse] = useState(false);
+  const [isRestoredPendingSecret, setIsRestoredPendingSecret] = useState(false);
 
   const [showDisable2FAModal, setShowDisable2FAModal] = useState(false);
   const [disableTargetMethod, setDisableTargetMethod] = useState('');
@@ -311,17 +319,17 @@ export default function ProfileSettingsModal({ isOpen, onClose, onUserUpdated, i
   const passSymbolValid = /[!@#$%^&*]/.test(securityData.newPassword);
   const passIsStrong = passLengthValid && passUpperValid && passLowerValid && passDigitValid && passSymbolValid;
 
+  const totpIdentityKey = user?.uid || user?.id || profile?.uid || displayEmail;
   const twoFactorConfig = resolveTwoFactorConfig(profile);
   const isTotpActive = Boolean(twoFactorConfig.enabled && twoFactorConfig.twoFactorType === 'AUTHENTICATOR_APP' && twoFactorConfig.totpSecret);
   const isEmail2FAActive = Boolean(twoFactorConfig.enabled && twoFactorConfig.twoFactorType === 'EMAIL');
   const isAny2FAActive = isTotpActive || isEmail2FAActive;
 
-  const currentTotpSecret = twoFactorConfig.totpSecret || '';
-  const savedTotpSecret =
-    currentTotpSecret ||
-    profile?.security?.savedTotpSecret ||
-    profile?.communicationPreferences?.savedTotpSecret ||
-    '';
+  const totpSetupState = resolveAuthenticatorSetupState(
+    profile,
+    readPendingTotpSecret(totpIdentityKey)
+  );
+  const savedTotpSecret = totpSetupState.savedTotpSecret;
 
   const dispatchEmail2FASetupOtp = async (targetEmail) => {
     if (!targetEmail) {
@@ -395,9 +403,14 @@ export default function ProfileSettingsModal({ isOpen, onClose, onUserUpdated, i
     if (onUserUpdated) onUserUpdated();
   };
 
-  const handleStartTotpSetup = () => {
-    const hasSavedSecret = Boolean(savedTotpSecret);
-    const secret = savedTotpSecret || generateTotpSecret(16);
+  const persistPendingTotpSecret = (secret) => {
+    writePendingTotpSecret(totpIdentityKey, secret);
+    if (!isTotpActive && typeof updatePreferencesData === 'function') {
+      updatePreferencesData({ pendingTotpSecret: secret || null }).catch(() => {});
+    }
+  };
+
+  const applyTotpModalSecret = (secret, { reusingSaved = false, restoredPending = false } = {}) => {
     const uri = generateTotpUri(secret, displayEmail || 'user@easeland.in', 'EaseLand');
     const qrUrl = getTotpQrCodeUrl(uri, 220);
     setSetupSecret(secret);
@@ -405,22 +418,55 @@ export default function ProfileSettingsModal({ isOpen, onClose, onUserUpdated, i
     setSetupQrUrl(qrUrl);
     setSetupVerificationCode('');
     setSetupError(null);
-    setIsReusingSavedSecret(hasSavedSecret && !isTotpActive);
+    setIsReusingSavedSecret(reusingSaved);
+    setIsRestoredPendingSecret(restoredPending);
     setShowSavedQrInReuse(false);
+  };
+
+  const handleStartTotpSetup = () => {
+    if (totpSetupState.mode === 'active' || totpSetupState.mode === 'reuse') {
+      applyTotpModalSecret(totpSetupState.secret, {
+        reusingSaved: totpSetupState.mode === 'reuse',
+        restoredPending: false
+      });
+    } else if (totpSetupState.mode === 'pending') {
+      applyTotpModalSecret(totpSetupState.secret, {
+        reusingSaved: false,
+        restoredPending: true
+      });
+      // Ensure cross-device sync if restored from browser storage
+      if (!profile?.security?.pendingTotpSecret && !profile?.communicationPreferences?.pendingTotpSecret) {
+        persistPendingTotpSecret(totpSetupState.secret);
+      }
+    } else {
+      const freshSecret = generateTotpSecret(16);
+      persistPendingTotpSecret(freshSecret);
+      applyTotpModalSecret(freshSecret, {
+        reusingSaved: false,
+        restoredPending: false
+      });
+    }
     setShowTotpModal(true);
   };
 
   const handleRotateTotpSecret = () => {
     const freshSecret = generateTotpSecret(16);
-    const uri = generateTotpUri(freshSecret, displayEmail || 'user@easeland.in', 'EaseLand');
-    const qrUrl = getTotpQrCodeUrl(uri, 220);
-    setSetupSecret(freshSecret);
-    setSetupUri(uri);
-    setSetupQrUrl(qrUrl);
-    setSetupVerificationCode('');
-    setSetupError(null);
-    setIsReusingSavedSecret(false);
-    setShowSavedQrInReuse(false);
+    if (!isTotpActive) {
+      persistPendingTotpSecret(freshSecret);
+    }
+    applyTotpModalSecret(freshSecret, {
+      reusingSaved: false,
+      restoredPending: false
+    });
+  };
+
+  const handleUseSavedTotpSecret = () => {
+    if (!savedTotpSecret) return;
+    persistPendingTotpSecret('');
+    applyTotpModalSecret(savedTotpSecret, {
+      reusingSaved: true,
+      restoredPending: false
+    });
   };
 
   const handleCopySecret = () => {
@@ -452,6 +498,7 @@ export default function ProfileSettingsModal({ isOpen, onClose, onUserUpdated, i
       twoFactorExplicitlyEnabled: true,
       totpSecret: setupSecret,
       savedTotpSecret: setupSecret,
+      pendingTotpSecret: null,
       twoFactorType: 'AUTHENTICATOR_APP'
     });
 
@@ -461,6 +508,9 @@ export default function ProfileSettingsModal({ isOpen, onClose, onUserUpdated, i
       setSetupError(res.error || 'Failed to enable Authenticator app.');
       return;
     }
+
+    writePendingTotpSecret(totpIdentityKey, '');
+    setIsRestoredPendingSecret(false);
 
     if (user?.uid) {
       mark2FAVerifiedForSession(user.uid);
@@ -1488,8 +1538,25 @@ export default function ProfileSettingsModal({ isOpen, onClose, onUserUpdated, i
               {(!isReusingSavedSecret || showSavedQrInReuse) && (
                 <>
                   {!isReusingSavedSecret && !isTotpActive && (
-                    <div className="p-3 bg-amber-50 border border-amber-200 rounded-2xl text-[11px] text-amber-950 leading-relaxed">
-                      <strong>One-time setup scan:</strong> If you turned off an older Authenticator entry previously, older codes cannot be reused because old keys were wiped. Delete older EaseLand entries in your app and scan this QR code once — going forward EaseLand keeps this key so turning off & re-enabling will not create duplicates.
+                    <div className="p-3 bg-amber-50 border border-amber-200 rounded-2xl text-[11px] text-amber-950 leading-relaxed space-y-1.5">
+                      <p>
+                        {isRestoredPendingSecret ? (
+                          <><strong>Saved from your unfinished setup:</strong> This is the same QR code and 16-character key shown earlier. If you already scanned it into Google Authenticator, just enter the 6-digit code below — no need to scan again.</>
+                        ) : (
+                          <><strong>One-time setup scan:</strong> Scan this QR code (or copy the 16-character key) once into Google Authenticator, then verify the 6-digit code below. EaseLand will keep this key even if you cancel midway, turn off 2FA, or switch to Email OTP later.</>
+                        )}
+                      </p>
+                      {totpSetupState.canRevertToSaved && (
+                        <div className="pt-0.5">
+                          <button
+                            type="button"
+                            onClick={handleUseSavedTotpSecret}
+                            className="text-[11px] font-extrabold text-emerald-800 hover:text-emerald-950 underline cursor-pointer"
+                          >
+                            Use Previously Saved Authenticator Entry Instead
+                          </button>
+                        </div>
+                      )}
                     </div>
                   )}
 
@@ -1500,16 +1567,14 @@ export default function ProfileSettingsModal({ isOpen, onClose, onUserUpdated, i
                         <span className="w-5 h-5 rounded-full bg-slate-900 text-amber-400 font-black text-[10px] flex items-center justify-center shrink-0">1</span>
                         <span className="text-xs font-black text-slate-900">Scan QR Code</span>
                       </div>
-                      {isTotpActive && (
-                        <button
-                          type="button"
-                          onClick={handleRotateTotpSecret}
-                          className="text-[10px] font-extrabold text-amber-700 hover:text-amber-900 underline cursor-pointer inline-flex items-center gap-1"
-                        >
-                          <RefreshCw className="w-3 h-3" />
-                          <span>Rotate Key</span>
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        onClick={handleRotateTotpSecret}
+                        className="text-[10px] font-extrabold text-amber-700 hover:text-amber-900 underline cursor-pointer inline-flex items-center gap-1"
+                      >
+                        <RefreshCw className="w-3 h-3" />
+                        <span>{isTotpActive ? 'Rotate Key' : 'Generate New QR / Key'}</span>
+                      </button>
                     </div>
                     <p className="text-[11px] text-slate-600 pl-7">
                       Open your authenticator app, tap <strong>Add Account</strong> (+), and scan this QR code:

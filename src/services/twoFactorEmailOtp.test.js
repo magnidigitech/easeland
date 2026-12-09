@@ -5,6 +5,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   resolveTwoFactorConfig,
+  resolveAuthenticatorSetupState,
+  getPendingTotpStorageKey,
   buildPendingTwoFactorSession,
   extractSixDigitOtp
 } from '../utils/twoFactorConfig.js';
@@ -170,6 +172,73 @@ test('AuthContext & server.js: merge security preferences so partial updates pre
   assert.match(auth, /updateCommunicationPreferences\(effectiveUid,\s*mergedPreferences\)/);
   assert.match(server, /const mergedSecurity\s*=\s*\{\s*\.\.\.existingPgSecurity,\s*\.\.\.preferences\s*\}/);
   assert.match(server, /const explicitNoNotify\s*=\s*notifySetup === false/);
+});
+
+test('resolveAuthenticatorSetupState handles fresh, pending (unverified scan), reuse, and active scenarios flexibly', () => {
+  assert.equal(getPendingTotpStorageKey('User@EaseLand.in '), 'easeland_pending_totp_user@easeland.in');
+
+  // 1. Brand new setup with no saved or pending secret
+  const fresh = resolveAuthenticatorSetupState({ security: { enable2FA: false } }, '');
+  assert.equal(fresh.mode, 'fresh');
+  assert.equal(fresh.secret, '');
+
+  // 2. Scanned QR previously on another session or same browser, cancelled before verifying
+  const pendingFromProfile = resolveAuthenticatorSetupState({
+    security: {
+      enable2FA: false,
+      pendingTotpSecret: 'PENDINGKEY123456'
+    }
+  });
+  assert.equal(pendingFromProfile.mode, 'pending');
+  assert.equal(pendingFromProfile.secret, 'PENDINGKEY123456');
+  assert.equal(pendingFromProfile.canRevertToSaved, false);
+
+  const pendingFromLocal = resolveAuthenticatorSetupState({ security: { enable2FA: false } }, 'LOCALPENDING1234');
+  assert.equal(pendingFromLocal.mode, 'pending');
+  assert.equal(pendingFromLocal.secret, 'LOCALPENDING1234');
+
+  // 3. Previously verified & later turned off -> reuses savedTotpSecret cleanly
+  const reuse = resolveAuthenticatorSetupState({
+    security: {
+      enable2FA: false,
+      totpSecret: null,
+      savedTotpSecret: 'SAVEDKEY12345678'
+    }
+  });
+  assert.equal(reuse.mode, 'reuse');
+  assert.equal(reuse.secret, 'SAVEDKEY12345678');
+  assert.equal(reuse.hasReusableSaved, true);
+
+  // 4. Clicked "Generate New QR / Key" after disabling -> keeps new pending QR + allows reverting to saved entry
+  const pendingWithSavedBackup = resolveAuthenticatorSetupState({
+    security: {
+      enable2FA: false,
+      savedTotpSecret: 'SAVEDKEY12345678',
+      pendingTotpSecret: 'NEWPENDING123456'
+    }
+  });
+  assert.equal(pendingWithSavedBackup.mode, 'pending');
+  assert.equal(pendingWithSavedBackup.secret, 'NEWPENDING123456');
+  assert.equal(pendingWithSavedBackup.canRevertToSaved, true);
+
+  // 5. Active Authenticator App ignores pending local state and exposes active secret
+  const active = resolveAuthenticatorSetupState({
+    security: {
+      enable2FA: true,
+      twoFactorExplicitlyEnabled: true,
+      twoFactorType: 'AUTHENTICATOR_APP',
+      totpSecret: 'ACTIVEKEY1234567'
+    }
+  }, 'STALELOCALPEND');
+  assert.equal(active.mode, 'active');
+  assert.equal(active.secret, 'ACTIVEKEY1234567');
+
+  // 6. Modal wires pending persistence + revert helper
+  const settings = readSrc('components/ProfileSettingsModal.jsx');
+  assert.match(settings, /resolveAuthenticatorSetupState/);
+  assert.match(settings, /persistPendingTotpSecret/);
+  assert.match(settings, /pendingTotpSecret:\s*null/);
+  assert.match(settings, /handleUseSavedTotpSecret/);
 });
 
 
