@@ -1178,8 +1178,13 @@ export function AuthProvider({ children }) {
     const targetName = user.displayName || user.name || profile?.displayName || profile?.name || '';
     const prev2FAConfig = resolveTwoFactorConfig(profile);
     const { disabledTwoFactorType: explicitDisabledType, ...cleanPreferences } = preferences || {};
+    const mergedPreferences = {
+      ...((profile && profile.communicationPreferences) || {}),
+      ...((profile && profile.security) || {}),
+      ...cleanPreferences
+    };
 
-    const fsRes = await updateCommunicationPreferences(effectiveUid, cleanPreferences).catch((err) => ({
+    const fsRes = await updateCommunicationPreferences(effectiveUid, mergedPreferences).catch((err) => ({
       success: false,
       error: err?.message || 'Firestore update failed'
     }));
@@ -1228,7 +1233,7 @@ export function AuthProvider({ children }) {
             twoFactorType: twoFactorMethod,
             setupMethod: twoFactorMethod,
             eventType: securityEventType,
-            preferences: cleanPreferences,
+            preferences: mergedPreferences,
             notifySetup: isEnabling2FA || isDisabling2FA
           })
         });
@@ -1253,8 +1258,8 @@ export function AuthProvider({ children }) {
     try {
       const nextProfile = {
         ...(profile || {}),
-        security: { ...((profile && profile.security) || {}), ...cleanPreferences },
-        communicationPreferences: { ...((profile && profile.communicationPreferences) || {}), ...cleanPreferences }
+        security: { ...((profile && profile.security) || {}), ...mergedPreferences },
+        communicationPreferences: { ...((profile && profile.communicationPreferences) || {}), ...mergedPreferences }
       };
       setProfile(nextProfile);
       if (typeof window !== 'undefined' && effectiveUid) {

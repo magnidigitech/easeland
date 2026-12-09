@@ -4173,6 +4173,9 @@ app.post('/api/auth/security-setup-notification', async (req, res) => {
     let previousPgMethod = '';
     let previousPgEnabled = false;
     let previousPgSecret = '';
+    let existingPgSecurity = {};
+    let existingPgCommPrefs = {};
+    let existingPgTwoFactorType = null;
 
     const P = String.fromCharCode(36);
     if (pgPool && (targetUid || targetEmail)) {
@@ -4183,6 +4186,9 @@ app.post('/api/auth/security-setup-notification', async (req, res) => {
         const uRes = await pgPool.query(lookupSql, [targetUid || targetEmail]);
         if (uRes.rows.length > 0) {
           const r = uRes.rows[0];
+          existingPgSecurity = (r.raw_data?.security && typeof r.raw_data.security === 'object') ? r.raw_data.security : {};
+          existingPgCommPrefs = (r.raw_data?.communicationPreferences && typeof r.raw_data.communicationPreferences === 'object') ? r.raw_data.communicationPreferences : {};
+          existingPgTwoFactorType = r.raw_data?.twoFactorType ?? null;
           if (!targetEmail) targetEmail = normalizeEmailAddress(r.email || r.raw_data?.email);
           if (!targetName) targetName = String(r.display_name || r.raw_data?.displayName || r.raw_data?.name || '').trim();
           previousPgEnabled = Boolean(
@@ -4202,10 +4208,14 @@ app.post('/api/auth/security-setup-notification', async (req, res) => {
           ).trim().toUpperCase();
         }
         if (preferences && typeof preferences === 'object') {
+          const mergedSecurity = { ...existingPgSecurity, ...preferences };
+          const mergedCommPrefs = { ...existingPgCommPrefs, ...preferences };
           const patchPayload = {
-            security: preferences,
-            communicationPreferences: preferences,
-            twoFactorType: preferences.twoFactorType ?? null
+            security: mergedSecurity,
+            communicationPreferences: mergedCommPrefs,
+            twoFactorType: Object.prototype.hasOwnProperty.call(preferences, 'twoFactorType')
+              ? (preferences.twoFactorType ?? null)
+              : existingPgTwoFactorType
           };
           const updateSql = targetUid
             ? 'UPDATE users SET raw_data = COALESCE(raw_data, \'{}\'::jsonb) || ' + P + '2::jsonb, updated_at = NOW() WHERE LOWER(uid) = LOWER(' + P + '1);'
@@ -4226,15 +4236,17 @@ app.post('/api/auth/security-setup-notification', async (req, res) => {
       }
     }
 
+    const explicitNoNotify = notifySetup === false;
     const isExplicitDisable = Boolean(
       String(eventType || '').trim().toUpperCase() === 'DISABLED' ||
       (
+        !explicitNoNotify &&
         preferences?.enable2FA === false &&
         (notifySetup === true || previousPgEnabled || previousPgMethod || previousPgSecret || setupMethod || twoFactorType)
       )
     );
     const resolvedEventType = isExplicitDisable ? 'DISABLED' : 'ENABLED';
-    const shouldSendMail = Boolean(
+    const shouldSendMail = !explicitNoNotify && Boolean(
       notifySetup === true ||
       isExplicitDisable ||
       (preferences?.enable2FA === true && preferences?.twoFactorExplicitlyEnabled === true) ||

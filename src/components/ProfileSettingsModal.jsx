@@ -104,6 +104,7 @@ export default function ProfileSettingsModal({ isOpen, onClose, onUserUpdated, i
   const [setupLoading, setSetupLoading] = useState(false);
   const [copiedSecret, setCopiedSecret] = useState(false);
   const [isReusingSavedSecret, setIsReusingSavedSecret] = useState(false);
+  const [showSavedQrInReuse, setShowSavedQrInReuse] = useState(false);
 
   const [showDisable2FAModal, setShowDisable2FAModal] = useState(false);
   const [disableTargetMethod, setDisableTargetMethod] = useState('');
@@ -405,6 +406,7 @@ export default function ProfileSettingsModal({ isOpen, onClose, onUserUpdated, i
     setSetupVerificationCode('');
     setSetupError(null);
     setIsReusingSavedSecret(hasSavedSecret && !isTotpActive);
+    setShowSavedQrInReuse(false);
     setShowTotpModal(true);
   };
 
@@ -418,6 +420,7 @@ export default function ProfileSettingsModal({ isOpen, onClose, onUserUpdated, i
     setSetupVerificationCode('');
     setSetupError(null);
     setIsReusingSavedSecret(false);
+    setShowSavedQrInReuse(false);
   };
 
   const handleCopySecret = () => {
@@ -436,7 +439,7 @@ export default function ProfileSettingsModal({ isOpen, onClose, onUserUpdated, i
 
     setSetupLoading(true);
     setSetupError(null);
-    const isValid = await verifyTotpCode(setupSecret, setupVerificationCode.trim(), 1);
+    const isValid = await verifyTotpCode(setupSecret, setupVerificationCode.trim(), 2);
 
     if (!isValid) {
       setSetupLoading(false);
@@ -1450,7 +1453,7 @@ export default function ProfileSettingsModal({ isOpen, onClose, onUserUpdated, i
 
             {/* CONTENT */}
             <div className="p-5 overflow-y-auto space-y-4">
-              {isReusingSavedSecret ? (
+              {isReusingSavedSecret && (
                 <div className="p-3.5 bg-emerald-50 border border-emerald-200 rounded-2xl space-y-2.5">
                   <div className="flex items-start gap-2.5">
                     <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
@@ -1461,7 +1464,15 @@ export default function ProfileSettingsModal({ isOpen, onClose, onUserUpdated, i
                       </p>
                     </div>
                   </div>
-                  <div className="flex items-center justify-end pt-1">
+                  <div className="flex items-center justify-between gap-2 pt-1 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={() => setShowSavedQrInReuse((prev) => !prev)}
+                      className="text-[11px] font-bold text-emerald-800 hover:text-emerald-950 underline cursor-pointer inline-flex items-center gap-1"
+                    >
+                      <QrCode className="w-3 h-3" />
+                      <span>{showSavedQrInReuse ? 'Hide Saved QR / Key' : 'Show Saved QR / Key'}</span>
+                    </button>
                     <button
                       type="button"
                       onClick={handleRotateTotpSecret}
@@ -1472,8 +1483,16 @@ export default function ProfileSettingsModal({ isOpen, onClose, onUserUpdated, i
                     </button>
                   </div>
                 </div>
-              ) : (
+              )}
+
+              {(!isReusingSavedSecret || showSavedQrInReuse) && (
                 <>
+                  {!isReusingSavedSecret && !isTotpActive && (
+                    <div className="p-3 bg-amber-50 border border-amber-200 rounded-2xl text-[11px] text-amber-950 leading-relaxed">
+                      <strong>One-time setup scan:</strong> If you turned off an older Authenticator entry previously, older codes cannot be reused because old keys were wiped. Delete older EaseLand entries in your app and scan this QR code once — going forward EaseLand keeps this key so turning off & re-enabling will not create duplicates.
+                    </div>
+                  )}
+
                   {/* STEP 1 */}
                   <div className="space-y-2">
                     <div className="flex items-center justify-between gap-2">

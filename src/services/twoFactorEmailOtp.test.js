@@ -152,12 +152,24 @@ test('resolveTwoFactorConfig: ignores savedTotpSecret when disabled or using EMA
   assert.equal(emailWithSavedTotp.totpSecret, null);
 });
 
-test('ProfileSettingsModal: preserves savedTotpSecret and offers reuse or explicit rotation', () => {
+test('ProfileSettingsModal: preserves savedTotpSecret and offers reuse, reveal, or explicit rotation', () => {
   const settings = readSrc('components/ProfileSettingsModal.jsx');
   assert.match(settings, /savedTotpSecret/);
   assert.match(settings, /isReusingSavedSecret/);
+  assert.match(settings, /showSavedQrInReuse/);
+  assert.match(settings, /Show Saved QR \/ Key/);
   assert.match(settings, /handleRotateTotpSecret/);
   assert.match(settings, /Existing Authenticator Entry Ready/);
+  assert.match(settings, /verifyTotpCode\(setupSecret,\s*setupVerificationCode\.trim\(\),\s*2\)/);
+});
+
+test('AuthContext & server.js: merge security preferences so partial updates preserve savedTotpSecret', () => {
+  const auth = readSrc('context/AuthContext.jsx');
+  const server = readSrc('../server.js');
+  assert.match(auth, /const mergedPreferences\s*=\s*\{/);
+  assert.match(auth, /updateCommunicationPreferences\(effectiveUid,\s*mergedPreferences\)/);
+  assert.match(server, /const mergedSecurity\s*=\s*\{\s*\.\.\.existingPgSecurity,\s*\.\.\.preferences\s*\}/);
+  assert.match(server, /const explicitNoNotify\s*=\s*notifySetup === false/);
 });
 
 
