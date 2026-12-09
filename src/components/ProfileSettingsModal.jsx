@@ -103,6 +103,7 @@ export default function ProfileSettingsModal({ isOpen, onClose, onUserUpdated, i
   const [setupError, setSetupError] = useState(null);
   const [setupLoading, setSetupLoading] = useState(false);
   const [copiedSecret, setCopiedSecret] = useState(false);
+  const [isReusingSavedSecret, setIsReusingSavedSecret] = useState(false);
 
   const [showDisable2FAModal, setShowDisable2FAModal] = useState(false);
   const [disableTargetMethod, setDisableTargetMethod] = useState('');
@@ -315,6 +316,11 @@ export default function ProfileSettingsModal({ isOpen, onClose, onUserUpdated, i
   const isAny2FAActive = isTotpActive || isEmail2FAActive;
 
   const currentTotpSecret = twoFactorConfig.totpSecret || '';
+  const savedTotpSecret =
+    currentTotpSecret ||
+    profile?.security?.savedTotpSecret ||
+    profile?.communicationPreferences?.savedTotpSecret ||
+    '';
 
   const dispatchEmail2FASetupOtp = async (targetEmail) => {
     if (!targetEmail) {
@@ -367,6 +373,7 @@ export default function ProfileSettingsModal({ isOpen, onClose, onUserUpdated, i
       enable2FA: true,
       twoFactorExplicitlyEnabled: true,
       totpSecret: null,
+      ...(savedTotpSecret ? { savedTotpSecret } : {}),
       twoFactorType: 'EMAIL'
     });
 
@@ -388,7 +395,8 @@ export default function ProfileSettingsModal({ isOpen, onClose, onUserUpdated, i
   };
 
   const handleStartTotpSetup = () => {
-    const secret = currentTotpSecret || generateTotpSecret(16);
+    const hasSavedSecret = Boolean(savedTotpSecret);
+    const secret = savedTotpSecret || generateTotpSecret(16);
     const uri = generateTotpUri(secret, displayEmail || 'user@easeland.in', 'EaseLand');
     const qrUrl = getTotpQrCodeUrl(uri, 220);
     setSetupSecret(secret);
@@ -396,7 +404,20 @@ export default function ProfileSettingsModal({ isOpen, onClose, onUserUpdated, i
     setSetupQrUrl(qrUrl);
     setSetupVerificationCode('');
     setSetupError(null);
+    setIsReusingSavedSecret(hasSavedSecret && !isTotpActive);
     setShowTotpModal(true);
+  };
+
+  const handleRotateTotpSecret = () => {
+    const freshSecret = generateTotpSecret(16);
+    const uri = generateTotpUri(freshSecret, displayEmail || 'user@easeland.in', 'EaseLand');
+    const qrUrl = getTotpQrCodeUrl(uri, 220);
+    setSetupSecret(freshSecret);
+    setSetupUri(uri);
+    setSetupQrUrl(qrUrl);
+    setSetupVerificationCode('');
+    setSetupError(null);
+    setIsReusingSavedSecret(false);
   };
 
   const handleCopySecret = () => {
@@ -427,6 +448,7 @@ export default function ProfileSettingsModal({ isOpen, onClose, onUserUpdated, i
       enable2FA: true,
       twoFactorExplicitlyEnabled: true,
       totpSecret: setupSecret,
+      savedTotpSecret: setupSecret,
       twoFactorType: 'AUTHENTICATOR_APP'
     });
 
@@ -456,6 +478,7 @@ export default function ProfileSettingsModal({ isOpen, onClose, onUserUpdated, i
       enable2FA: false,
       twoFactorExplicitlyEnabled: false,
       totpSecret: null,
+      ...(savedTotpSecret ? { savedTotpSecret } : {}),
       twoFactorType: null,
       ...(activeMethodToDisable ? { disabledTwoFactorType: activeMethodToDisable } : {})
     });
@@ -1427,73 +1450,110 @@ export default function ProfileSettingsModal({ isOpen, onClose, onUserUpdated, i
 
             {/* CONTENT */}
             <div className="p-5 overflow-y-auto space-y-4">
-              
-              {/* STEP 1 */}
-              <div className="space-y-2">
-                <div className="flex items-center gap-2">
-                  <span className="w-5 h-5 rounded-full bg-slate-900 text-amber-400 font-black text-[10px] flex items-center justify-center shrink-0">1</span>
-                  <span className="text-xs font-black text-slate-900">Scan QR Code</span>
-                </div>
-                <p className="text-[11px] text-slate-600 pl-7">
-                  Open your authenticator app, tap <strong>Add Account</strong> (+), and scan this QR code:
-                </p>
-                <div className="flex justify-center py-2">
-                  <div className="p-2 bg-white rounded-2xl border-2 border-slate-200 shadow-sm inline-block">
-                    {setupQrUrl ? (
-                      <img
-                        src={setupQrUrl}
-                        alt="2FA QR Code"
-                        className="w-44 h-44 rounded-xl"
-                        loading="eager"
-                      />
-                    ) : (
-                      <div className="w-44 h-44 bg-slate-100 rounded-xl flex items-center justify-center text-xs text-slate-400">
-                        Generating QR...
-                      </div>
-                    )}
+              {isReusingSavedSecret ? (
+                <div className="p-3.5 bg-emerald-50 border border-emerald-200 rounded-2xl space-y-2.5">
+                  <div className="flex items-start gap-2.5">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                    <div>
+                      <p className="text-xs font-black text-emerald-950">Existing Authenticator Entry Ready</p>
+                      <p className="text-[11px] text-emerald-900 mt-0.5 leading-relaxed">
+                        You already added EaseLand to your Authenticator app earlier. Enter the 6-digit code from that existing entry below to turn 2FA back on without creating duplicates.
+                      </p>
+                    </div>
                   </div>
-                </div>
-              </div>
-
-              {/* STEP 2 */}
-              <div className="space-y-2 pt-2 border-t border-slate-100">
-                <div className="flex items-center gap-2">
-                  <span className="w-5 h-5 rounded-full bg-slate-900 text-amber-400 font-black text-[10px] flex items-center justify-center shrink-0">2</span>
-                  <span className="text-xs font-black text-slate-900">Or Enter Key Manually</span>
-                </div>
-                <div className="pl-7 space-y-1.5">
-                  <div className="flex items-center gap-2 bg-slate-50 border border-slate-200 p-2 rounded-xl">
-                    <span className="font-mono text-xs font-black text-slate-900 tracking-wider flex-1 select-all break-all">
-                      {formatSecretKeySpaced(setupSecret)}
-                    </span>
+                  <div className="flex items-center justify-end pt-1">
                     <button
                       type="button"
-                      onClick={handleCopySecret}
-                      className="px-2.5 py-1 bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-lg text-[10px] font-bold flex items-center gap-1 transition-colors shrink-0 cursor-pointer"
+                      onClick={handleRotateTotpSecret}
+                      className="text-[11px] font-extrabold text-amber-800 hover:text-amber-950 underline cursor-pointer inline-flex items-center gap-1"
                     >
-                      {copiedSecret ? (
-                        <>
-                          <Check className="w-3 h-3 text-emerald-600" />
-                          <span className="text-emerald-700">Copied!</span>
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="w-3 h-3" />
-                          <span>Copy</span>
-                        </>
-                      )}
+                      <RefreshCw className="w-3 h-3" />
+                      <span>Lost old entry? Generate New QR / Key</span>
                     </button>
                   </div>
-                  <p className="text-[10px] text-slate-500 font-medium">
-                    Account: {displayEmail || 'user@easeland.in'} | Key Type: Time-based
-                  </p>
                 </div>
-              </div>
+              ) : (
+                <>
+                  {/* STEP 1 */}
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span className="w-5 h-5 rounded-full bg-slate-900 text-amber-400 font-black text-[10px] flex items-center justify-center shrink-0">1</span>
+                        <span className="text-xs font-black text-slate-900">Scan QR Code</span>
+                      </div>
+                      {isTotpActive && (
+                        <button
+                          type="button"
+                          onClick={handleRotateTotpSecret}
+                          className="text-[10px] font-extrabold text-amber-700 hover:text-amber-900 underline cursor-pointer inline-flex items-center gap-1"
+                        >
+                          <RefreshCw className="w-3 h-3" />
+                          <span>Rotate Key</span>
+                        </button>
+                      )}
+                    </div>
+                    <p className="text-[11px] text-slate-600 pl-7">
+                      Open your authenticator app, tap <strong>Add Account</strong> (+), and scan this QR code:
+                    </p>
+                    <div className="flex justify-center py-2">
+                      <div className="p-2 bg-white rounded-2xl border-2 border-slate-200 shadow-sm inline-block">
+                        {setupQrUrl ? (
+                          <img
+                            src={setupQrUrl}
+                            alt="2FA QR Code"
+                            className="w-44 h-44 rounded-xl"
+                            loading="eager"
+                          />
+                        ) : (
+                          <div className="w-44 h-44 bg-slate-100 rounded-xl flex items-center justify-center text-xs text-slate-400">
+                            Generating QR...
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* STEP 2 */}
+                  <div className="space-y-2 pt-2 border-t border-slate-100">
+                    <div className="flex items-center gap-2">
+                      <span className="w-5 h-5 rounded-full bg-slate-900 text-amber-400 font-black text-[10px] flex items-center justify-center shrink-0">2</span>
+                      <span className="text-xs font-black text-slate-900">Or Enter Key Manually</span>
+                    </div>
+                    <div className="pl-7 space-y-1.5">
+                      <div className="flex items-center gap-2 bg-slate-50 border border-slate-200 p-2 rounded-xl">
+                        <span className="font-mono text-xs font-black text-slate-900 tracking-wider flex-1 select-all break-all">
+                          {formatSecretKeySpaced(setupSecret)}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={handleCopySecret}
+                          className="px-2.5 py-1 bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-lg text-[10px] font-bold flex items-center gap-1 transition-colors shrink-0 cursor-pointer"
+                        >
+                          {copiedSecret ? (
+                            <>
+                              <Check className="w-3 h-3 text-emerald-600" />
+                              <span className="text-emerald-700">Copied!</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="w-3 h-3" />
+                              <span>Copy</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+                      <p className="text-[10px] text-slate-500 font-medium">
+                        Account: {displayEmail || 'user@easeland.in'} | Key Type: Time-based
+                      </p>
+                    </div>
+                  </div>
+                </>
+              )}
 
               {/* STEP 3 */}
               <div className="space-y-2 pt-2 border-t border-slate-100">
                 <div className="flex items-center gap-2">
-                  <span className="w-5 h-5 rounded-full bg-slate-900 text-amber-400 font-black text-[10px] flex items-center justify-center shrink-0">3</span>
+                  <span className="w-5 h-5 rounded-full bg-slate-900 text-amber-400 font-black text-[10px] flex items-center justify-center shrink-0">{isReusingSavedSecret ? '✓' : '3'}</span>
                   <span className="text-xs font-black text-slate-900">Verify 6-Digit Code</span>
                 </div>
                 <div className="pl-7 space-y-2">

@@ -128,3 +128,36 @@ test('extractSixDigitOtp and UI paste/autofill wiring handle spaced and prefixed
   assert.match(settings, /one-time-code/);
 });
 
+test('resolveTwoFactorConfig: ignores savedTotpSecret when disabled or using EMAIL 2FA', () => {
+  const disabled = resolveTwoFactorConfig({
+    security: {
+      enable2FA: false,
+      savedTotpSecret: 'JBSWY3DPEHPK3PXP',
+    },
+  });
+  assert.equal(disabled.enabled, false);
+  assert.equal(disabled.totpSecret, null);
+
+  const emailWithSavedTotp = resolveTwoFactorConfig({
+    security: {
+      enable2FA: true,
+      twoFactorExplicitlyEnabled: true,
+      twoFactorType: 'EMAIL',
+      totpSecret: null,
+      savedTotpSecret: 'JBSWY3DPEHPK3PXP',
+    },
+  });
+  assert.equal(emailWithSavedTotp.enabled, true);
+  assert.equal(emailWithSavedTotp.twoFactorType, 'EMAIL');
+  assert.equal(emailWithSavedTotp.totpSecret, null);
+});
+
+test('ProfileSettingsModal: preserves savedTotpSecret and offers reuse or explicit rotation', () => {
+  const settings = readSrc('components/ProfileSettingsModal.jsx');
+  assert.match(settings, /savedTotpSecret/);
+  assert.match(settings, /isReusingSavedSecret/);
+  assert.match(settings, /handleRotateTotpSecret/);
+  assert.match(settings, /Existing Authenticator Entry Ready/);
+});
+
+
