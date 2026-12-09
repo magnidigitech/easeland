@@ -217,11 +217,11 @@ export async function checkGoogleRedirectSignIn() {
         phone: u.phoneNumber || '',
         authProvider: authProvider || 'Google OAuth',
         emailVerified: Boolean(u.emailVerified),
+        registrationPending: Boolean(!u.phoneNumber),
         ...(isNewUser
           ? {
               isNewRegistration: true,
-              profileCompleted: false,
-              registrationPending: true
+              profileCompleted: false
             }
           : {})
       });
@@ -239,20 +239,8 @@ export async function checkGoogleRedirectSignIn() {
 export function subscribeToAuthState(callback) {
   checkGoogleRedirectSignIn().catch(() => {});
   return onAuthStateChanged(auth, (user) => {
-    if (user && user.uid) {
-      const { authProvider, email } = resolveUserProviderAndEmail(user);
-      // Google OAuth accounts are synced explicitly by loginWithGoogle / checkGoogleRedirectSignIn
-      // so incomplete Google signups never race ahead of the mandatory mobile/location modal.
-      if (authProvider !== 'Google OAuth') {
-        createUserProfile(user.uid, {
-          displayName: user.displayName || (email === 'admin@easeland.in' ? 'EaseLand Admin' : 'EaseLand User'),
-          email,
-          phone: user.phoneNumber || '',
-          emailVerified: Boolean(user.emailVerified),
-          authProvider
-        });
-      }
-    }
+    // Explicit auth actions (registerUser, loginUser, loginWithGoogle, checkGoogleRedirectSignIn, verifyMobileOtp)
+    // persist complete user profiles so background listener ticks never race premature emails.
     callback(user);
   });
 }
@@ -292,11 +280,11 @@ export async function loginWithGoogle() {
           phone: u.phoneNumber || '',
           authProvider: 'Google OAuth',
           emailVerified: Boolean(u.emailVerified),
+          registrationPending: Boolean(!u.phoneNumber),
           ...(isNewUser
             ? {
                 isNewRegistration: true,
-                profileCompleted: false,
-                registrationPending: true
+                profileCompleted: false
               }
             : {})
         });

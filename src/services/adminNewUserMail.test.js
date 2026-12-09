@@ -126,9 +126,25 @@ test('evaluateAdminNewUserNotification distinguishes new signup, existing login,
   assert.equal(
     evaluateAdminNewUserNotification({
       isNewUser: true,
-      incomingUser: { uid: 'u1', email: 'a@b.com', displayName: 'Ravi', profileCompleted: undefined }
+      incomingUser: {
+        uid: 'u1',
+        email: 'a@b.com',
+        displayName: 'Ravi',
+        phone: '9876543210',
+        city: 'Vijayawada',
+        profileCompleted: undefined
+      }
     }),
     'SEND_NOW'
+  );
+
+  // Incomplete new registration stub missing phone/city defers until details are submitted
+  assert.equal(
+    evaluateAdminNewUserNotification({
+      isNewUser: true,
+      incomingUser: { uid: 'u1_stub', email: 'a@b.com', displayName: 'Ravi', profileCompleted: undefined }
+    }),
+    'DEFER'
   );
 
   // Existing user logging in again must never email admin
@@ -773,6 +789,46 @@ test('buildUserWelcomeEmailPayload & sendStalwartWelcomeUserEmail render profess
   assert.equal(sent.length, 1);
   assert.match(sent[0].subject, /Welcome to EaseLand/i);
   clearJmapContextCache();
+
+  // Combined Email/Password onboarding email embeds verification button when verificationLink is supplied
+  const verifyPayload = buildUserWelcomeEmailPayload({
+    accountId: 'a1',
+    draftsMailboxId: 'd1',
+    identityId: 'i1',
+    fromEmail: 'admin@easeland.in',
+    fromName: 'EaseLand',
+    replyTo: 'support@easeland.in',
+    toEmail: 'arjun@example.com',
+    user: {
+      uid: 'u-email-verify-1',
+      displayName: 'Arjun Rao',
+      email: 'arjun@example.com',
+      phone: '9848011223',
+      city: 'Hyderabad, Telangana',
+      authProvider: 'Email/Password',
+      emailVerified: false
+    },
+    verificationLink: 'https://easeland.in/auth/action?mode=verifyEmail&token=tok123'
+  });
+  const verifyEmailObj = verifyPayload.methodCalls[0][1].create.m1;
+  assert.match(verifyEmailObj.subject, /Confirm Your Email/i);
+  assert.match(verifyEmailObj.bodyValues.bHtml.value, /Verify Email Address/);
+  assert.match(verifyEmailObj.bodyValues.bHtml.value, /9848011223/);
+  assert.match(verifyEmailObj.bodyValues.bHtml.value, /Hyderabad, Telangana/);
+  assert.match(verifyEmailObj.bodyValues.bText.value, /Verify Your Email Address:/);
+
+  // Incomplete Email/Password stub missing phone or location must also defer cleanly
+  assert.equal(
+    shouldDeferNewUserAdminAlert({
+      uid: 'u-email-stub',
+      displayName: 'EaseLand User',
+      email: 'arjun@example.com',
+      phone: '',
+      city: '',
+      authProvider: 'Email/Password'
+    }),
+    true
+  );
 });
 
 test('detectUserProfileUpdatedEvent & sendStalwartAdminUserProfileUpdatedNotification fire on every user profile save', async () => {
@@ -894,9 +950,11 @@ test('MandatoryProfileModal, AuthModal, AuthContext, authService, userService & 
   assert.match(authModalSource, /formData\.location\.trim\(\)/);
   assert.match(authContextSource, /isProfileUpdate:\s*true/);
   assert.match(authContextSource, /registrationPending:\s*Boolean/);
-  assert.match(authContextSource, /hasCompleteLocalGoogleProfile/);
+  assert.match(authContextSource, /hasCompleteLocalProfile/);
+  assert.match(authContextSource, /getPendingSignupDetails/);
   assert.match(authContextSource, /isGoogleAuth/);
-  assert.match(authServiceSource, /if \(authProvider !== 'Google OAuth'\)/);
+  assert.match(authServiceSource, /registrationPending:\s*Boolean\(!u\.phoneNumber\)/);
+  assert.match(authServiceSource, /background listener ticks never race premature emails/);
   assert.match(serverSource, /claimAndSendUserWelcomeEmail/);
   assert.match(serverSource, /detectUserProfileUpdatedEvent/);
   assert.match(serverSource, /sendStalwartAdminUserProfileUpdatedNotification/);

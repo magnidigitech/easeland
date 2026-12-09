@@ -1649,13 +1649,15 @@ export function buildUserWelcomeEmailPayload({
   replyTo,
   toEmail,
   user = {},
-  appUrl = DEFAULT_APP_URL
+  appUrl = DEFAULT_APP_URL,
+  verificationLink = ''
 }) {
   const safeReplyTo = normalizeEmailAddress(replyTo) || DEFAULT_REPLY_TO;
   const summary = formatUserAccountSummary(user);
   const baseApp = String(appUrl || DEFAULT_APP_URL).replace(/\/+$/, '');
   const dashboardUrl = normalizeActionUrl(`${baseApp}/dashboard`) || `${DEFAULT_APP_URL}/dashboard`;
   const exploreUrl = normalizeActionUrl(`${baseApp}/properties`) || `${DEFAULT_APP_URL}/properties`;
+  const safeVerifyUrl = verificationLink ? normalizeActionUrl(verificationLink) : '';
   const greetingName = summary.hasCustomName ? summary.displayName : 'there';
 
   const accountRows = [
@@ -1667,7 +1669,9 @@ export function buildUserWelcomeEmailPayload({
     ...(summary.userType ? [{ label: 'Primary Goal', value: summary.userType }] : [])
   ];
 
-  const introText = `Welcome to EaseLand, ${greetingName}. Your account is now active and verified for direct, transparent property discovery without brokers.`;
+  const introText = safeVerifyUrl
+    ? `Welcome to EaseLand, ${greetingName}. Your account has been created for direct, transparent property discovery without brokers. Please verify your email address below to complete your verification.`
+    : `Welcome to EaseLand, ${greetingName}. Your account is now active and verified for direct, transparent property discovery without brokers.`;
 
   const plainTextBody = [
     `Hello ${greetingName},`,
@@ -1676,6 +1680,7 @@ export function buildUserWelcomeEmailPayload({
     '',
     'Your Account Summary:',
     ...accountRows.map((r) => `- ${r.label}: ${r.value}`),
+    ...(safeVerifyUrl ? ['', `Verify Your Email Address: ${safeVerifyUrl}`] : []),
     '',
     'What you can do next on EaseLand:',
     '1. Explore Verified Listings & Interactive Map Boundaries: ' + exploreUrl,
@@ -1689,8 +1694,26 @@ export function buildUserWelcomeEmailPayload({
     'EaseLand Member Support Team'
   ].join('\n');
 
+  const statusBadgeText = safeVerifyUrl ? 'ACCOUNT CREATED • VERIFY EMAIL' : 'ACCOUNT ACTIVE & ONBOARDED';
+  const primaryCtaHtml = safeVerifyUrl
+    ? `<table role="presentation" cellspacing="0" cellpadding="0" style="margin:0 0 12px 0;">
+          <tr>
+            <td align="center" style="border-radius:10px;background-color:#071026;border:2px solid #f59e0b;">
+              <a href="${escapeHtml(safeVerifyUrl)}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:13px 26px;font-size:14px;font-weight:700;color:#f59e0b;text-decoration:none;">Verify Email Address</a>
+            </td>
+          </tr>
+        </table>
+        <p style="margin:0 0 16px 0;font-size:12px;color:#475569;">Or go straight to your <a href="${escapeHtml(dashboardUrl)}" style="color:#0b2545;font-weight:700;text-decoration:underline;">EaseLand Dashboard</a>.</p>`
+    : `<table role="presentation" cellspacing="0" cellpadding="0" style="margin:0 0 16px 0;">
+          <tr>
+            <td align="center" style="border-radius:10px;background-color:#071026;border:2px solid #f59e0b;">
+              <a href="${escapeHtml(dashboardUrl)}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:13px 26px;font-size:14px;font-weight:700;color:#f59e0b;text-decoration:none;">Open My EaseLand Dashboard</a>
+            </td>
+          </tr>
+        </table>`;
+
   const primaryBlockHtml = `<div style="margin:0 0 16px 0;">
-          <span style="display:inline-block;padding:6px 12px;border-radius:999px;background-color:#ecfdf5;border:1px solid #10b981;color:#065f46;font-size:11px;font-weight:800;letter-spacing:0.8px;text-transform:uppercase;">ACCOUNT ACTIVE &amp; ONBOARDED</span>
+          <span style="display:inline-block;padding:6px 12px;border-radius:999px;background-color:#ecfdf5;border:1px solid #10b981;color:#065f46;font-size:11px;font-weight:800;letter-spacing:0.8px;text-transform:uppercase;">${statusBadgeText}</span>
         </div>
         <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:0 0 18px 0;background-color:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;overflow:hidden;">
           ${renderSummaryRowsHtml(accountRows)}
@@ -1701,13 +1724,7 @@ export function buildUserWelcomeEmailPayload({
           <p style="margin:0 0 6px 0;font-size:13px;line-height:1.55;color:#1e293b;">&#8226; <strong>Direct Owner Connections:</strong> Save shortlists to your wishlist and send verified enquiries.</p>
           <p style="margin:0;font-size:13px;line-height:1.55;color:#1e293b;">&#8226; <strong>List With Confidence:</strong> Submit plots, ventures, or homes for EaseLand's physical verification badge.</p>
         </div>
-        <table role="presentation" cellspacing="0" cellpadding="0" style="margin:0 0 16px 0;">
-          <tr>
-            <td align="center" style="border-radius:10px;background-color:#071026;border:2px solid #f59e0b;">
-              <a href="${escapeHtml(dashboardUrl)}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:13px 26px;font-size:14px;font-weight:700;color:#f59e0b;text-decoration:none;">Open My EaseLand Dashboard</a>
-            </td>
-          </tr>
-        </table>`;
+        ${primaryCtaHtml}`;
 
   const htmlBody = renderEaseLandEmailHtml({
     eyebrow: 'Welcome to EaseLand',
@@ -1719,6 +1736,10 @@ export function buildUserWelcomeEmailPayload({
     replyTo: safeReplyTo
   });
 
+  const subject = safeVerifyUrl
+    ? 'Welcome to EaseLand — Confirm Your Email & Get Started'
+    : 'Welcome to EaseLand — Your Verified Account is Ready';
+
   return buildJmapEmailPayload({
     accountId,
     draftsMailboxId,
@@ -1727,7 +1748,7 @@ export function buildUserWelcomeEmailPayload({
     fromName,
     replyTo: safeReplyTo,
     toEmail,
-    subject: 'Welcome to EaseLand — Your Verified Account is Ready',
+    subject,
     plainTextBody,
     htmlBody
   });
@@ -1738,6 +1759,7 @@ export function buildUserWelcomeEmailPayload({
  */
 export async function sendStalwartWelcomeUserEmail({
   user = {},
+  verificationLink = '',
   env = process.env,
   fetchImpl = fetch
 }) {
@@ -1760,7 +1782,8 @@ export async function sendStalwartWelcomeUserEmail({
         replyTo: config.replyTo,
         toEmail,
         user,
-        appUrl
+        appUrl,
+        verificationLink
       })
   });
 }

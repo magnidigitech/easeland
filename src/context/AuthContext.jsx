@@ -25,6 +25,7 @@ import {
   fetchUserFromPostgres,
   checkAccountExists,
   setPendingSignupDetails,
+  getPendingSignupDetails,
   clearPendingSignupDetails
 } from '../firebase/userService.js';
 import {
@@ -227,18 +228,21 @@ export function AuthProvider({ children }) {
           const providers = Array.isArray(currentUser.providerData) ? currentUser.providerData : [];
           const isGoogleAuth = providers.some(p => p?.providerId === 'google.com');
           const resolvedAuthEmail = currentUser.email || providers.find(p => p?.email)?.email || '';
-          const effectivePhone = userProfileData?.phone || userProfileData?.phoneNumber || sessUser?.phone || sessUser?.phoneNumber || currentUser.phoneNumber || '';
-          const effectiveCity = userProfileData?.city || userProfileData?.location || sessUser?.city || sessUser?.location || '';
-          const effectiveName = userProfileData?.displayName || userProfileData?.name || currentUser.displayName || sessUser?.name || (resolvedAuthEmail === 'admin@easeland.in' ? 'EaseLand Admin' : 'EaseLand User');
+          const pendingSignup = resolvedAuthEmail ? getPendingSignupDetails(resolvedAuthEmail) : null;
+          const effectivePhone = userProfileData?.phone || userProfileData?.phoneNumber || sessUser?.phone || sessUser?.phoneNumber || pendingSignup?.phone || currentUser.phoneNumber || '';
+          const effectiveCity = userProfileData?.city || userProfileData?.location || sessUser?.city || sessUser?.location || pendingSignup?.city || pendingSignup?.location || '';
+          const effectiveName = userProfileData?.displayName || userProfileData?.name || pendingSignup?.displayName || pendingSignup?.name || currentUser.displayName || sessUser?.name || (resolvedAuthEmail === 'admin@easeland.in' ? 'EaseLand Admin' : 'EaseLand User');
 
-          const hasCompleteLocalGoogleProfile = Boolean(
+          const hasCompleteLocalProfile = Boolean(
             String(effectivePhone || '').replace(/\D/g, '').length >= 10 &&
-            String(effectiveCity || '').trim().length > 0
+            String(effectiveCity || '').trim().length > 0 &&
+            effectiveName &&
+            effectiveName !== 'EaseLand User'
           );
 
-          // For Google OAuth users missing mobile/location locally, wait for loginWithGoogle / fetchUserFromPostgres
-          // instead of firing a premature incomplete sync that would trigger Admin/Welcome mails before onboarding finishes.
-          if (!isGoogleAuth || hasCompleteLocalGoogleProfile) {
+          // Only sync from auth-state restore when no signup is actively in flight and complete local details exist;
+          // active signups (Email, Google, Mobile OTP) and MandatoryProfileModal sync complete payloads explicitly.
+          if (!pendingSignup && hasCompleteLocalProfile) {
             syncUserToPostgres({
               uid: currentUser.uid,
               id: currentUser.uid,
@@ -359,9 +363,10 @@ export function AuthProvider({ children }) {
           }));
         } else {
           setPending2FASession(null);
-          const resolvedPhone = userProfileData?.phone || userProfileData?.phoneNumber || (currentUser ? currentUser.phoneNumber : '') || '';
-          const resolvedCity = userProfileData?.city || userProfileData?.location || '';
-          const resolvedName = currentUser.displayName || userProfileData?.displayName || userProfileData?.name || (currentUser.email === 'admin@easeland.in' ? 'EaseLand Admin' : 'EaseLand User');
+          const pendingForState = currentUser?.email ? getPendingSignupDetails(currentUser.email) : null;
+          const resolvedPhone = userProfileData?.phone || userProfileData?.phoneNumber || pendingForState?.phone || (currentUser ? currentUser.phoneNumber : '') || '';
+          const resolvedCity = userProfileData?.city || userProfileData?.location || pendingForState?.city || pendingForState?.location || '';
+          const resolvedName = pendingForState?.displayName || pendingForState?.name || currentUser.displayName || userProfileData?.displayName || userProfileData?.name || (currentUser.email === 'admin@easeland.in' ? 'EaseLand Admin' : 'EaseLand User');
           const activeUserObj = {
             uid: currentUser.uid,
             id: currentUser.uid,
@@ -381,6 +386,7 @@ export function AuthProvider({ children }) {
           } catch(e) {}
           setProfile({
             ...userProfileData,
+            ...(pendingForState?.profileCompleted === true ? { profileCompleted: true } : {}),
             displayName: resolvedName,
             name: resolvedName,
             phone: resolvedPhone,
@@ -738,10 +744,8 @@ export function AuthProvider({ children }) {
       setUser(authResult.user);
       setProfile(userProfile);
 
-      // Send email verification
-      try {
-        await apiSendEmailVerification();
-      } catch (e) {}
+      // Note: Email/Password onboarding dispatches a single Onboarding Welcome Email from the backend
+      // that already embeds the verified email confirmation CTA, preventing duplicate signup mails.
 
       return { success: true, user: authResult.user };
     } finally {

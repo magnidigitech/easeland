@@ -5444,7 +5444,7 @@ app.post('/api/users', async (req, res) => {
           ...(isExplicitNewRegistration ? { isNewRegistration: true } : {}),
           ...(userData.registrationPending === true ? { registrationPending: true } : {})
         },
-        deferFallbackMs: 180000,
+        deferFallbackMs: 600000,
         sendNotificationFn: ({ user }) => sendStalwartAdminNewUserNotification({ user })
       });
       if (mailNotification?.triggered) {
@@ -5455,7 +5455,8 @@ app.post('/api/users', async (req, res) => {
         }
       }
 
-      // Send professional Onboarding Welcome Email to user once complete email/profile onboarding is ready
+      // Send ONE professional Onboarding Welcome Email to user once complete details are ready
+      // (includes Email Verification link inside the same email when emailVerified is false)
       welcomeMailNotification = await claimAndSendUserWelcomeEmail({
         pgPool,
         uid: uUid,
@@ -5463,7 +5464,30 @@ app.post('/api/users', async (req, res) => {
           ...fullPayload,
           ...(userData.registrationPending === true ? { registrationPending: true } : {})
         },
-        sendWelcomeFn: ({ user }) => sendStalwartWelcomeUserEmail({ user })
+        sendWelcomeFn: async ({ user }) => {
+          let verificationLink = '';
+          const userEmail = normalizeEmailAddress(user?.email);
+          if (userEmail && user?.emailVerified !== true && pgPool) {
+            try {
+              const { rawToken } = await createAuthActionToken({
+                pgPool,
+                uid: user?.uid || uUid,
+                email: userEmail,
+                purpose: 'VERIFY_EMAIL',
+                ttlMinutes: 1440
+              });
+              verificationLink = buildFirstPartyAuthActionUrl({
+                appUrl: resolveAuthActionContinueUrl(),
+                mode: 'verifyEmail',
+                rawToken,
+                email: userEmail
+              });
+            } catch (tokErr) {
+              console.warn('[EaseLand Welcome Mail] Verify token generation note:', tokErr?.message || tokErr);
+            }
+          }
+          return sendStalwartWelcomeUserEmail({ user, verificationLink });
+        }
       });
       if (welcomeMailNotification?.triggered) {
         if (!welcomeMailNotification.ok) {

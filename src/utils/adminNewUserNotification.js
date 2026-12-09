@@ -107,13 +107,12 @@ export function shouldDeferNewUserAdminAlert(user = {}) {
     !summary.email &&
     !summary.hasCustomName;
 
-  const isIncompleteGoogleStub =
+  const isMissingMandatoryContact =
     !isAdminRole &&
     user.profileCompleted !== true &&
-    summary.authProvider.toLowerCase().includes('google') &&
     (!summary.phone || !summary.city);
 
-  return isIncompleteMobileStub || isIncompleteGoogleStub;
+  return isIncompleteMobileStub || isMissingMandatoryContact;
 }
 
 /**
