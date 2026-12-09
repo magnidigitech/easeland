@@ -718,7 +718,6 @@ export function buildAdminNewUserEmailPayload({
     { label: 'Sign-Up Method', value: summary.authProvider },
     { label: 'Account Role', value: summary.roleLabel },
     { label: 'Account Status', value: summary.accountStatus },
-    { label: 'Email Verification', value: summary.emailVerifiedLabel },
     { label: 'User ID (UID)', value: summary.uid },
     { label: 'Created At', value: summary.createdAtLabel }
   ];
@@ -1797,6 +1796,7 @@ export function buildAdminUserProfileUpdatedEmailPayload({
     { label: 'Email Address', value: summary.email || 'Not provided' },
     { label: 'Mobile Number', value: summary.phone || 'Not provided' },
     { label: 'City / Location', value: summary.city || 'Not provided' },
+    { label: 'Email Verification', value: summary.emailVerifiedLabel },
     { label: 'Sign-Up Method', value: summary.authProvider },
     { label: 'Account Role', value: summary.roleLabel },
     { label: 'User ID (UID)', value: summary.uid },

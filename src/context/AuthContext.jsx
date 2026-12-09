@@ -628,7 +628,7 @@ export function AuthProvider({ children }) {
     };
   }, []);
 
-  const registerUser = async (email, password, displayName = '', phone = '') => {
+  const registerUser = async (email, password, displayName = '', phone = '', location = '') => {
     // Enforce "One Mail One Account, One PhoneNumber One Account" constraint
     const existenceCheck = await checkAccountExists({ email, phone });
     if (existenceCheck.emailExists) {
@@ -640,17 +640,26 @@ export function AuthProvider({ children }) {
 
     const cleanDisplayName = String(displayName || '').trim() || 'EaseLand User';
     const cleanPhone = String(phone || '').trim();
+    const cleanLocation = String(location || '').trim();
+    const isCompleteSignup = Boolean(
+      cleanDisplayName !== 'EaseLand User' &&
+      cleanPhone.replace(/\D/g, '').length >= 10 &&
+      cleanLocation.length > 0
+    );
     setPendingSignupDetails(email, {
       displayName: cleanDisplayName,
       name: cleanDisplayName,
       phone: cleanPhone,
       phoneNumber: cleanPhone,
+      city: cleanLocation,
+      location: cleanLocation,
+      profileCompleted: isCompleteSignup,
       authProvider: 'Email/Password'
     });
 
     let authResult;
     try {
-      authResult = await apiRegisterUser(email, password, cleanDisplayName, cleanPhone);
+      authResult = await apiRegisterUser(email, password, cleanDisplayName, cleanPhone, cleanLocation);
       
       // Dev Fallback if Firebase API key is unconfigured, placeholder, or invalid in local dev
       if (!authResult.success && (
@@ -679,11 +688,14 @@ export function AuthProvider({ children }) {
         email: email,
         phone: cleanPhone,
         phoneNumber: cleanPhone,
+        city: cleanLocation,
+        location: cleanLocation,
         role: 'USER',
         accountStatus: 'ACTIVE',
         capabilities: ['CUSTOMER', 'OWNER'],
         ownerVerificationState: 'NOT_VERIFIED',
         authProvider: 'Email/Password',
+        profileCompleted: isCompleteSignup,
         emailVerified: Boolean(authResult.user.emailVerified)
       };
 
@@ -1112,6 +1124,9 @@ export function AuthProvider({ children }) {
           location: updatesToSave.location,
           userType: updatedProfile.userType || '',
           authProvider: updatedProfile.authProvider || user.authProvider || '',
+          emailVerified: typeof updatesToSave.emailVerified === 'boolean'
+            ? updatesToSave.emailVerified
+            : Boolean(updatedProfile.emailVerified ?? user.emailVerified),
           role: updatedProfile.role || (isAdmin ? 'ADMIN' : 'USER'),
           accountStatus: 'ACTIVE',
           isProfileUpdate: true

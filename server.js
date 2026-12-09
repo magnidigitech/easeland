@@ -4392,8 +4392,19 @@ app.post('/api/auth/confirm-email-verification', async (req, res) => {
     }
 
     const P = String.fromCharCode(36);
+    const existingVerifyRes = await pgPool.query(
+      `SELECT uid, email, display_name, phone, city, location, role, account_status, email_verified, raw_data
+       FROM users WHERE LOWER(email) = LOWER(${P}1) LIMIT 1;`,
+      [targetEmail]
+    );
+    const existingVerifyUser = existingVerifyRes?.rows?.[0] || null;
+
     await pgPool.query(
-      `UPDATE users SET email_verified = true, updated_at = NOW() WHERE LOWER(email) = LOWER(${P}1);`,
+      `UPDATE users
+       SET email_verified = true,
+           raw_data = COALESCE(raw_data, '{}'::jsonb) || jsonb_build_object('emailVerified', true),
+           updated_at = NOW()
+       WHERE LOWER(email) = LOWER(${P}1);`,
       [targetEmail]
     );
     await pgPool.query(
@@ -4402,6 +4413,38 @@ app.post('/api/auth/confirm-email-verification', async (req, res) => {
        WHERE LOWER(email) = LOWER(${P}1) AND purpose = 'VERIFY_EMAIL' AND used_at IS NULL;`,
       [targetEmail]
     );
+
+    if (
+      existingVerifyUser &&
+      existingVerifyUser.email_verified === false &&
+      existingVerifyUser.raw_data?.adminNewUserNotifiedAt
+    ) {
+      const prevVerifyRaw = existingVerifyUser.raw_data || {};
+      const updatedVerifyProfile = {
+        ...prevVerifyRaw,
+        uid: existingVerifyUser.uid,
+        email: existingVerifyUser.email || targetEmail,
+        displayName: existingVerifyUser.display_name || prevVerifyRaw.displayName || prevVerifyRaw.name || 'EaseLand User',
+        phone: existingVerifyUser.phone || prevVerifyRaw.phone || prevVerifyRaw.phoneNumber || '',
+        city: existingVerifyUser.city || existingVerifyUser.location || prevVerifyRaw.city || prevVerifyRaw.location || '',
+        location: existingVerifyUser.location || existingVerifyUser.city || prevVerifyRaw.location || prevVerifyRaw.city || '',
+        role: existingVerifyUser.role || prevVerifyRaw.role || 'USER',
+        authProvider: prevVerifyRaw.authProvider || 'Email/Password',
+        emailVerified: true
+      };
+      sendStalwartAdminUserProfileUpdatedNotification({
+        user: updatedVerifyProfile,
+        changedFields: [
+          {
+            label: 'Email Verification',
+            previousValue: 'Pending Verification',
+            updatedValue: 'Verified'
+          }
+        ]
+      }).catch((err) => {
+        console.warn('[EaseLand Profile Mail] Admin verification-update notify note:', err?.message || err);
+      });
+    }
 
     console.log('[EaseLand Auth] First-party email verified for', targetEmail);
     return res.json({
@@ -5448,7 +5491,8 @@ app.post('/api/users', async (req, res) => {
         accountStatus: existingPg.account_status || existingPgRaw.accountStatus || existing.accountStatus || existing.status || 'ACTIVE',
         status: existingPg.account_status || existingPgRaw.status || existing.status || 'ACTIVE',
         role: existingPg.role || existingPgRaw.role || existing.role || 'USER',
-        email: existingPg.email || existingPgRaw.email || existing.email || fullPayload.email
+        email: existingPg.email || existingPgRaw.email || existing.email || fullPayload.email,
+        emailVerified: Boolean(existingPg.email_verified ?? existingPgRaw.emailVerified ?? existing.emailVerified)
       };
       const cleanGovInput = { ...userData };
       const govEvent = detectAdminUserActionMailEvent({

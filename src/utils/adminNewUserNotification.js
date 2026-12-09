@@ -425,19 +425,30 @@ export async function claimAndSendUserWelcomeEmail({
  * Computes human-readable field changes between previous and updated member profiles.
  */
 export function computeUserProfileDiff(previousUser = {}, nextUser = {}) {
+  const prevEmail = String(previousUser.email || '').trim().toLowerCase();
+  const nextEmail = String(nextUser.email || '').trim().toLowerCase();
+  const prevVerifiedLabel = prevEmail
+    ? (previousUser.emailVerified ? 'Verified' : 'Pending Verification')
+    : 'Not Provided';
+  const nextVerifiedLabel = nextEmail
+    ? (nextUser.emailVerified ? 'Verified' : 'Pending Verification')
+    : 'Not Provided';
+
   const prevNorm = {
     name: String(previousUser.displayName || previousUser.name || '').trim(),
-    email: String(previousUser.email || '').trim().toLowerCase(),
+    email: prevEmail,
     phone: String(previousUser.phone || previousUser.phoneNumber || '').trim(),
     location: String(previousUser.city || previousUser.location || '').trim(),
-    userType: String(previousUser.userType || '').trim().toUpperCase()
+    userType: String(previousUser.userType || '').trim().toUpperCase(),
+    emailVerifiedLabel: prevVerifiedLabel
   };
   const nextNorm = {
     name: String(nextUser.displayName || nextUser.name || '').trim(),
-    email: String(nextUser.email || '').trim().toLowerCase(),
+    email: nextEmail,
     phone: String(nextUser.phone || nextUser.phoneNumber || '').trim(),
     location: String(nextUser.city || nextUser.location || '').trim(),
-    userType: String(nextUser.userType || '').trim().toUpperCase()
+    userType: String(nextUser.userType || '').trim().toUpperCase(),
+    emailVerifiedLabel: nextVerifiedLabel
   };
 
   const fields = [
@@ -445,7 +456,8 @@ export function computeUserProfileDiff(previousUser = {}, nextUser = {}) {
     { key: 'email', label: 'Email Address' },
     { key: 'phone', label: 'Mobile Number' },
     { key: 'location', label: 'City / Location' },
-    { key: 'userType', label: 'Primary Goal' }
+    { key: 'userType', label: 'Primary Goal' },
+    { key: 'emailVerifiedLabel', label: 'Email Verification' }
   ];
 
   const changes = [];

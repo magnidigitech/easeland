@@ -13,7 +13,8 @@ import {
   Eye,
   EyeOff,
   KeyRound,
-  Loader2
+  Loader2,
+  MapPin
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import TwoFactorModal from './TwoFactorModal';
@@ -104,6 +105,7 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, initialInten
     name: '',
     phone: '',
     email: '',
+    location: '',
     password: '',
     confirmPassword: ''
   });
@@ -144,6 +146,7 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, initialInten
       name: '',
       phone: '',
       email: '',
+      location: '',
       password: '',
       confirmPassword: ''
     });
@@ -563,6 +566,12 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, initialInten
         setError('Mobile number must be exactly 10 digits.');
         return false;
       }
+
+      const cleanLocation = String(formData.location || '').trim();
+      if (!cleanLocation || cleanLocation.length < 2) {
+        setError('Please enter your location (city and state).');
+        return false;
+      }
     }
 
     if (mode === 'register') {
@@ -624,7 +633,8 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, initialInten
         cleanEmail,
         formData.password,
         formData.name.trim(),
-        cleanPhone
+        cleanPhone,
+        formData.location.trim()
       );
 
       setLoading(false);
@@ -1291,6 +1301,22 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, initialInten
                             placeholder="Enter email address"
                             value={formData.email}
                             onChange={(e) => setFormData({ ...formData, email: e.target.value })}
+                            className="w-full pl-9 pr-3 py-2 bg-gray-50 border border-gray-300 rounded-xl text-xs font-bold text-slate-900 focus:bg-white focus:ring-2 focus:ring-amber-400 focus:outline-none"
+                          />
+                        </div>
+                      </div>
+
+                      {/* LOCATION */}
+                      <div className="sm:col-span-2">
+                        <label className="block text-xs font-bold text-slate-700 mb-1">Location (City & State)</label>
+                        <div className="relative">
+                          <MapPin className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+                          <input
+                            type="text"
+                            required
+                            placeholder="Enter city & state (e.g., Vijayawada, AP)"
+                            value={formData.location}
+                            onChange={(e) => setFormData({ ...formData, location: e.target.value })}
                             className="w-full pl-9 pr-3 py-2 bg-gray-50 border border-gray-300 rounded-xl text-xs font-bold text-slate-900 focus:bg-white focus:ring-2 focus:ring-amber-400 focus:outline-none"
                           />
                         </div>

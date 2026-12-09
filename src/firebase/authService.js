@@ -56,7 +56,7 @@ export function formatAuthError(error) {
 /**
  * Register a new user with Firebase Email/Password
  */
-export async function registerUser(email, password, displayName = '', phone = '') {
+export async function registerUser(email, password, displayName = '', phone = '', location = '') {
   try {
     const userCredential = await createUserWithEmailAndPassword(auth, email, password);
     if (displayName && userCredential.user) {
@@ -65,14 +65,26 @@ export async function registerUser(email, password, displayName = '', phone = ''
     if (userCredential?.user) {
       const u = userCredential.user;
       const cleanPhone = String(phone || u.phoneNumber || '').trim();
+      const cleanLocation = String(location || '').trim();
+      const cleanName = displayName || u.displayName || 'EaseLand User';
+      const isCompleteSignup = Boolean(
+        cleanName &&
+        cleanName !== 'EaseLand User' &&
+        cleanPhone.replace(/\D/g, '').length >= 10 &&
+        cleanLocation.length > 0
+      );
       await createUserProfile(u.uid, {
-        displayName: displayName || u.displayName || 'EaseLand User',
-        name: displayName || u.displayName || 'EaseLand User',
+        displayName: cleanName,
+        name: cleanName,
         email: u.email || email,
         phone: cleanPhone,
         phoneNumber: cleanPhone,
+        city: cleanLocation,
+        location: cleanLocation,
         emailVerified: Boolean(u.emailVerified),
-        authProvider: 'Email/Password'
+        authProvider: 'Email/Password',
+        profileCompleted: isCompleteSignup,
+        isNewRegistration: true
       });
     }
     return { success: true, user: userCredential.user };

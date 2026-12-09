@@ -358,6 +358,8 @@ test('buildAdminNewUserEmailPayload escapes XSS, renders all details, and dispat
   assert.match(html, /https:\/\/easeland\.in\/admin/);
   assert.match(text, /Full Name: Vikram/);
   assert.match(text, /Mobile Number: \+91 9000011111/);
+  assert.doesNotMatch(html, /Email Verification/i);
+  assert.doesNotMatch(text, /Email Verification/i);
 
   clearJmapContextCache();
   const capturedBodies = [];
@@ -467,12 +469,12 @@ test('server.js, AuthContext.jsx, userService.js & authService.js wire Google OA
   assert.match(serverSource, /processAdminNewUserNotification/);
   assert.match(serverSource, /sendStalwartAdminNewUserNotification/);
   assert.match(authContextSource, /setPendingSignupDetails\(/);
-  assert.match(authContextSource, /apiRegisterUser\(email, password, cleanDisplayName, cleanPhone\)/);
+  assert.match(authContextSource, /apiRegisterUser\(email, password, cleanDisplayName, cleanPhone, cleanLocation\)/);
   assert.match(authContextSource, /providers\.some\(p => p\?\.providerId === 'google\.com'\)/);
   assert.match(authServiceSource, /getAdditionalUserInfo/);
   assert.match(authServiceSource, /getRedirectResult/);
   assert.match(authServiceSource, /isNewRegistration:\s*true/);
-  assert.match(authServiceSource, /export async function registerUser\(email, password, displayName = '', phone = ''\)/);
+  assert.match(authServiceSource, /export async function registerUser\(email, password, displayName = '', phone = '', location = ''\)/);
   assert.match(userServiceSource, /await syncUserToPostgres\(/);
 });
 
@@ -749,7 +751,8 @@ test('detectUserProfileUpdatedEvent & sendStalwartAdminUserProfileUpdatedNotific
     displayName: 'Sai Kiran',
     email: 'sai.kiran@gmail.com',
     phone: '9848012345',
-    city: 'Vijayawada, AP'
+    city: 'Vijayawada, AP',
+    emailVerified: false
   };
   const next = {
     uid: 'u-edit-1',
@@ -758,12 +761,13 @@ test('detectUserProfileUpdatedEvent & sendStalwartAdminUserProfileUpdatedNotific
     phone: '9848099999',
     city: 'Guntur, AP',
     authProvider: 'Google OAuth',
+    emailVerified: true,
     role: 'USER'
   };
 
   const diff = computeUserProfileDiff(prev, next);
-  assert.equal(diff.length, 3);
-  assert.deepEqual(diff.map((d) => d.label), ['Full Name', 'Mobile Number', 'City / Location']);
+  assert.equal(diff.length, 4);
+  assert.deepEqual(diff.map((d) => d.label), ['Full Name', 'Mobile Number', 'City / Location', 'Email Verification']);
 
   const evt = detectUserProfileUpdatedEvent({
     previousUser: prev,
@@ -773,7 +777,7 @@ test('detectUserProfileUpdatedEvent & sendStalwartAdminUserProfileUpdatedNotific
     newUserAdminMailTriggered: false
   });
   assert.equal(evt?.eventType, 'USER_PROFILE_UPDATED');
-  assert.equal(evt?.changedFields?.length, 3);
+  assert.equal(evt?.changedFields?.length, 4);
 
   // Admin actions or brand-new registration requests must not emit duplicate profile-update emails
   assert.equal(
@@ -812,6 +816,9 @@ test('detectUserProfileUpdatedEvent & sendStalwartAdminUserProfileUpdatedNotific
   assert.match(emailObj.bodyValues.bHtml.value, /Sai Kiran -&gt; Sai Kiran Reddy/);
   assert.match(emailObj.bodyValues.bHtml.value, /9848012345 -&gt; 9848099999/);
   assert.match(emailObj.bodyValues.bHtml.value, /Guntur, AP/);
+  assert.match(emailObj.bodyValues.bHtml.value, /Email Verification/);
+  assert.match(emailObj.bodyValues.bHtml.value, /Pending Verification -&gt; Verified/);
+  assert.match(emailObj.bodyValues.bText.value, /Email Verification: Verified/);
   assert.match(emailObj.bodyValues.bText.value, /Complete Current Member Profile/);
 
   clearJmapContextCache();
@@ -840,15 +847,18 @@ test('detectUserProfileUpdatedEvent & sendStalwartAdminUserProfileUpdatedNotific
   clearJmapContextCache();
 });
 
-test('MandatoryProfileModal, AuthContext, authService, userService & server.js wire Google onboarding & profile update alerts', () => {
+test('MandatoryProfileModal, AuthModal, AuthContext, authService, userService & server.js wire Location signup, Google onboarding & update alerts', () => {
   const rootDir = path.resolve(__dirname, '../..');
   const modalSource = fs.readFileSync(path.join(rootDir, 'src/components/MandatoryProfileModal.jsx'), 'utf8');
+  const authModalSource = fs.readFileSync(path.join(rootDir, 'src/components/AuthModal.jsx'), 'utf8');
   const authContextSource = fs.readFileSync(path.join(rootDir, 'src/context/AuthContext.jsx'), 'utf8');
   const serverSource = fs.readFileSync(path.join(rootDir, 'server.js'), 'utf8');
 
   assert.match(modalSource, /checkAccountExists/);
   assert.match(modalSource, /Location \(City & State\)/);
   assert.match(modalSource, /Enter your 10-digit mobile number/);
+  assert.match(authModalSource, /Location \(City & State\)/);
+  assert.match(authModalSource, /formData\.location\.trim\(\)/);
   assert.match(authContextSource, /isProfileUpdate:\s*true/);
   assert.match(authContextSource, /registrationPending:\s*Boolean/);
   assert.match(authContextSource, /isGoogleAuth/);

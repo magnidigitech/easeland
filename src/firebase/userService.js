@@ -341,7 +341,12 @@ export async function createUserProfile(uid, data) {
             : (pendingDetails.name || pendingDetails.displayName || data.name || ''),
           phone: data.phone || data.phoneNumber || pendingDetails.phone || pendingDetails.phoneNumber || '',
           phoneNumber: data.phoneNumber || data.phone || pendingDetails.phoneNumber || pendingDetails.phone || '',
-          authProvider: data.authProvider || pendingDetails.authProvider || ''
+          city: data.city || data.location || pendingDetails.city || pendingDetails.location || '',
+          location: data.location || data.city || pendingDetails.location || pendingDetails.city || '',
+          authProvider: data.authProvider || pendingDetails.authProvider || '',
+          profileCompleted: typeof data.profileCompleted === 'boolean'
+            ? data.profileCompleted
+            : pendingDetails.profileCompleted
         }
       : data;
     const userRef = doc(db, 'users', uid);
