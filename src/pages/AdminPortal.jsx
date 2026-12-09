@@ -3589,9 +3589,15 @@ export default function AdminPortal({ onNavigate }) {
       }
     } catch (importErr) { }
 
-    // 4. Persist user removal to Firestore with userEmail
+    // 4. Persist user removal to Firestore with userEmail (server DELETE runs at step 6 with isAdmin=true)
     try {
-      await removeUserAccount(targetUser.id || targetUser.uid, user?.uid || 'admin_uid_001', removalReason, targetUser.email);
+      await removeUserAccount(
+        targetUser.id || targetUser.uid,
+        user?.uid || 'admin_uid_001',
+        removalReason,
+        targetUser.email,
+        { isAdmin: true, skipServerDelete: true }
+      );
     } catch (e) {
       console.warn('Firestore remove note:', e);
     }

@@ -17,12 +17,16 @@ import {
 import {
   buildAdminNewUserEmailPayload,
   buildAdminUserProfileUpdatedEmailPayload,
+  buildAdminUserSelfDeletedEmailPayload,
   buildUserGovernanceActionEmailPayload,
+  buildUserSelfDeletedConfirmationEmailPayload,
   buildUserWelcomeEmailPayload,
   clearJmapContextCache,
   sendStalwartAdminNewUserNotification,
   sendStalwartAdminUserProfileUpdatedNotification,
+  sendStalwartAdminUserSelfDeletedNotification,
   sendStalwartUserGovernanceEmail,
+  sendStalwartUserSelfDeletedConfirmationEmail,
   sendStalwartWelcomeUserEmail
 } from './stalwartMail.js';
 
@@ -958,4 +962,97 @@ test('MandatoryProfileModal, AuthModal, AuthContext, authService, userService & 
   assert.match(serverSource, /claimAndSendUserWelcomeEmail/);
   assert.match(serverSource, /detectUserProfileUpdatedEvent/);
   assert.match(serverSource, /sendStalwartAdminUserProfileUpdatedNotification/);
+});
+
+test('User self-deletion sends distinct confirmation mail to user and notification alert to Admin while preserving Admin removal mail', async () => {
+  const sampleUser = {
+    uid: 'u-self-del-1',
+    displayName: 'Karthik Varma',
+    email: 'karthik@example.com',
+    phone: '9848055443',
+    city: 'Guntur, AP',
+    authProvider: 'Google OAuth',
+    deletedPropertiesCount: 2,
+    deletedAtLabel: '09 Dec 2026, 11:40 AM IST'
+  };
+
+  const userPayload = buildUserSelfDeletedConfirmationEmailPayload({
+    accountId: 'a1',
+    draftsMailboxId: 'd1',
+    identityId: 'i1',
+    fromEmail: 'admin@easeland.in',
+    fromName: 'EaseLand',
+    replyTo: 'support@easeland.in',
+    toEmail: sampleUser.email,
+    user: sampleUser,
+    appUrl: 'https://easeland.in'
+  });
+  const userMail = userPayload.methodCalls[0][1].create.m1;
+  assert.match(userMail.subject, /successfully deleted/i);
+  assert.match(userMail.bodyValues.bHtml.value, /ACCOUNT SUCCESSFULLY DELETED/);
+  assert.match(userMail.bodyValues.bHtml.value, /permanently deleted as you requested/i);
+  assert.match(userMail.bodyValues.bHtml.value, /2 listing\(s\)/);
+  assert.doesNotMatch(userMail.bodyValues.bHtml.value, /Open Admin User Directory/);
+
+  const adminPayload = buildAdminUserSelfDeletedEmailPayload({
+    accountId: 'a1',
+    draftsMailboxId: 'd1',
+    identityId: 'i1',
+    fromEmail: 'admin@easeland.in',
+    fromName: 'EaseLand',
+    replyTo: 'support@easeland.in',
+    toEmails: ['admin@easeland.in'],
+    user: sampleUser,
+    appUrl: 'https://easeland.in'
+  });
+  const adminMail = adminPayload.methodCalls[0][1].create.m1;
+  assert.match(adminMail.subject, /EaseLand account deleted by user: Karthik Varma/);
+  assert.match(adminMail.bodyValues.bHtml.value, /USER SELF-DELETED ACCOUNT/);
+  assert.match(adminMail.bodyValues.bHtml.value, /Karthik Varma has permanently deleted their own EaseLand account/);
+  assert.match(adminMail.bodyValues.bHtml.value, /User \(Self-Deletion\)/);
+  assert.match(adminMail.bodyValues.bHtml.value, /Open Admin User Directory/);
+
+  clearJmapContextCache();
+  const sent = [];
+  const mockFetch = async (_url, init = {}) => {
+    if (init.method === 'GET') {
+      return { ok: true, status: 200, json: async () => ({ apiUrl: 'https://mail.easeland.in/jmap/', primaryAccounts: { 'urn:ietf:params:jmap:mail': 'acc1' } }) };
+    }
+    const parsed = JSON.parse(init.body || '{}');
+    if (parsed.methodCalls?.some(([m]) => m === 'Mailbox/get')) {
+      return { ok: true, status: 200, json: async () => ({ methodResponses: [['Mailbox/get', { list: [{ id: 'mb-d', role: 'drafts' }] }, 'mb'], ['Identity/get', { list: [{ id: 'id-1', email: 'admin@easeland.in' }] }, 'id']] }) };
+    }
+    sent.push(parsed.methodCalls[0][1].create.m1);
+    return { ok: true, status: 200, json: async () => ({ methodResponses: [['Email/set', { created: { m1: { id: 'e1' } } }, 'e'], ['EmailSubmission/set', { created: { s1: { id: 's1' } } }, 's']] }) };
+  };
+
+  const userSendRes = await sendStalwartUserSelfDeletedConfirmationEmail({
+    user: sampleUser,
+    env: { STALWART_PASS: 'test-pass' },
+    fetchImpl: mockFetch
+  });
+  const adminSendRes = await sendStalwartAdminUserSelfDeletedNotification({
+    user: sampleUser,
+    env: { STALWART_PASS: 'test-pass', ADMIN_EMAILS: 'admin@easeland.in' },
+    fetchImpl: mockFetch
+  });
+  assert.equal(userSendRes.ok, true);
+  assert.equal(adminSendRes.ok, true);
+  assert.equal(sent.length, 2);
+  assert.deepEqual(sent[0].to, [{ email: 'karthik@example.com' }]);
+  assert.deepEqual(sent[1].to, [{ email: 'admin@easeland.in' }]);
+  clearJmapContextCache();
+
+  const rootDir = path.resolve(__dirname, '../..');
+  const userServiceSource = fs.readFileSync(path.join(rootDir, 'src/firebase/userService.js'), 'utf8');
+  const authContextSource = fs.readFileSync(path.join(rootDir, 'src/context/AuthContext.jsx'), 'utf8');
+  const adminPortalSource = fs.readFileSync(path.join(rootDir, 'src/pages/AdminPortal.jsx'), 'utf8');
+  const serverSource = fs.readFileSync(path.join(rootDir, 'server.js'), 'utf8');
+
+  assert.match(authContextSource, /removeUserAccount\(uid, uid, reason, userEmail, \{ isSelfDelete: true \}\)/);
+  assert.match(adminPortalSource, /isAdmin: true, skipServerDelete: true/);
+  assert.match(userServiceSource, /params\.set\('selfDeleted', 'true'\)/);
+  assert.match(serverSource, /const isSelfDeletion = !isAdminRemoval && \(req\.query\.selfDeleted === 'true' \|\| req\.body\?\.selfDeleted === true\)/);
+  assert.match(serverSource, /sendStalwartUserSelfDeletedConfirmationEmail/);
+  assert.match(serverSource, /sendStalwartAdminUserSelfDeletedNotification/);
 });

@@ -801,7 +801,7 @@ export async function unsuspendUserAccount(userId, adminUid) {
 /**
  * Permanently remove user account and all posted properties.
  */
-export async function removeUserAccount(userId, adminUid, reason = 'Policy Violation', userEmail = '') {
+export async function removeUserAccount(userId, adminUid, reason = 'Policy Violation', userEmail = '', options = {}) {
   try {
     if (!userId) {
       throw new Error('User ID is required to remove account.');
@@ -906,16 +906,34 @@ export async function removeUserAccount(userId, adminUid, reason = 'Policy Viola
       }, { merge: true });
     }
 
+    const isSelfDelete = Boolean(
+      options?.isSelfDelete === true ||
+      (!options?.isAdmin && adminUid && String(adminUid) === String(userId))
+    );
+    const isAdminDelete = Boolean(options?.isAdmin === true || (!isSelfDelete && adminUid && String(adminUid) !== String(userId)));
+
     // 3. Call authoritative DELETE on server backend (cascades PostgreSQL + local stores + Firebase Auth)
-    try {
-      const emailQuery = userEmail ? ('?email=' + encodeURIComponent(userEmail)) : '';
-      await fetch('/api/users/' + encodeURIComponent(userId) + emailQuery, { method: 'DELETE' });
-    } catch (eDel) { }
+    if (!options?.skipServerDelete) {
+      try {
+        const params = new URLSearchParams();
+        if (userEmail) params.set('email', userEmail);
+        if (isSelfDelete) {
+          params.set('selfDeleted', 'true');
+        } else if (isAdminDelete) {
+          params.set('isAdmin', 'true');
+        }
+        if (reason) params.set('reason', reason);
+        const queryString = params.toString();
+        await fetch('/api/users/' + encodeURIComponent(userId) + (queryString ? `?${queryString}` : ''), { method: 'DELETE' });
+      } catch (eDel) { }
+    }
 
 
     await logAdminActivity(
-      'USER_REMOVED',
-      'User ' + userId + ' account and associated properties permanently removed. Reason: ' + reason,
+      isSelfDelete ? 'USER_SELF_DELETED' : 'USER_REMOVED',
+      isSelfDelete
+        ? 'User ' + userId + ' self-deleted their account and associated properties.'
+        : 'User ' + userId + ' account and associated properties permanently removed. Reason: ' + reason,
       adminUid || 'admin_uid_001'
     );
 

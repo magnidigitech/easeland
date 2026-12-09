@@ -17,11 +17,13 @@ import {
   sendStalwartAdminNewUserNotification,
   sendStalwartAdminPropertySubmissionNotification,
   sendStalwartAdminUserProfileUpdatedNotification,
+  sendStalwartAdminUserSelfDeletedNotification,
   sendStalwartAdminVisitorLeadNotification,
   sendStalwartEmailVerification,
   sendStalwartOwnerPropertyDecisionNotification,
   sendStalwartPasswordReset,
   sendStalwartUserGovernanceEmail,
+  sendStalwartUserSelfDeletedConfirmationEmail,
   sendStalwartWelcomeUserEmail
 } from './src/services/stalwartMail.js';
 import {
@@ -5595,11 +5597,16 @@ app.delete('/api/users/:uid', async (req, res) => {
     }
 
     const isAdminRemoval = req.query.isAdmin === 'true' || req.body?.isAdmin === true || req.body?.isAdminAction === true;
+    const isSelfDeletion = !isAdminRemoval && (req.query.selfDeleted === 'true' || req.body?.selfDeleted === true);
     const removalReason = String(req.query.reason || req.body?.reason || 'Account permanently removed by EaseLand administrator.').trim();
 
     let targetEmail = String(req.query.email || req.body?.email || '').trim().toLowerCase();
     let targetUserName = '';
     const cachedUser = localUsersMap.get(uUid);
+    let deletedUserSnapshot = {
+      ...(cachedUser || {}),
+      uid: uUid
+    };
     if (cachedUser) {
       if (!targetEmail && cachedUser.email) targetEmail = String(cachedUser.email).trim().toLowerCase();
       targetUserName = String(cachedUser.displayName || cachedUser.name || '').trim();
@@ -5609,16 +5616,31 @@ app.delete('/api/users/:uid', async (req, res) => {
     const ph2 = String.fromCharCode(36) + '2';
     const ph3 = String.fromCharCode(36) + '3';
 
-    if (!targetEmail || !targetUserName) {
-      try {
-        const uRes = await pgPool.query('SELECT email, display_name, raw_data FROM users WHERE LOWER(uid) = LOWER(' + ph1 + ') LIMIT 1;', [uUid]);
-        if (uRes.rows.length) {
-          const r = uRes.rows[0];
-          if (!targetEmail && r.email) targetEmail = String(r.email).trim().toLowerCase();
-          if (!targetUserName) targetUserName = String(r.display_name || r.raw_data?.displayName || r.raw_data?.name || '').trim();
-        }
-      } catch (e) { }
-    }
+    try {
+      const uRes = await pgPool.query(
+        'SELECT uid, email, display_name, phone, city, location, role, account_status, raw_data FROM users WHERE LOWER(uid) = LOWER(' + ph1 + ') LIMIT 1;',
+        [uUid]
+      );
+      if (uRes.rows.length) {
+        const r = uRes.rows[0];
+        const raw = r.raw_data || {};
+        if (!targetEmail && r.email) targetEmail = String(r.email).trim().toLowerCase();
+        if (!targetUserName) targetUserName = String(r.display_name || raw.displayName || raw.name || '').trim();
+        deletedUserSnapshot = {
+          ...raw,
+          ...deletedUserSnapshot,
+          uid: r.uid || uUid,
+          email: targetEmail || r.email || raw.email || '',
+          displayName: targetUserName || r.display_name || raw.displayName || raw.name || 'EaseLand User',
+          name: targetUserName || r.display_name || raw.name || raw.displayName || 'EaseLand User',
+          phone: r.phone || raw.phone || raw.phoneNumber || deletedUserSnapshot.phone || '',
+          city: r.city || r.location || raw.city || raw.location || deletedUserSnapshot.city || '',
+          location: r.location || r.city || raw.location || raw.city || deletedUserSnapshot.location || '',
+          role: r.role || raw.role || deletedUserSnapshot.role || 'USER',
+          authProvider: raw.authProvider || deletedUserSnapshot.authProvider || ''
+        };
+      }
+    } catch (e) { }
 
     // Record in persistent admin_deleted_users ledger so no background sync can ever resurrect this user
     try {
@@ -5843,6 +5865,43 @@ app.delete('/api/users/:uid', async (req, res) => {
         }
       } catch (remMailErr) {
         console.error('[EaseLand Governance Mail] Unexpected removal mail error:', remMailErr.message);
+      }
+    } else if (isSelfDeletion) {
+      const deletedAtLabel = formatAccountCreatedTimestamp(new Date().toISOString());
+      const selfDeletePayload = {
+        ...deletedUserSnapshot,
+        uid: uUid,
+        email: targetEmail || deletedUserSnapshot.email || '',
+        displayName: targetUserName || deletedUserSnapshot.displayName || deletedUserSnapshot.name || 'EaseLand User',
+        deletedPropertiesCount: userPropIds.length,
+        deletedAtLabel
+      };
+
+      const [userRes, adminRes] = await Promise.all([
+        selfDeletePayload.email
+          ? sendStalwartUserSelfDeletedConfirmationEmail({ user: selfDeletePayload }).catch((err) => ({ ok: false, error: err?.message }))
+          : Promise.resolve({ ok: false, skipped: true }),
+        sendStalwartAdminUserSelfDeletedNotification({ user: selfDeletePayload }).catch((err) => ({ ok: false, error: err?.message }))
+      ]);
+
+      mailNotification = {
+        triggered: true,
+        eventType: 'USER_SELF_DELETED',
+        userMailOk: Boolean(userRes?.ok),
+        adminMailOk: Boolean(adminRes?.ok)
+      };
+
+      if (selfDeletePayload.email) {
+        if (!userRes?.ok) {
+          console.error('[EaseLand Self-Delete Mail] User confirmation email failed:', selfDeletePayload.email, userRes?.error);
+        } else {
+          console.log('[EaseLand Self-Delete Mail] User deletion confirmation sent:', selfDeletePayload.email);
+        }
+      }
+      if (!adminRes?.ok) {
+        console.error('[EaseLand Self-Delete Mail] Admin notification failed:', uUid, adminRes?.error);
+      } else {
+        console.log('[EaseLand Self-Delete Mail] Admin notification sent for self-deleted account:', uUid);
       }
     }
 

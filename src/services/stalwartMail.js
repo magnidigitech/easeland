@@ -1926,3 +1926,237 @@ export async function sendStalwartAdminUserProfileUpdatedNotification({
       })
   });
 }
+
+/**
+ * Builds the confirmation email sent to a member when they delete their own EaseLand account.
+ */
+export function buildUserSelfDeletedConfirmationEmailPayload({
+  accountId,
+  draftsMailboxId,
+  identityId,
+  fromEmail,
+  fromName,
+  replyTo,
+  toEmail,
+  user = {},
+  appUrl = DEFAULT_APP_URL
+}) {
+  const safeReplyTo = normalizeEmailAddress(replyTo) || DEFAULT_REPLY_TO;
+  const summary = formatUserAccountSummary(user);
+  const baseApp = String(appUrl || DEFAULT_APP_URL).replace(/\/+$/, '');
+  const homeUrl = normalizeActionUrl(baseApp) || DEFAULT_APP_URL;
+  const deletedAtLabel = String(user.deletedAtLabel || formatAccountCreatedTimestamp(new Date().toISOString()));
+  const deletedPropsCount = Number(user.deletedPropertiesCount) || 0;
+  const greetingName = summary.hasCustomName ? summary.displayName : 'there';
+
+  const summaryRows = [
+    { label: 'Account Holder', value: summary.displayName },
+    { label: 'Registered Email', value: summary.email || 'Provided' },
+    { label: 'Mobile Number', value: summary.phone || 'Not provided' },
+    { label: 'Deleted By', value: 'Account Owner (Self-Service)' },
+    { label: 'Listings Removed', value: `${deletedPropsCount} listing(s)` },
+    { label: 'Deleted At', value: deletedAtLabel }
+  ];
+
+  const introText = `Hi ${greetingName}, this confirms that your EaseLand account and all associated listings and profile data have been permanently deleted as you requested.`;
+
+  const plainTextBody = [
+    `Hello ${greetingName},`,
+    '',
+    introText,
+    '',
+    'Account Deletion Summary:',
+    ...summaryRows.map((r) => `- ${r.label}: ${r.value}`),
+    '',
+    `If you did not authorize this deletion or need support, contact us immediately at ${safeReplyTo}.`,
+    '',
+    'Thank you for using EaseLand.',
+    homeUrl
+  ].join('\n');
+
+  const primaryBlockHtml = `<div style="margin:0 0 16px 0;">
+          <span style="display:inline-block;padding:6px 12px;border-radius:999px;background-color:#f1f5f9;border:1px solid #64748b;color:#0f172a;font-size:11px;font-weight:800;letter-spacing:0.8px;text-transform:uppercase;">ACCOUNT SUCCESSFULLY DELETED</span>
+        </div>
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:0 0 18px 0;background-color:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;overflow:hidden;">
+          ${renderSummaryRowsHtml(summaryRows)}
+        </table>
+        <table role="presentation" cellspacing="0" cellpadding="0" style="margin:0 0 16px 0;">
+          <tr>
+            <td align="center" style="border-radius:10px;background-color:#071026;border:2px solid #f59e0b;">
+              <a href="${escapeHtml(homeUrl)}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:13px 26px;font-size:14px;font-weight:700;color:#f59e0b;text-decoration:none;">Visit EaseLand</a>
+            </td>
+          </tr>
+        </table>`;
+
+  const htmlBody = renderEaseLandEmailHtml({
+    eyebrow: 'Account Deletion Confirmed',
+    heading: 'Your EaseLand account has been deleted',
+    intro: introText,
+    primaryBlockHtml,
+    securityNote: 'If you did not request this account deletion, please contact EaseLand support immediately.',
+    secondaryNoteHtml: `Need assistance or wish to rejoin later? Write to <a href="mailto:${escapeHtml(safeReplyTo)}" style="color:#0b2545;font-weight:600;text-decoration:underline;">${escapeHtml(safeReplyTo)}</a> anytime.`,
+    replyTo: safeReplyTo
+  });
+
+  return buildJmapEmailPayload({
+    accountId,
+    draftsMailboxId,
+    identityId,
+    fromEmail,
+    fromName,
+    replyTo: safeReplyTo,
+    toEmail,
+    subject: 'Your EaseLand account has been successfully deleted',
+    plainTextBody,
+    htmlBody
+  });
+}
+
+/**
+ * Dispatches confirmation email to the user after they delete their own EaseLand account.
+ */
+export async function sendStalwartUserSelfDeletedConfirmationEmail({
+  user = {},
+  env = process.env,
+  fetchImpl = fetch
+}) {
+  const toEmail = normalizeEmailAddress(user?.email);
+  if (!toEmail) {
+    return { ok: false, status: 400, error: 'A valid user email address is required for self-deletion confirmation.' };
+  }
+  const appUrl = resolveAppBaseUrl(env);
+
+  return dispatchStalwartJmap({
+    env,
+    fetchImpl,
+    buildPayload: (ctx, config) =>
+      buildUserSelfDeletedConfirmationEmailPayload({
+        accountId: ctx.accountId,
+        draftsMailboxId: ctx.draftsMailboxId,
+        identityId: ctx.identityId,
+        fromEmail: config.fromEmail,
+        fromName: config.fromName,
+        replyTo: config.replyTo,
+        toEmail,
+        user,
+        appUrl
+      })
+  });
+}
+
+/**
+ * Builds the Admin alert email when a user permanently deletes their own EaseLand account.
+ */
+export function buildAdminUserSelfDeletedEmailPayload({
+  accountId,
+  draftsMailboxId,
+  identityId,
+  fromEmail,
+  fromName,
+  replyTo,
+  toEmails,
+  user = {},
+  appUrl = DEFAULT_APP_URL
+}) {
+  const safeReplyTo = normalizeEmailAddress(replyTo) || DEFAULT_REPLY_TO;
+  const summary = formatUserAccountSummary(user);
+  const baseApp = String(appUrl || DEFAULT_APP_URL).replace(/\/+$/, '');
+  const adminUsersUrl = normalizeActionUrl(`${baseApp}/admin`) || `${DEFAULT_APP_URL}/admin`;
+  const deletedAtLabel = String(user.deletedAtLabel || formatAccountCreatedTimestamp(new Date().toISOString()));
+  const deletedPropsCount = Number(user.deletedPropertiesCount) || 0;
+
+  const summaryRows = [
+    { label: 'Full Name', value: summary.displayName },
+    { label: 'Email Address', value: summary.email || 'Not provided' },
+    { label: 'Mobile Number', value: summary.phone || 'Not provided' },
+    { label: 'City / Location', value: summary.city || 'Not provided' },
+    { label: 'Sign-Up Method', value: summary.authProvider },
+    { label: 'Listings Cascade Deleted', value: `${deletedPropsCount} listing(s)` },
+    { label: 'Deleted By', value: 'User (Self-Deletion)' },
+    { label: 'User ID (UID)', value: summary.uid },
+    { label: 'Deleted At', value: deletedAtLabel }
+  ];
+
+  const introText = `${summary.displayName} has permanently deleted their own EaseLand account. Account details at the time of deletion are below:`;
+
+  const plainTextBody = [
+    'Hello Admin,',
+    '',
+    introText,
+    '',
+    ...summaryRows.map((r) => `- ${r.label}: ${r.value}`),
+    '',
+    `Open Admin Console: ${adminUsersUrl}`,
+    '',
+    'EaseLand Account Governance'
+  ].join('\n');
+
+  const primaryBlockHtml = `<div style="margin:0 0 16px 0;">
+          <span style="display:inline-block;padding:6px 12px;border-radius:999px;background-color:#fff7ed;border:1px solid #f97316;color:#9a3412;font-size:11px;font-weight:800;letter-spacing:0.8px;text-transform:uppercase;">USER SELF-DELETED ACCOUNT</span>
+        </div>
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:0 0 18px 0;background-color:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;overflow:hidden;">
+          ${renderSummaryRowsHtml(summaryRows)}
+        </table>
+        <table role="presentation" cellspacing="0" cellpadding="0" style="margin:0 0 16px 0;">
+          <tr>
+            <td align="center" style="border-radius:10px;background-color:#071026;border:2px solid #f59e0b;">
+              <a href="${escapeHtml(adminUsersUrl)}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:13px 26px;font-size:14px;font-weight:700;color:#f59e0b;text-decoration:none;">Open Admin User Directory</a>
+            </td>
+          </tr>
+        </table>`;
+
+  const htmlBody = renderEaseLandEmailHtml({
+    eyebrow: 'Member Account Deleted',
+    heading: `${summary.displayName} deleted their account`,
+    intro: introText,
+    primaryBlockHtml,
+    securityNote: 'This alert was sent automatically because the registered user deleted their own account.',
+    secondaryNoteHtml: `Manage directory & audit logs in <a href="${escapeHtml(adminUsersUrl)}" style="color:#0b2545;font-weight:600;text-decoration:underline;">Admin Console</a>.`,
+    replyTo: safeReplyTo
+  });
+
+  const identifier = summary.email || summary.phone || summary.uid;
+  const subject = `EaseLand account deleted by user: ${summary.displayName} (${identifier})`;
+
+  return buildJmapEmailPayload({
+    accountId,
+    draftsMailboxId,
+    identityId,
+    fromEmail,
+    fromName,
+    replyTo: safeReplyTo,
+    toEmail: toEmails,
+    subject,
+    plainTextBody,
+    htmlBody
+  });
+}
+
+/**
+ * Dispatches Admin notification email when a user permanently deletes their own EaseLand account.
+ */
+export async function sendStalwartAdminUserSelfDeletedNotification({
+  user = {},
+  env = process.env,
+  fetchImpl = fetch
+}) {
+  const adminEmails = resolveAdminNotificationEmails(env);
+  const appUrl = resolveAppBaseUrl(env);
+
+  return dispatchStalwartJmap({
+    env,
+    fetchImpl,
+    buildPayload: (ctx, config) =>
+      buildAdminUserSelfDeletedEmailPayload({
+        accountId: ctx.accountId,
+        draftsMailboxId: ctx.draftsMailboxId,
+        identityId: ctx.identityId,
+        fromEmail: config.fromEmail,
+        fromName: config.fromName,
+        replyTo: config.replyTo,
+        toEmails: adminEmails,
+        user,
+        appUrl
+      })
+  });
+}

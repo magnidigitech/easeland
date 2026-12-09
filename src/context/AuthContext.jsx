@@ -1343,12 +1343,12 @@ export function AuthProvider({ children }) {
   const deleteOwnAccount = async (reason = 'User self-deletion') => {
     if (!user) return { success: false, error: 'Unauthenticated.' };
     const uid = user.uid || user.id;
-    const userEmail = user.email || '';
+    const userEmail = user.email || profile?.email || '';
 
     try {
       setLoading(true);
       const { removeUserAccount } = await import('../firebase/userService.js');
-      await removeUserAccount(uid, uid, reason, userEmail);
+      await removeUserAccount(uid, uid, reason, userEmail, { isSelfDelete: true });
 
       // Reset local auth context states
       setUser(null);
