@@ -14,6 +14,11 @@ import {
 } from 'firebase/firestore';
 import { db } from './config.js';
 import { logAdminActivity } from './verificationService.js';
+import {
+  isDeletedUserRecord,
+  isSyntheticUserRecord,
+  syncBrowserUserCachesFromServer
+} from '../utils/authoritativeUserSync.js';
 
 /**
  * Helper to format Firestore error messages consistently.
@@ -95,25 +100,29 @@ export async function syncUserToPostgres(userData) {
     const pendingDetails = getPendingSignupDetails(userData.email);
     const payload = pendingDetails
       ? {
-          ...pendingDetails,
-          ...userData,
-          displayName: (userData.displayName && userData.displayName !== 'EaseLand User')
-            ? userData.displayName
-            : (pendingDetails.displayName || userData.displayName || 'EaseLand User'),
-          name: (userData.name && userData.name !== 'EaseLand User')
-            ? userData.name
-            : (pendingDetails.name || pendingDetails.displayName || userData.name || 'EaseLand User'),
-          phone: userData.phone || userData.phoneNumber || pendingDetails.phone || pendingDetails.phoneNumber || '',
-          phoneNumber: userData.phoneNumber || userData.phone || pendingDetails.phoneNumber || pendingDetails.phone || '',
-          authProvider: userData.authProvider || pendingDetails.authProvider || ''
-        }
+        ...pendingDetails,
+        ...userData,
+        displayName: (userData.displayName && userData.displayName !== 'EaseLand User')
+          ? userData.displayName
+          : (pendingDetails.displayName || userData.displayName || 'EaseLand User'),
+        name: (userData.name && userData.name !== 'EaseLand User')
+          ? userData.name
+          : (pendingDetails.name || pendingDetails.displayName || userData.name || 'EaseLand User'),
+        phone: userData.phone || userData.phoneNumber || pendingDetails.phone || pendingDetails.phoneNumber || '',
+        phoneNumber: userData.phoneNumber || userData.phone || pendingDetails.phoneNumber || pendingDetails.phone || '',
+        authProvider: userData.authProvider || pendingDetails.authProvider || ''
+      }
       : userData;
     const res = await fetch('/api/users', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
     });
-    if (!res.ok) return null;
+    if (!res.ok) {
+      const errBody = await res.json().catch(() => null);
+      console.warn('PostgreSQL user sync rejected:', res.status, errBody?.error || '');
+      return null;
+    }
     const data = await res.json();
     return data?.user || null;
   } catch (err) {
@@ -162,7 +171,7 @@ export async function checkAccountExists({ email = '', phone = '', excludeUid = 
 
       const rawReg = localStorage.getItem('easeland_registered_users');
       const registered = rawReg ? JSON.parse(rawReg) : [];
-      
+
       const allLocalUsers = Array.isArray(registered) ? [...registered] : [];
 
       // Also gather from individual user profiles in localStorage
@@ -172,7 +181,7 @@ export async function checkAccountExists({ email = '', phone = '', excludeUid = 
           try {
             const p = JSON.parse(localStorage.getItem(k));
             if (p) allLocalUsers.push(p);
-          } catch (e) {}
+          } catch (e) { }
         }
       }
 
@@ -180,7 +189,7 @@ export async function checkAccountExists({ email = '', phone = '', excludeUid = 
       try {
         const sess = JSON.parse(localStorage.getItem('easeland_session_user') || '{}');
         if (sess && (sess.uid || sess.id)) allLocalUsers.push(sess);
-      } catch (e) {}
+      } catch (e) { }
 
       for (const u of allLocalUsers) {
         if (!u) continue;
@@ -204,7 +213,7 @@ export async function checkAccountExists({ email = '', phone = '', excludeUid = 
         }
         if (emailExists && phoneExists) break;
       }
-    } catch (e) {}
+    } catch (e) { }
   }
 
   let error = null;
@@ -248,7 +257,7 @@ export async function createUserProfile(uid, data) {
           });
           localStorage.setItem('easeland_deleted_users', JSON.stringify(filtered));
         }
-      } catch (e) {}
+      } catch (e) { }
 
       // 2. Wipe stale profile, draft, location, KYC, and enquiry caches ONLY if user was previously deleted
       const rawDel = localStorage.getItem('easeland_deleted_users');
@@ -260,7 +269,7 @@ export async function createUserProfile(uid, data) {
             const itLow = String(item || '').toLowerCase().trim();
             return itLow === uIdLow || (emLow && itLow === emLow);
           });
-        } catch (e) {}
+        } catch (e) { }
       }
 
       if (wasDeleted) {
@@ -285,9 +294,9 @@ export async function createUserProfile(uid, data) {
                 });
                 localStorage.setItem('easeland_enquiries', JSON.stringify(cleanedEnqs));
               }
-            } catch (eEnq) {}
+            } catch (eEnq) { }
           }
-        } catch (eWipe) {}
+        } catch (eWipe) { }
       }
 
       // Update registered users cache to reflect ACTIVE with 0 listings
@@ -323,31 +332,31 @@ export async function createUserProfile(uid, data) {
               });
               localStorage.setItem('easeland_registered_users', JSON.stringify(updatedReg));
             }
-          } catch (eReg) {}
+          } catch (eReg) { }
         }
-      } catch (eRegWipe) {}
+      } catch (eRegWipe) { }
     }
 
     const pendingDetails = getPendingSignupDetails(data.email);
     const mergedData = pendingDetails
       ? {
-          ...pendingDetails,
-          ...data,
-          displayName: (data.displayName && data.displayName !== 'EaseLand User')
-            ? data.displayName
-            : (pendingDetails.displayName || data.displayName || ''),
-          name: (data.name && data.name !== 'EaseLand User')
-            ? data.name
-            : (pendingDetails.name || pendingDetails.displayName || data.name || ''),
-          phone: data.phone || data.phoneNumber || pendingDetails.phone || pendingDetails.phoneNumber || '',
-          phoneNumber: data.phoneNumber || data.phone || pendingDetails.phoneNumber || pendingDetails.phone || '',
-          city: data.city || data.location || pendingDetails.city || pendingDetails.location || '',
-          location: data.location || data.city || pendingDetails.location || pendingDetails.city || '',
-          authProvider: data.authProvider || pendingDetails.authProvider || '',
-          profileCompleted: typeof data.profileCompleted === 'boolean'
-            ? data.profileCompleted
-            : pendingDetails.profileCompleted
-        }
+        ...pendingDetails,
+        ...data,
+        displayName: (data.displayName && data.displayName !== 'EaseLand User')
+          ? data.displayName
+          : (pendingDetails.displayName || data.displayName || ''),
+        name: (data.name && data.name !== 'EaseLand User')
+          ? data.name
+          : (pendingDetails.name || pendingDetails.displayName || data.name || ''),
+        phone: data.phone || data.phoneNumber || pendingDetails.phone || pendingDetails.phoneNumber || '',
+        phoneNumber: data.phoneNumber || data.phone || pendingDetails.phoneNumber || pendingDetails.phone || '',
+        city: data.city || data.location || pendingDetails.city || pendingDetails.location || '',
+        location: data.location || data.city || pendingDetails.location || pendingDetails.city || '',
+        authProvider: data.authProvider || pendingDetails.authProvider || '',
+        profileCompleted: typeof data.profileCompleted === 'boolean'
+          ? data.profileCompleted
+          : pendingDetails.profileCompleted
+      }
       : data;
     const userRef = doc(db, 'users', uid);
     const cityVal = mergedData.city || mergedData.location || '';
@@ -400,7 +409,7 @@ export async function createUserProfile(uid, data) {
         window.dispatchEvent(new CustomEvent('easeland-user-status-changed', {
           detail: { userId: uid, email: data.email, status: 'ACTIVE' }
         }));
-      } catch (eEvt) {}
+      } catch (eEvt) { }
     }
 
     return { success: true, user: profile };
@@ -515,41 +524,48 @@ export async function updateCommunicationPreferences(uid, preferences) {
 import { ensureAuthSession } from './authService.js';
 
 /**
- * Fetch all registered users for Admin Governance Directory directly from Cloud Firestore.
+ * Fetch all registered users for Admin Governance Directory.
+ * Authoritative PostgreSQL + Firebase Auth backend is primary; client Firestore is only used when backend is unreachable.
  */
-export async function getAllUsersAdmin() {
+export async function getAllUsersAdmin({ skipServer = false } = {}) {
   try {
-    let deletedUsers = [];
+    let serverError = null;
+
+    // 1. Authoritative fetch from server backend (/api/admin/firebase-users?refresh=true)
+    if (!skipServer) {
+      try {
+        const serverRes = await fetch('/api/admin/firebase-users?refresh=true');
+        const serverJson = await serverRes.json().catch(() => null);
+        if (serverRes.ok && serverJson?.success && Array.isArray(serverJson.users)) {
+          const cleanUsers = serverJson.users.filter((u) => u && !isSyntheticUserRecord(u));
+          syncBrowserUserCachesFromServer(cleanUsers, serverJson.deletedLedger || []);
+          return {
+            success: true,
+            authoritative: true,
+            users: cleanUsers,
+            deletedLedger: Array.isArray(serverJson.deletedLedger) ? serverJson.deletedLedger : []
+          };
+        }
+        serverError = serverJson?.error || `Server responded HTTP ${serverRes.status}`;
+      } catch (eServer) {
+        serverError = eServer?.message || 'Backend unavailable';
+        console.warn('Backend users fetch failed:', serverError);
+      }
+    }
+
+    // 2. Fallback to Cloud Firestore users collection only when backend is unavailable or skipped
+    let deletedUsersSet = new Set();
     try {
       if (typeof window !== 'undefined') {
         const rawDel = localStorage.getItem('easeland_deleted_users');
-        if (rawDel) deletedUsers = JSON.parse(rawDel).map(v => String(v).toLowerCase().trim());
+        if (rawDel) {
+          deletedUsersSet = new Set(JSON.parse(rawDel).map(v => String(v).toLowerCase().trim()).filter(Boolean));
+        }
       }
     } catch (e) { }
 
     const fetchedMap = new Map();
-
-    // 1. Fetch from server backend (/api/admin/firebase-users - combines Firebase Auth + PostgreSQL + Local)
-    try {
-      const serverRes = await fetch('/api/admin/firebase-users');
-      if (serverRes.ok) {
-        const serverJson = await serverRes.json();
-        if (serverJson.success && Array.isArray(serverJson.users)) {
-          serverJson.users.forEach(u => {
-            if (!u) return;
-            const uId = String(u.uid || u.id || '').toLowerCase().trim();
-            const uEmail = String(u.email || '').toLowerCase().trim();
-            if (deletedUsers.includes(uId) || deletedUsers.includes(uEmail)) return;
-            const key = uEmail || uId;
-            if (key) fetchedMap.set(key, u);
-          });
-        }
-      }
-    } catch (eServer) {
-      console.warn('Backend users fetch note:', eServer.message);
-    }
-
-    // 2. Fetch and merge from Cloud Firestore users collection
+    let firestoreError = null;
     try {
       await ensureAuthSession();
       const usersRef = collection(db, 'users');
@@ -559,11 +575,8 @@ export async function getAllUsersAdmin() {
         try {
           const data = docSnap.data();
           const docId = String(docSnap.id || '').toLowerCase().trim();
-          const userEmail = String(data.email || '').toLowerCase().trim();
-          const uStatus = String(data.accountStatus || data.status || '').toUpperCase();
-
-          if (uStatus === 'REMOVED' || uStatus === 'DELETED' || uStatus === 'ACCOUNT_DELETED') return;
-          if (deletedUsers.includes(docId) || deletedUsers.includes(userEmail)) return;
+          const candidate = { ...data, id: docSnap.id, uid: docSnap.id };
+          if (isSyntheticUserRecord(candidate) || isDeletedUserRecord(candidate, deletedUsersSet)) return;
 
           const extractedPhone = data.phone || data.phoneNumber || data.mobile || data.contactNumber || data.contactPhone || data.phoneNo || data.contact || data.telePhone || '';
 
@@ -582,39 +595,41 @@ export async function getAllUsersAdmin() {
             }
           }
 
-          const existing = fetchedMap.get(userEmail) || fetchedMap.get(docId) || {};
           const userObj = {
-            ...existing,
             ...data,
             id: docSnap.id,
             uid: docSnap.id,
-            name: data.displayName || data.name || data.fullName || existing.name || existing.displayName || ('User ' + docSnap.id.substring(0, 5)),
-            displayName: data.displayName || data.name || data.fullName || existing.displayName || existing.name || ('User ' + docSnap.id.substring(0, 5)),
-            email: data.email || existing.email || '',
-            emailVerified: data.emailVerified ?? existing.emailVerified ?? (data.email?.endsWith('@gmail.com') ? true : false),
-            authProvider: data.authProvider || data.providerId || existing.authProvider || (data.email?.endsWith('@gmail.com') ? 'Google OAuth' : 'Email/Password'),
-            phone: extractedPhone || existing.phone || '',
-            phoneNumber: extractedPhone || existing.phoneNumber || '',
-            role: (data.adminRole || data.role === 'ADMIN' || existing.role === 'ADMIN' || data.email === 'admin@easeland.in') ? 'ADMIN' : (data.role || existing.role || 'USER'),
-            status: data.accountStatus || data.status || existing.status || 'ACTIVE',
-            accountStatus: data.accountStatus || data.status || existing.accountStatus || 'ACTIVE',
-            postedListingsCount: data.postedListingsCount || existing.postedListingsCount || 0,
-            createdAt: createdAtFormatted || existing.createdAt || new Date().toISOString(),
-            suspension: data.suspension || existing.suspension || null
+            name: data.displayName || data.name || data.fullName || ('User ' + docSnap.id.substring(0, 5)),
+            displayName: data.displayName || data.name || data.fullName || ('User ' + docSnap.id.substring(0, 5)),
+            email: data.email || '',
+            emailVerified: data.emailVerified ?? (data.email?.endsWith('@gmail.com') ? true : false),
+            authProvider: data.authProvider || data.providerId || (data.email?.endsWith('@gmail.com') ? 'Google OAuth' : 'Email/Password'),
+            phone: extractedPhone,
+            phoneNumber: extractedPhone,
+            role: (data.adminRole || data.role === 'ADMIN' || data.email === 'admin@easeland.in') ? 'ADMIN' : (data.role || 'USER'),
+            status: data.accountStatus || data.status || 'ACTIVE',
+            accountStatus: data.accountStatus || data.status || 'ACTIVE',
+            postedListingsCount: data.postedListingsCount || 0,
+            createdAt: createdAtFormatted || new Date().toISOString(),
+            suspension: data.suspension || null
           };
 
-          const key = (userObj.email || userObj.uid).toLowerCase();
+          const key = (userObj.email || userObj.uid || docId).toLowerCase();
           fetchedMap.set(key, userObj);
         } catch (errDoc) {
           console.error('Error processing user document ' + docSnap.id + ':', errDoc);
         }
       });
     } catch (fsErr) {
-      console.warn('Firestore getAllUsersAdmin note:', fsErr.message);
+      firestoreError = fsErr?.message || 'Firestore read failed';
+      console.warn('Firestore getAllUsersAdmin note:', firestoreError);
     }
 
     const users = Array.from(fetchedMap.values());
-    return { success: true, users };
+    if (firestoreError && users.length === 0) {
+      return { success: false, error: serverError || firestoreError, users: [] };
+    }
+    return { success: true, authoritative: false, users };
   } catch (error) {
     console.error('Error fetching all users for admin:', error);
     return { success: false, error: error.message, users: [] };
@@ -701,7 +716,7 @@ export function subscribeToUsersAdmin(onUsersUpdate) {
     return unsubscribe;
   } catch (err) {
     console.warn('Failed to attach Firestore users onSnapshot:', err);
-    return () => {};
+    return () => { };
   }
 }
 
@@ -862,32 +877,32 @@ export async function removeUserAccount(userId, adminUid, reason = 'Policy Viola
         const q1 = query(pColl, where('ownerId', '==', userId));
         const snap1 = await getDocs(q1);
         snap1.docs.forEach(d => propertyIds.add(d.id));
-      } catch (e1) {}
+      } catch (e1) { }
 
       try {
         const q2 = query(pColl, where('userId', '==', userId));
         const snap2 = await getDocs(q2);
         snap2.docs.forEach(d => propertyIds.add(d.id));
-      } catch (e2) {}
+      } catch (e2) { }
 
       if (userEmail) {
         try {
           const q3 = query(pColl, where('ownerEmail', '==', userEmail));
           const snap3 = await getDocs(q3);
           snap3.docs.forEach(d => propertyIds.add(d.id));
-        } catch (e3) {}
+        } catch (e3) { }
         try {
           const q4 = query(pColl, where('ownerPrivateEmail', '==', userEmail));
           const snap4 = await getDocs(q4);
           snap4.docs.forEach(d => propertyIds.add(d.id));
-        } catch (e4) {}
+        } catch (e4) { }
       }
 
       for (const pId of propertyIds) {
-        try { await deleteDoc(doc(db, 'properties', pId)); } catch (e) {}
-        try { await deleteDoc(doc(db, 'propertyPrivate', pId)); } catch (e) {}
-        try { await deleteDoc(doc(db, 'propertyMediaPrivate', pId)); } catch (e) {}
-        try { await deleteDoc(doc(db, 'verificationRecords', pId)); } catch (e) {}
+        try { await deleteDoc(doc(db, 'properties', pId)); } catch (e) { }
+        try { await deleteDoc(doc(db, 'propertyPrivate', pId)); } catch (e) { }
+        try { await deleteDoc(doc(db, 'propertyMediaPrivate', pId)); } catch (e) { }
+        try { await deleteDoc(doc(db, 'verificationRecords', pId)); } catch (e) { }
       }
     } catch (fsCascadeErr) {
       console.warn('Firestore property cascade deletion note:', fsCascadeErr);

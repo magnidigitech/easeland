@@ -75,6 +75,10 @@ import {
   mergeServerAndFallbackProperties,
   syncBrowserPropertyCachesFromServer
 } from '../utils/authoritativePropertySync.js';
+import {
+  mergeServerAndFallbackUsers,
+  syncBrowserUserCachesFromServer
+} from '../utils/authoritativeUserSync.js';
 import { DEFAULT_SHOWCASE_PROPERTIES } from '../services/showcaseProperties.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import {
@@ -90,8 +94,7 @@ import {
   getAllUsersAdmin,
   suspendUserAccount,
   unsuspendUserAccount,
-  removeUserAccount,
-  subscribeToUsersAdmin
+  removeUserAccount
 } from '../firebase/userService.js';
 import {
   getAllEnquiriesAdmin,
@@ -1184,14 +1187,18 @@ export default function AdminPortal({ onNavigate }) {
     return Array.from(canonicalUsers.values()).filter(u => !isDeletedFn(u));
   };
 
-  const enrichAndSyncLiveUsers = (incomingUsers, propertiesList = allProperties) => {
+  const enrichAndSyncLiveUsers = (incomingUsers, propertiesList = allProperties, { authoritative = false, deletedLedger = null } = {}) => {
     let deletedUsers = [];
-    try {
-      if (typeof window !== 'undefined') {
-        const rawDel = localStorage.getItem('easeland_deleted_users');
-        if (rawDel) deletedUsers = JSON.parse(rawDel).map(v => String(v).toLowerCase().trim());
-      }
-    } catch (e) { }
+    if (Array.isArray(deletedLedger)) {
+      deletedUsers = deletedLedger.map(v => String(v).toLowerCase().trim()).filter(Boolean);
+    } else if (!authoritative) {
+      try {
+        if (typeof window !== 'undefined') {
+          const rawDel = localStorage.getItem('easeland_deleted_users');
+          if (rawDel) deletedUsers = JSON.parse(rawDel).map(v => String(v).toLowerCase().trim());
+        }
+      } catch (e) { }
+    }
 
     const isUserDeleted = (u) => {
       if (!u) return true;
@@ -1203,10 +1210,12 @@ export default function AdminPortal({ onNavigate }) {
     };
 
     setRegisteredUsersList(prev => {
-      const cleanPrev = (prev || []).filter(u => !isUserDeleted(u));
       const cleanIncoming = (incomingUsers || []).filter(u => !isUserDeleted(u));
+      const basePool = authoritative
+        ? cleanIncoming
+        : [...(prev || []).filter(u => !isUserDeleted(u)), ...cleanIncoming];
 
-      return unifyAndDeduplicateUsers([...cleanPrev, ...cleanIncoming], isUserDeleted)
+      return unifyAndDeduplicateUsers(basePool, isUserDeleted)
         .map(u => {
           const uUid = String(u.uid || u.id || '').toLowerCase().trim();
           const uEmail = (u.email || '').toLowerCase().trim();
@@ -1577,80 +1586,45 @@ export default function AdminPortal({ onNavigate }) {
         return false;
       };
 
-      const [pgUsersSettled, firestoreUsersSettled, enqsSettled, reportsSettled, cfgSettled] = await Promise.allSettled([
-        fetch('/api/admin/firebase-users').then(r => r.ok ? r.json() : null).catch(() => null),
-        getAllUsersAdmin().catch(() => ({ success: false, users: [] })),
+      const [pgUsersSettled, enqsSettled, reportsSettled, cfgSettled] = await Promise.allSettled([
+        fetch('/api/admin/firebase-users?refresh=true').then(r => r.ok ? r.json() : null).catch(() => null),
         getAllEnquiriesAdmin().catch(() => ({ success: false, enquiries: [] })),
         getAllReportsAdmin().catch(() => ({ success: false, reports: [] })),
         getSiteConfigAdmin().catch(() => ({ success: false, config: null }))
       ]);
 
+      let serverUsersSucceeded = false;
       let pgServerUsers = [];
+      let serverDeletedUsersLedger = [];
       if (pgUsersSettled.status === 'fulfilled' && pgUsersSettled.value && pgUsersSettled.value.success && Array.isArray(pgUsersSettled.value.users)) {
-        pgServerUsers = pgUsersSettled.value.users.filter(u => u && !isUserExplicitlyDeleted(u.uid || u.id, u.email, u.status, u.accountStatus));
+        serverUsersSucceeded = true;
+        pgServerUsers = pgUsersSettled.value.users;
+        if (Array.isArray(pgUsersSettled.value.deletedLedger)) {
+          serverDeletedUsersLedger = pgUsersSettled.value.deletedLedger;
+        }
       }
 
       let firestoreUsers = [];
-      if (firestoreUsersSettled.status === 'fulfilled' && firestoreUsersSettled.value && firestoreUsersSettled.value.success && Array.isArray(firestoreUsersSettled.value.users)) {
-        firestoreUsers = firestoreUsersSettled.value.users.filter(u => u && !isUserExplicitlyDeleted(u.uid || u.id, u.email, u.status, u.accountStatus));
+      if (!serverUsersSucceeded) {
+        try {
+          const fsFallback = await getAllUsersAdmin({ skipServer: true });
+          if (fsFallback?.success && Array.isArray(fsFallback.users)) {
+            firestoreUsers = fsFallback.users.filter(u => u && !isUserExplicitlyDeleted(u.uid || u.id, u.email, u.status, u.accountStatus));
+          }
+        } catch (fsUserErr) { }
       }
 
-      let localRegisteredUsers = [];
-      let localProfileUsers = [];
-      try {
-        if (typeof window !== 'undefined') {
-          const rawReg = localStorage.getItem('easeland_registered_users');
-          if (rawReg) {
-            const parsed = JSON.parse(rawReg);
-            if (Array.isArray(parsed)) {
-              localRegisteredUsers = parsed.filter(u => u && !isUserExplicitlyDeleted(u.uid || u.id, u.email, u.status, u.accountStatus));
-            }
-          }
-          for (let i = 0; i < localStorage.length; i++) {
-            const k = localStorage.key(i);
-            if (k && k.startsWith('easeland_user_profile_')) {
-              const rawProf = localStorage.getItem(k);
-              if (rawProf) {
-                const profObj = JSON.parse(rawProf);
-                if (profObj && (profObj.uid || profObj.id || profObj.email)) {
-                  if (!isUserExplicitlyDeleted(profObj.uid || profObj.id, profObj.email, profObj.status, profObj.accountStatus)) {
-                    localProfileUsers.push(profObj);
-                  }
-                }
-              }
-            }
-          }
-        }
-      } catch (lErr) { }
-
-      let propertyOwnerUsers = [];
-      allMergedProps.forEach(p => {
-        if (!p) return;
-        const oEmail = (p.ownerPrivateEmail || p.ownerPublicEmail || p.owner?.email || p.email || p.userEmail || '').trim();
-        const oName = (p.ownerPublicName || p.owner?.name || 'Property Owner').trim();
-        const oPhone = (p.ownerPrivatePhone || p.ownerPublicPhone || p.owner?.phone || p.phone || '').trim();
-        const oId = p.ownerId || p.owner?.id || p.userId || p.uid || p.submittedBy;
-        if (isUserExplicitlyDeleted(oId, oEmail)) return;
-        if (oEmail || oPhone || oId) {
-          propertyOwnerUsers.push({
-            uid: oId || ('owner-' + (oEmail || oPhone)),
-            id: oId || ('owner-' + (oEmail || oPhone)),
-            displayName: oName,
-            name: oName,
-            email: oEmail,
-            phone: oPhone,
-            phoneNumber: oPhone,
-            role: 'VERIFIED PROPERTY OWNER & BUYER',
-            accountStatus: 'ACTIVE',
-            authProvider: oEmail.endsWith('@gmail.com') ? 'Google OAuth' : 'Email/Password'
-          });
-        }
+      const users = mergeServerAndFallbackUsers({
+        serverUsers: pgServerUsers,
+        firestoreUsers,
+        deletedLedgerIds: serverUsersSucceeded ? serverDeletedUsersLedger : deletedUsers,
+        serverFetchSucceeded: serverUsersSucceeded,
+        deduplicateFn: unifyAndDeduplicateUsers
       });
 
-      let users = unifyAndDeduplicateUsers(
-        [...pgServerUsers, ...firestoreUsers, ...localRegisteredUsers, ...localProfileUsers, ...propertyOwnerUsers],
-        (u) => isUserExplicitlyDeleted(u.uid || u.id, u.email, u.status, u.accountStatus)
-      );
+      if (serverUsersSucceeded) {
+        syncBrowserUserCachesFromServer(users, serverDeletedUsersLedger);
+      }
 
       // PROGRESSIVE STEP 2: Enrich verification queue with freshly settled user account details from network
       const enrichedQueue = enrichPropertiesWithOwnerDetails(queue, users, initialEnrichedQueue);
@@ -1692,8 +1666,11 @@ export default function AdminPortal({ onNavigate }) {
         setSiteConfig(cfg);
       }
 
-      // Synchronize live users
-      enrichAndSyncLiveUsers(users, allMergedProps);
+      // Synchronize live users authoritatively when server responded
+      enrichAndSyncLiveUsers(users, allMergedProps, {
+        authoritative: serverUsersSucceeded,
+        deletedLedger: serverUsersSucceeded ? serverDeletedUsersLedger : deletedUsers
+      });
     } catch (err) {
       console.warn('Error in loadData:', err);
     } finally {
@@ -1760,13 +1737,6 @@ export default function AdminPortal({ onNavigate }) {
     };
     const handleVisitorRefresh = () => loadVisitorLeads();
 
-    // Continuous live Firestore subscription for instant bidirectional synchronization
-    const unsubFirestoreUsers = subscribeToUsersAdmin((liveUsers) => {
-      if (Array.isArray(liveUsers) && liveUsers.length > 0) {
-        enrichAndSyncLiveUsers(liveUsers);
-      }
-    });
-
     window.addEventListener('easeland-users-updated', handleRefresh);
     window.addEventListener('easeland-user-status-changed', handleRefresh);
     window.addEventListener('easeland-property-created', handleRefresh);
@@ -1790,7 +1760,6 @@ export default function AdminPortal({ onNavigate }) {
     return () => {
       if (refreshDebounceTimer) clearTimeout(refreshDebounceTimer);
       clearInterval(pollTimer);
-      unsubFirestoreUsers();
       window.removeEventListener('easeland-users-updated', handleRefresh);
       window.removeEventListener('easeland-user-status-changed', handleRefresh);
       window.removeEventListener('easeland-property-created', handleRefresh);
@@ -3880,8 +3849,8 @@ export default function AdminPortal({ onNavigate }) {
                 type="button"
                 onClick={() => setActiveTab(item.id)}
                 className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-black shrink-0 transition-all cursor-pointer whitespace-nowrap ${isActive
-                    ? 'bg-brand-yellow text-brand-charcoal shadow-md scale-102 ring-2 ring-brand-yellow/30'
-                    : 'bg-slate-800 text-slate-300 hover:bg-slate-700 hover:text-white border border-slate-700/60'
+                  ? 'bg-brand-yellow text-brand-charcoal shadow-md scale-102 ring-2 ring-brand-yellow/30'
+                  : 'bg-slate-800 text-slate-300 hover:bg-slate-700 hover:text-white border border-slate-700/60'
                   }`}
               >
                 <IconComponent className={`w-3.5 h-3.5 ${isActive ? 'text-brand-charcoal' : 'text-brand-yellow'}`} />
@@ -7869,324 +7838,324 @@ export default function AdminPortal({ onNavigate }) {
 
                   return (
                     <>
-                <div className="bg-white p-4 rounded-2xl border border-gray-200 shadow-sm space-y-3">
-                  {/* ROW 1: SEARCH & PRIMARY ACTIONS */}
-                  <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-                    <div className="relative flex-1 min-w-0">
-                      <input
-                        type="text"
-                        placeholder="Search users by name, email, phone, or UID..."
-                        value={userSearchQuery}
-                        onChange={(e) => {
-                          setUserSearchQuery(e.target.value);
-                          setUserCurrentPage(1);
-                        }}
-                        className="w-full bg-gray-50 border border-gray-200 text-xs font-semibold px-3.5 py-2.5 pl-9 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-yellow"
-                      />
-                      <Search className="w-4 h-4 text-gray-400 absolute left-3 top-3" />
-                    </div>
+                      <div className="bg-white p-4 rounded-2xl border border-gray-200 shadow-sm space-y-3">
+                        {/* ROW 1: SEARCH & PRIMARY ACTIONS */}
+                        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                          <div className="relative flex-1 min-w-0">
+                            <input
+                              type="text"
+                              placeholder="Search users by name, email, phone, or UID..."
+                              value={userSearchQuery}
+                              onChange={(e) => {
+                                setUserSearchQuery(e.target.value);
+                                setUserCurrentPage(1);
+                              }}
+                              className="w-full bg-gray-50 border border-gray-200 text-xs font-semibold px-3.5 py-2.5 pl-9 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-yellow"
+                            />
+                            <Search className="w-4 h-4 text-gray-400 absolute left-3 top-3" />
+                          </div>
 
-                    <div className="flex flex-wrap items-center gap-2 shrink-0">
-                      <div className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-extrabold shadow-xs shrink-0 select-none">
-                        <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-                        <span>Live Sync Active</span>
-                      </div>
+                          <div className="flex flex-wrap items-center gap-2 shrink-0">
+                            <div className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-extrabold shadow-xs shrink-0 select-none">
+                              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+                              <span>Live Sync Active</span>
+                            </div>
 
-                      <button
-                        type="button"
-                        onClick={handleSyncCloudAndDb}
-                        disabled={adminActionProcessing}
-                        className="flex items-center gap-1.5 bg-brand-charcoal text-brand-yellow hover:bg-slate-800 px-3.5 py-2 rounded-xl text-xs font-extrabold shadow-sm transition-all shrink-0 cursor-pointer disabled:opacity-50"
-                        title="Run Authoritative 3-Way Synchronization across Firebase Auth, Cloud Firestore, and PostgreSQL"
-                      >
-                        <RefreshCw className={`w-3.5 h-3.5 ${adminActionProcessing ? 'animate-spin' : ''}`} />
-                        <span>Sync & Refresh All</span>
-                      </button>
+                            <button
+                              type="button"
+                              onClick={handleSyncCloudAndDb}
+                              disabled={adminActionProcessing}
+                              className="flex items-center gap-1.5 bg-brand-charcoal text-brand-yellow hover:bg-slate-800 px-3.5 py-2 rounded-xl text-xs font-extrabold shadow-sm transition-all shrink-0 cursor-pointer disabled:opacity-50"
+                              title="Run Authoritative 3-Way Synchronization across Firebase Auth, Cloud Firestore, and PostgreSQL"
+                            >
+                              <RefreshCw className={`w-3.5 h-3.5 ${adminActionProcessing ? 'animate-spin' : ''}`} />
+                              <span>Sync & Refresh All</span>
+                            </button>
 
-                      <button
-                        type="button"
-                        onClick={() => downloadUsersGovernanceCsv(filteredUsers)}
-                        disabled={filteredUsers.length === 0}
-                        className="flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white px-3.5 py-2 rounded-xl text-xs font-extrabold shadow-sm transition-all shrink-0 cursor-pointer disabled:opacity-50"
-                        title="Download filtered users list as CSV"
-                      >
-                        <Download className="w-3.5 h-3.5" />
-                        <span>Download CSV</span>
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* ROW 2: STATUS FILTERS & PAGE SIZE */}
-                  <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-gray-100">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {['ALL', 'ACTIVE', 'SUSPENDED', 'REMOVED'].map((st) => (
-                        <button
-                          key={st}
-                          onClick={() => {
-                            setUserStatusFilter(st);
-                            setUserCurrentPage(1);
-                          }}
-                          className={`px-3 py-1.5 rounded-xl text-xs font-extrabold transition-all shrink-0 cursor-pointer ${userStatusFilter === st
-                            ? 'bg-brand-charcoal text-white shadow-sm'
-                            : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
-                            }`}
-                        >
-                          {st}
-                        </button>
-                      ))}
-                    </div>
-
-                    {/* Per Page Quick Selector */}
-                    <div className="flex items-center gap-1.5 bg-gray-50 border border-gray-200 px-3 py-1 rounded-xl text-xs shrink-0">
-                      <span className="text-gray-500 font-bold text-[11px] whitespace-nowrap">Show:</span>
-                      <select
-                        value={usersPerPage}
-                        onChange={(e) => {
-                          setUsersPerPage(Number(e.target.value));
-                          setUserCurrentPage(1);
-                        }}
-                        className="bg-white border border-gray-200 text-gray-800 rounded-lg text-xs font-black py-0.5 px-2 focus:outline-none focus:ring-1 focus:ring-brand-yellow cursor-pointer"
-                        title="Set limit per page"
-                      >
-                        <option value={5}>5 / page</option>
-                        <option value={10}>10 / page</option>
-                        <option value={20}>20 / page</option>
-                        <option value={50}>50 / page</option>
-                        <option value={100}>100 / page</option>
-                      </select>
-                    </div>
-                  </div>
-                </div>
-
-                {/* REGISTERED USERS DIRECTORY TABLE WITH PAGINATION */}
-                    <div className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
-                      <div className="w-full overflow-x-auto no-scrollbar">
-                        <div className="min-w-[680px]">
-                          <table className="w-full text-left border-collapse table-auto">
-                            <thead>
-                              <tr className="bg-gray-50 border-b border-gray-200 text-[10px] font-black text-gray-500 uppercase tracking-wider">
-                                <th className="py-3 px-3">User & Auth Details</th>
-                                <th className="py-3 px-3">Auth Method</th>
-                                <th className="py-3 px-3">Platform Role</th>
-                                <th className="py-3 px-3">Contact Phone</th>
-                                <th className="py-3 px-3 text-center">Account Status</th>
-                                <th className="py-3 px-3 text-right">Governance Actions</th>
-                              </tr>
-                            </thead>
-                            <tbody className="divide-y divide-gray-100 text-xs">
-                              {paginatedUsers.length === 0 ? (
-                                <tr>
-                                  <td colSpan={6} className="py-10 text-center text-gray-400 font-semibold text-xs">
-                                    No registered users found matching your filters.
-                                  </td>
-                                </tr>
-                              ) : (
-                                paginatedUsers.map((u) => (
-                                  <tr key={u.id || u.email || u.uid} className="hover:bg-gray-50/80 transition-colors">
-                                    <td className="py-3 px-3">
-                                      <div className="flex items-center gap-2.5">
-                                        <div className="w-8 h-8 rounded-xl bg-brand-charcoal text-brand-yellow font-black text-xs flex items-center justify-center shadow-sm shrink-0">
-                                          {u.name ? u.name.charAt(0).toUpperCase() : 'U'}
-                                        </div>
-                                        <div className="min-w-0">
-                                          <div className="flex items-center gap-1.5 flex-wrap">
-                                            <span className="font-extrabold text-brand-charcoal block truncate text-xs">{u.name}</span>
-                                            {u.emailVerified && (
-                                              <span className="bg-emerald-100 text-emerald-800 text-[9px] font-black px-1.5 py-0.2 rounded inline-flex items-center gap-0.5" title="Firebase Email Verified">
-                                                ✓ Verified
-                                              </span>
-                                            )}
-                                          </div>
-                                          <span className="text-[10px] text-gray-500 font-medium block truncate">{u.email}</span>
-                                          {(u.uid || u.id) && (
-                                            <span className="text-[9px] text-slate-400 font-mono block truncate" title={'Firebase Auth UID: ' + (u.uid || u.id)}>
-                                              UID: {String(u.uid || u.id).length > 18 ? (String(u.uid || u.id).substring(0, 16) + '...') : String(u.uid || u.id)}
-                                            </span>
-                                          )}
-                                        </div>
-                                      </div>
-                                    </td>
-
-                                    <td className="py-3 px-3">
-                                      <span className={`px-2 py-0.5 rounded text-[9px] font-extrabold uppercase inline-flex items-center gap-1 ${u.authProvider?.includes('Google') || u.email?.endsWith('@gmail.com')
-                                        ? 'bg-blue-50 text-blue-700 border border-blue-200'
-                                        : 'bg-slate-100 text-slate-700 border border-slate-200'
-                                        }`}>
-                                        {u.authProvider || (u.email?.endsWith('@gmail.com') ? 'Google OAuth' : 'Email/Password')}
-                                      </span>
-                                    </td>
-
-                                    <td className="py-3 px-3">
-                                      <span className={`px-2 py-0.5 rounded text-[9px] font-extrabold uppercase inline-block ${u.role === 'ADMIN' || u.email === 'admin@easeland.in'
-                                        ? 'bg-purple-100 text-purple-900 border border-purple-200'
-                                        : u.role?.includes('VERIFIED') || u.postedListingsCount > 0
-                                          ? 'bg-amber-100 text-amber-900 border border-amber-200'
-                                          : 'bg-gray-100 text-gray-700'
-                                        }`}>
-                                        {u.role === 'ADMIN' || u.email === 'admin@easeland.in' ? 'ADMINISTRATOR' : (u.postedListingsCount > 0 ? 'VERIFIED PROPERTY OWNER & BUYER' : u.role)}
-                                      </span>
-                                    </td>
-
-                                    <td className="py-3 px-3 font-semibold text-gray-700 text-xs">
-                                      {u.phone ? (
-                                        <span>{u.phone}</span>
-                                      ) : (
-                                        <span className="text-gray-400 italic text-[10px]">Not Provided</span>
-                                      )}
-                                    </td>
-
-                                    <td className="py-3 px-3 text-center">
-                                      {(u.status === 'SUSPENDED' || u.accountStatus === 'SUSPENDED') ? (
-                                        <div>
-                                          <span className="bg-amber-100 text-amber-900 text-[10px] font-extrabold px-2.5 py-0.5 rounded-full inline-flex items-center gap-1 shadow-xs">
-                                            <AlertTriangle className="w-3 h-3 text-amber-600" />
-                                            SUSPENDED
-                                          </span>
-                                          {u.suspension?.suspendedUntil && (
-                                            <span className="block text-[9px] text-amber-700 font-semibold mt-0.5">
-                                              Until: {new Date(u.suspension.suspendedUntil).toLocaleDateString('en-IN')}
-                                            </span>
-                                          )}
-                                        </div>
-                                      ) : (u.status === 'ADMIN' || u.role === 'ADMIN' || u.email === 'admin@easeland.in') ? (
-                                        <span className="bg-purple-100 text-purple-900 text-[10px] font-extrabold px-2.5 py-0.5 rounded-full inline-flex items-center gap-1 shadow-xs">
-                                          <ShieldCheck className="w-3 h-3 text-purple-600" />
-                                          ADMIN
-                                        </span>
-                                      ) : (
-                                        <span className="bg-emerald-100 text-emerald-800 text-[10px] font-extrabold px-2.5 py-0.5 rounded-full inline-flex items-center gap-1 shadow-xs">
-                                          <CheckCircle2 className="w-3 h-3 text-emerald-600" />
-                                          ACTIVE
-                                        </span>
-                                      )}
-                                    </td>
-
-                                    <td className="py-3 px-3 text-right">
-                                      {u.status !== 'ADMIN' && u.role !== 'ADMIN' && u.email !== 'admin@easeland.in' && (
-                                        <div className="flex items-center justify-end gap-1.5">
-                                          {(u.status === 'SUSPENDED' || u.accountStatus === 'SUSPENDED') ? (
-                                            <button
-                                              type="button"
-                                              onClick={() => handleUnsuspendUser(u)}
-                                              className="bg-emerald-100 text-emerald-800 hover:bg-emerald-200 font-extrabold px-2.5 py-1.5 rounded-lg text-[10px] transition-colors cursor-pointer shadow-sm flex items-center gap-1"
-                                              title="Lift suspension and restore account status to ACTIVE"
-                                            >
-                                              <CheckCircle2 className="w-3 h-3 text-emerald-600" />
-                                              <span>Lift Suspension</span>
-                                            </button>
-                                          ) : (
-                                            <button
-                                              type="button"
-                                              onClick={() => handleSuspendUserModalOpen(u)}
-                                              className="bg-amber-100 text-amber-900 hover:bg-amber-200 font-extrabold px-2.5 py-1.5 rounded-lg text-[10px] transition-colors cursor-pointer shadow-sm flex items-center gap-1"
-                                              title="Temporarily restrict user access and capabilities"
-                                            >
-                                              <AlertTriangle className="w-3 h-3 text-amber-600" />
-                                              <span>Suspend Account</span>
-                                            </button>
-                                          )}
-
-                                          <button
-                                            type="button"
-                                            onClick={() => handleRemoveUserModalOpen(u)}
-                                            className="bg-red-100 text-red-800 hover:bg-red-200 font-extrabold px-2.5 py-1.5 rounded-lg text-[10px] transition-colors cursor-pointer shadow-sm flex items-center gap-1"
-                                            title="Permanently remove user account"
-                                          >
-                                            <Trash2 className="w-3 h-3 text-red-600" />
-                                            <span>Remove Account</span>
-                                          </button>
-                                        </div>
-                                      )}
-                                    </td>
-                                  </tr>
-                                ))
-                              )}
-                            </tbody>
-                          </table>
+                            <button
+                              type="button"
+                              onClick={() => downloadUsersGovernanceCsv(filteredUsers)}
+                              disabled={filteredUsers.length === 0}
+                              className="flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white px-3.5 py-2 rounded-xl text-xs font-extrabold shadow-sm transition-all shrink-0 cursor-pointer disabled:opacity-50"
+                              title="Download filtered users list as CSV"
+                            >
+                              <Download className="w-3.5 h-3.5" />
+                              <span>Download CSV</span>
+                            </button>
+                          </div>
                         </div>
-                      </div>
 
-                      {/* PAGINATION CONTROLS & PER PAGE SELECTOR */}
-                      <div className="p-4 bg-gray-50/80 border-t border-gray-200 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs">
-                        <div className="flex items-center gap-3 flex-wrap">
-                          <span className="font-semibold text-gray-600">
-                            Showing <span className="font-black text-brand-charcoal">{totalUsers === 0 ? 0 : startIndex + 1}</span> to{' '}
-                            <span className="font-black text-brand-charcoal">{endIndex}</span> of{' '}
-                            <span className="font-black text-brand-charcoal">{totalUsers}</span> users
-                          </span>
+                        {/* ROW 2: STATUS FILTERS & PAGE SIZE */}
+                        <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-gray-100">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {['ALL', 'ACTIVE', 'SUSPENDED', 'REMOVED'].map((st) => (
+                              <button
+                                key={st}
+                                onClick={() => {
+                                  setUserStatusFilter(st);
+                                  setUserCurrentPage(1);
+                                }}
+                                className={`px-3 py-1.5 rounded-xl text-xs font-extrabold transition-all shrink-0 cursor-pointer ${userStatusFilter === st
+                                  ? 'bg-brand-charcoal text-white shadow-sm'
+                                  : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                                  }`}
+                              >
+                                {st}
+                              </button>
+                            ))}
+                          </div>
 
-                          <div className="flex items-center gap-2 pl-3 border-l border-gray-300">
-                            <span className="text-[11px] font-bold text-gray-500">Show per page:</span>
+                          {/* Per Page Quick Selector */}
+                          <div className="flex items-center gap-1.5 bg-gray-50 border border-gray-200 px-3 py-1 rounded-xl text-xs shrink-0">
+                            <span className="text-gray-500 font-bold text-[11px] whitespace-nowrap">Show:</span>
                             <select
                               value={usersPerPage}
                               onChange={(e) => {
                                 setUsersPerPage(Number(e.target.value));
                                 setUserCurrentPage(1);
                               }}
-                              className="bg-white border border-gray-200 text-gray-800 rounded-lg text-xs font-black py-1 px-2.5 shadow-sm focus:outline-none focus:ring-2 focus:ring-brand-yellow cursor-pointer"
+                              className="bg-white border border-gray-200 text-gray-800 rounded-lg text-xs font-black py-0.5 px-2 focus:outline-none focus:ring-1 focus:ring-brand-yellow cursor-pointer"
+                              title="Set limit per page"
                             >
-                              <option value={5}>5 per page</option>
-                              <option value={10}>10 per page</option>
-                              <option value={20}>20 per page</option>
-                              <option value={50}>50 per page</option>
-                              <option value={100}>100 per page</option>
+                              <option value={5}>5 / page</option>
+                              <option value={10}>10 / page</option>
+                              <option value={20}>20 / page</option>
+                              <option value={50}>50 / page</option>
+                              <option value={100}>100 / page</option>
                             </select>
                           </div>
                         </div>
+                      </div>
 
-                        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-1 w-full sm:w-auto shrink-0 justify-center sm:justify-end">
-                          <button
-                            type="button"
-                            disabled={currentPageClamped <= 1}
-                            onClick={() => setUserCurrentPage(prev => Math.max(1, prev - 1))}
-                            className="px-3 py-1.5 rounded-lg border border-gray-200 bg-white hover:bg-gray-100 disabled:opacity-40 disabled:pointer-events-none text-xs font-extrabold text-gray-700 flex items-center gap-1 shadow-sm transition-all"
-                            title="Previous Page"
-                          >
-                            <ChevronLeft className="w-3.5 h-3.5" />
-                            <span>Previous</span>
-                          </button>
+                      {/* REGISTERED USERS DIRECTORY TABLE WITH PAGINATION */}
+                      <div className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
+                        <div className="w-full overflow-x-auto no-scrollbar">
+                          <div className="min-w-[680px]">
+                            <table className="w-full text-left border-collapse table-auto">
+                              <thead>
+                                <tr className="bg-gray-50 border-b border-gray-200 text-[10px] font-black text-gray-500 uppercase tracking-wider">
+                                  <th className="py-3 px-3">User & Auth Details</th>
+                                  <th className="py-3 px-3">Auth Method</th>
+                                  <th className="py-3 px-3">Platform Role</th>
+                                  <th className="py-3 px-3">Contact Phone</th>
+                                  <th className="py-3 px-3 text-center">Account Status</th>
+                                  <th className="py-3 px-3 text-right">Governance Actions</th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-gray-100 text-xs">
+                                {paginatedUsers.length === 0 ? (
+                                  <tr>
+                                    <td colSpan={6} className="py-10 text-center text-gray-400 font-semibold text-xs">
+                                      No registered users found matching your filters.
+                                    </td>
+                                  </tr>
+                                ) : (
+                                  paginatedUsers.map((u) => (
+                                    <tr key={u.id || u.email || u.uid} className="hover:bg-gray-50/80 transition-colors">
+                                      <td className="py-3 px-3">
+                                        <div className="flex items-center gap-2.5">
+                                          <div className="w-8 h-8 rounded-xl bg-brand-charcoal text-brand-yellow font-black text-xs flex items-center justify-center shadow-sm shrink-0">
+                                            {u.name ? u.name.charAt(0).toUpperCase() : 'U'}
+                                          </div>
+                                          <div className="min-w-0">
+                                            <div className="flex items-center gap-1.5 flex-wrap">
+                                              <span className="font-extrabold text-brand-charcoal block truncate text-xs">{u.name}</span>
+                                              {u.emailVerified && (
+                                                <span className="bg-emerald-100 text-emerald-800 text-[9px] font-black px-1.5 py-0.2 rounded inline-flex items-center gap-0.5" title="Firebase Email Verified">
+                                                  ✓ Verified
+                                                </span>
+                                              )}
+                                            </div>
+                                            <span className="text-[10px] text-gray-500 font-medium block truncate">{u.email}</span>
+                                            {(u.uid || u.id) && (
+                                              <span className="text-[9px] text-slate-400 font-mono block truncate" title={'Firebase Auth UID: ' + (u.uid || u.id)}>
+                                                UID: {String(u.uid || u.id).length > 18 ? (String(u.uid || u.id).substring(0, 16) + '...') : String(u.uid || u.id)}
+                                              </span>
+                                            )}
+                                          </div>
+                                        </div>
+                                      </td>
 
-                          <div className="flex items-center gap-1">
-                            {Array.from({ length: totalPages }, (_, i) => i + 1)
-                              .filter(page => {
-                                if (totalPages <= 7) return true;
-                                if (page === 1 || page === totalPages) return true;
-                                return Math.abs(page - currentPageClamped) <= 1;
-                              })
-                              .map((page, idx, arr) => {
-                                const prev = arr[idx - 1];
-                                const showEllipsis = prev && page - prev > 1;
-                                return (
-                                  <React.Fragment key={page}>
-                                    {showEllipsis && <span className="px-1 text-gray-400 font-bold">...</span>}
-                                    <button
-                                      type="button"
-                                      onClick={() => setUserCurrentPage(page)}
-                                      className={`w-7 h-7 rounded-lg text-xs font-black transition-all ${currentPageClamped === page
-                                          ? 'bg-brand-charcoal text-brand-yellow shadow'
-                                          : 'bg-white border border-gray-200 text-gray-700 hover:bg-gray-100'
-                                        }`}
-                                    >
-                                      {page}
-                                    </button>
-                                  </React.Fragment>
-                                );
-                              })}
+                                      <td className="py-3 px-3">
+                                        <span className={`px-2 py-0.5 rounded text-[9px] font-extrabold uppercase inline-flex items-center gap-1 ${u.authProvider?.includes('Google') || u.email?.endsWith('@gmail.com')
+                                          ? 'bg-blue-50 text-blue-700 border border-blue-200'
+                                          : 'bg-slate-100 text-slate-700 border border-slate-200'
+                                          }`}>
+                                          {u.authProvider || (u.email?.endsWith('@gmail.com') ? 'Google OAuth' : 'Email/Password')}
+                                        </span>
+                                      </td>
+
+                                      <td className="py-3 px-3">
+                                        <span className={`px-2 py-0.5 rounded text-[9px] font-extrabold uppercase inline-block ${u.role === 'ADMIN' || u.email === 'admin@easeland.in'
+                                          ? 'bg-purple-100 text-purple-900 border border-purple-200'
+                                          : u.role?.includes('VERIFIED') || u.postedListingsCount > 0
+                                            ? 'bg-amber-100 text-amber-900 border border-amber-200'
+                                            : 'bg-gray-100 text-gray-700'
+                                          }`}>
+                                          {u.role === 'ADMIN' || u.email === 'admin@easeland.in' ? 'ADMINISTRATOR' : (u.postedListingsCount > 0 ? 'VERIFIED PROPERTY OWNER & BUYER' : u.role)}
+                                        </span>
+                                      </td>
+
+                                      <td className="py-3 px-3 font-semibold text-gray-700 text-xs">
+                                        {u.phone ? (
+                                          <span>{u.phone}</span>
+                                        ) : (
+                                          <span className="text-gray-400 italic text-[10px]">Not Provided</span>
+                                        )}
+                                      </td>
+
+                                      <td className="py-3 px-3 text-center">
+                                        {(u.status === 'SUSPENDED' || u.accountStatus === 'SUSPENDED') ? (
+                                          <div>
+                                            <span className="bg-amber-100 text-amber-900 text-[10px] font-extrabold px-2.5 py-0.5 rounded-full inline-flex items-center gap-1 shadow-xs">
+                                              <AlertTriangle className="w-3 h-3 text-amber-600" />
+                                              SUSPENDED
+                                            </span>
+                                            {u.suspension?.suspendedUntil && (
+                                              <span className="block text-[9px] text-amber-700 font-semibold mt-0.5">
+                                                Until: {new Date(u.suspension.suspendedUntil).toLocaleDateString('en-IN')}
+                                              </span>
+                                            )}
+                                          </div>
+                                        ) : (u.status === 'ADMIN' || u.role === 'ADMIN' || u.email === 'admin@easeland.in') ? (
+                                          <span className="bg-purple-100 text-purple-900 text-[10px] font-extrabold px-2.5 py-0.5 rounded-full inline-flex items-center gap-1 shadow-xs">
+                                            <ShieldCheck className="w-3 h-3 text-purple-600" />
+                                            ADMIN
+                                          </span>
+                                        ) : (
+                                          <span className="bg-emerald-100 text-emerald-800 text-[10px] font-extrabold px-2.5 py-0.5 rounded-full inline-flex items-center gap-1 shadow-xs">
+                                            <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                                            ACTIVE
+                                          </span>
+                                        )}
+                                      </td>
+
+                                      <td className="py-3 px-3 text-right">
+                                        {u.status !== 'ADMIN' && u.role !== 'ADMIN' && u.email !== 'admin@easeland.in' && (
+                                          <div className="flex items-center justify-end gap-1.5">
+                                            {(u.status === 'SUSPENDED' || u.accountStatus === 'SUSPENDED') ? (
+                                              <button
+                                                type="button"
+                                                onClick={() => handleUnsuspendUser(u)}
+                                                className="bg-emerald-100 text-emerald-800 hover:bg-emerald-200 font-extrabold px-2.5 py-1.5 rounded-lg text-[10px] transition-colors cursor-pointer shadow-sm flex items-center gap-1"
+                                                title="Lift suspension and restore account status to ACTIVE"
+                                              >
+                                                <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                                                <span>Lift Suspension</span>
+                                              </button>
+                                            ) : (
+                                              <button
+                                                type="button"
+                                                onClick={() => handleSuspendUserModalOpen(u)}
+                                                className="bg-amber-100 text-amber-900 hover:bg-amber-200 font-extrabold px-2.5 py-1.5 rounded-lg text-[10px] transition-colors cursor-pointer shadow-sm flex items-center gap-1"
+                                                title="Temporarily restrict user access and capabilities"
+                                              >
+                                                <AlertTriangle className="w-3 h-3 text-amber-600" />
+                                                <span>Suspend Account</span>
+                                              </button>
+                                            )}
+
+                                            <button
+                                              type="button"
+                                              onClick={() => handleRemoveUserModalOpen(u)}
+                                              className="bg-red-100 text-red-800 hover:bg-red-200 font-extrabold px-2.5 py-1.5 rounded-lg text-[10px] transition-colors cursor-pointer shadow-sm flex items-center gap-1"
+                                              title="Permanently remove user account"
+                                            >
+                                              <Trash2 className="w-3 h-3 text-red-600" />
+                                              <span>Remove Account</span>
+                                            </button>
+                                          </div>
+                                        )}
+                                      </td>
+                                    </tr>
+                                  ))
+                                )}
+                              </tbody>
+                            </table>
+                          </div>
+                        </div>
+
+                        {/* PAGINATION CONTROLS & PER PAGE SELECTOR */}
+                        <div className="p-4 bg-gray-50/80 border-t border-gray-200 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs">
+                          <div className="flex items-center gap-3 flex-wrap">
+                            <span className="font-semibold text-gray-600">
+                              Showing <span className="font-black text-brand-charcoal">{totalUsers === 0 ? 0 : startIndex + 1}</span> to{' '}
+                              <span className="font-black text-brand-charcoal">{endIndex}</span> of{' '}
+                              <span className="font-black text-brand-charcoal">{totalUsers}</span> users
+                            </span>
+
+                            <div className="flex items-center gap-2 pl-3 border-l border-gray-300">
+                              <span className="text-[11px] font-bold text-gray-500">Show per page:</span>
+                              <select
+                                value={usersPerPage}
+                                onChange={(e) => {
+                                  setUsersPerPage(Number(e.target.value));
+                                  setUserCurrentPage(1);
+                                }}
+                                className="bg-white border border-gray-200 text-gray-800 rounded-lg text-xs font-black py-1 px-2.5 shadow-sm focus:outline-none focus:ring-2 focus:ring-brand-yellow cursor-pointer"
+                              >
+                                <option value={5}>5 per page</option>
+                                <option value={10}>10 per page</option>
+                                <option value={20}>20 per page</option>
+                                <option value={50}>50 per page</option>
+                                <option value={100}>100 per page</option>
+                              </select>
+                            </div>
                           </div>
 
-                          <button
-                            type="button"
-                            disabled={currentPageClamped >= totalPages}
-                            onClick={() => setUserCurrentPage(prev => Math.min(totalPages, prev + 1))}
-                            className="px-3 py-1.5 rounded-lg border border-gray-200 bg-white hover:bg-gray-100 disabled:opacity-40 disabled:pointer-events-none text-xs font-extrabold text-gray-700 flex items-center gap-1 shadow-sm transition-all"
-                            title="Next Page"
-                          >
-                            <span>Next</span>
-                            <ChevronRight className="w-3.5 h-3.5" />
-                          </button>
+                          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-1 w-full sm:w-auto shrink-0 justify-center sm:justify-end">
+                            <button
+                              type="button"
+                              disabled={currentPageClamped <= 1}
+                              onClick={() => setUserCurrentPage(prev => Math.max(1, prev - 1))}
+                              className="px-3 py-1.5 rounded-lg border border-gray-200 bg-white hover:bg-gray-100 disabled:opacity-40 disabled:pointer-events-none text-xs font-extrabold text-gray-700 flex items-center gap-1 shadow-sm transition-all"
+                              title="Previous Page"
+                            >
+                              <ChevronLeft className="w-3.5 h-3.5" />
+                              <span>Previous</span>
+                            </button>
+
+                            <div className="flex items-center gap-1">
+                              {Array.from({ length: totalPages }, (_, i) => i + 1)
+                                .filter(page => {
+                                  if (totalPages <= 7) return true;
+                                  if (page === 1 || page === totalPages) return true;
+                                  return Math.abs(page - currentPageClamped) <= 1;
+                                })
+                                .map((page, idx, arr) => {
+                                  const prev = arr[idx - 1];
+                                  const showEllipsis = prev && page - prev > 1;
+                                  return (
+                                    <React.Fragment key={page}>
+                                      {showEllipsis && <span className="px-1 text-gray-400 font-bold">...</span>}
+                                      <button
+                                        type="button"
+                                        onClick={() => setUserCurrentPage(page)}
+                                        className={`w-7 h-7 rounded-lg text-xs font-black transition-all ${currentPageClamped === page
+                                          ? 'bg-brand-charcoal text-brand-yellow shadow'
+                                          : 'bg-white border border-gray-200 text-gray-700 hover:bg-gray-100'
+                                          }`}
+                                      >
+                                        {page}
+                                      </button>
+                                    </React.Fragment>
+                                  );
+                                })}
+                            </div>
+
+                            <button
+                              type="button"
+                              disabled={currentPageClamped >= totalPages}
+                              onClick={() => setUserCurrentPage(prev => Math.min(totalPages, prev + 1))}
+                              className="px-3 py-1.5 rounded-lg border border-gray-200 bg-white hover:bg-gray-100 disabled:opacity-40 disabled:pointer-events-none text-xs font-extrabold text-gray-700 flex items-center gap-1 shadow-sm transition-all"
+                              title="Next Page"
+                            >
+                              <span>Next</span>
+                              <ChevronRight className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
                         </div>
                       </div>
-                    </div>
                     </>
                   );
                 })()}

@@ -48,19 +48,19 @@ const AuthContext = createContext({
   loading: true,
   isAuthenticated: false,
   isProfileIncomplete: false,
-  registerUser: async () => {},
-  loginUser: async () => {},
-  loginWithMobile: async () => {},
-  sendMobileOtp: async () => {},
-  completeUserProfile: async () => {},
-  logoutUser: async () => {},
-  sendPasswordReset: async () => {},
-  sendEmailVerification: async () => {},
-  updateProfileData: async () => {},
-  updatePreferencesData: async () => {},
-  complete2FASession: () => {},
-  cancel2FASession: () => {},
-  deleteOwnAccount: async () => {}
+  registerUser: async () => { },
+  loginUser: async () => { },
+  loginWithMobile: async () => { },
+  sendMobileOtp: async () => { },
+  completeUserProfile: async () => { },
+  logoutUser: async () => { },
+  sendPasswordReset: async () => { },
+  sendEmailVerification: async () => { },
+  updateProfileData: async () => { },
+  updatePreferencesData: async () => { },
+  complete2FASession: () => { },
+  cancel2FASession: () => { },
+  deleteOwnAccount: async () => { }
 });
 
 export function AuthProvider({ children }) {
@@ -77,7 +77,7 @@ export function AuthProvider({ children }) {
       }
       const storedUser = localStorage.getItem('easeland_session_user');
       if (storedUser) return JSON.parse(storedUser);
-    } catch (e) {}
+    } catch (e) { }
     return null;
   });
 
@@ -102,7 +102,7 @@ export function AuthProvider({ children }) {
           return { uid, displayName: parsedUser.displayName || parsedUser.name, name: parsedUser.displayName || parsedUser.name, email: parsedUser.email, role: 'USER', accountStatus: 'ACTIVE', capabilities: ['CUSTOMER', 'OWNER'] };
         }
       }
-    } catch (e) {}
+    } catch (e) { }
     return null;
   });
 
@@ -120,7 +120,7 @@ export function AuthProvider({ children }) {
         localStorage.removeItem('easeland_user_profile_' + uid);
         storedProfile = {};
       }
-    } catch (e) {}
+    } catch (e) { }
 
     // Hydrate from PostgreSQL as well to guarantee persistence
     const pgUser = await fetchUserFromPostgres(uid).catch(() => null);
@@ -155,7 +155,7 @@ export function AuthProvider({ children }) {
     setProfile(merged);
     try {
       localStorage.setItem('easeland_user_profile_' + uid, JSON.stringify(merged));
-    } catch (e) {}
+    } catch (e) { }
   };
 
   useEffect(() => {
@@ -222,7 +222,7 @@ export function AuthProvider({ children }) {
                 });
                 localStorage.setItem('easeland_deleted_users', JSON.stringify(filtered));
               }
-            } catch (eDel) {}
+            } catch (eDel) { }
           }
 
           const providers = Array.isArray(currentUser.providerData) ? currentUser.providerData : [];
@@ -240,9 +240,11 @@ export function AuthProvider({ children }) {
             effectiveName !== 'EaseLand User'
           );
 
-          // Only sync from auth-state restore when no signup is actively in flight and complete local details exist;
-          // active signups (Email, Google, Mobile OTP) and MandatoryProfileModal sync complete payloads explicitly.
-          if (!pendingSignup && hasCompleteLocalProfile) {
+          const isAnonymousSession = Boolean(currentUser.isAnonymous);
+
+          // Only sync from auth-state restore when authenticated (non-anonymous) and no signup is actively in flight;
+          // if complete local details exist, sync immediately, otherwise backfill when PostgreSQL lacks this user.
+          if (!pendingSignup && !isAnonymousSession && hasCompleteLocalProfile) {
             syncUserToPostgres({
               uid: currentUser.uid,
               id: currentUser.uid,
@@ -262,7 +264,28 @@ export function AuthProvider({ children }) {
 
           // Asynchronous hydration from PostgreSQL to restore saved profile on fresh devices or page refresh
           fetchUserFromPostgres(currentUser.uid).then(pgUser => {
-            if (!pgUser) return;
+            if (!pgUser) {
+              if (!pendingSignup && !isAnonymousSession && resolvedAuthEmail) {
+                syncUserToPostgres({
+                  uid: currentUser.uid,
+                  id: currentUser.uid,
+                  displayName: effectiveName,
+                  name: effectiveName,
+                  email: resolvedAuthEmail,
+                  phone: effectivePhone,
+                  phoneNumber: effectivePhone,
+                  city: effectiveCity,
+                  location: effectiveCity,
+                  role: resolvedAuthEmail === 'admin@easeland.in' ? 'ADMIN' : 'USER',
+                  accountStatus: 'ACTIVE',
+                  emailVerified: Boolean(currentUser.emailVerified),
+                  authProvider: isGoogleAuth ? 'Google OAuth' : 'Email/Password',
+                  profileCompleted: hasCompleteLocalProfile,
+                  registrationPending: !hasCompleteLocalProfile
+                });
+              }
+              return;
+            }
             const uKey = 'easeland_user_profile_' + currentUser.uid;
             const curProf = JSON.parse(localStorage.getItem(uKey) || '{}');
             const curSess = JSON.parse(localStorage.getItem('easeland_session_user') || '{}');
@@ -305,7 +328,7 @@ export function AuthProvider({ children }) {
               try {
                 localStorage.setItem(uKey, JSON.stringify(mergedStored));
                 localStorage.setItem('easeland_session_user', JSON.stringify(mergedUser));
-              } catch (e) {}
+              } catch (e) { }
 
               setUser(prev => {
                 if (!prev) return prev;
@@ -326,7 +349,7 @@ export function AuthProvider({ children }) {
                 window.dispatchEvent(new CustomEvent('easeland-user-profile-updated', { detail: mergedUser }));
               }
             }
-          }).catch(() => {});
+          }).catch(() => { });
         }
 
         const isAdmin = currentUser.email === 'admin@easeland.in' ||
@@ -338,7 +361,7 @@ export function AuthProvider({ children }) {
         if (userProfileData?.security?.enable2FA && !userProfileData?.security?.twoFactorExplicitlyEnabled) {
           if (userProfileData.security) userProfileData.security.enable2FA = false;
           if (userProfileData.communicationPreferences) userProfileData.communicationPreferences.enable2FA = false;
-          try { localStorage.setItem('easeland_user_profile_' + currentUser.uid, JSON.stringify(userProfileData)); } catch(e){}
+          try { localStorage.setItem('easeland_user_profile_' + currentUser.uid, JSON.stringify(userProfileData)); } catch (e) { }
         }
 
         const twoFactorCfg = resolveTwoFactorConfig(userProfileData);
@@ -383,7 +406,7 @@ export function AuthProvider({ children }) {
           setUser(activeUserObj);
           try {
             localStorage.setItem('easeland_session_user', JSON.stringify(activeUserObj));
-          } catch(e) {}
+          } catch (e) { }
           setProfile({
             ...userProfileData,
             ...(pendingForState?.profileCompleted === true ? { profileCompleted: true } : {}),
@@ -446,91 +469,91 @@ export function AuthProvider({ children }) {
                 return;
               }
 
-                const resolvedPhone = fsData.phone || fsData.phoneNumber || fsData.mobile || fsData.contactNumber || '';
-                const resolvedCity = fsData.city || fsData.location || '';
-                const resolvedName = fsData.displayName || fsData.name || '';
+              const resolvedPhone = fsData.phone || fsData.phoneNumber || fsData.mobile || fsData.contactNumber || '';
+              const resolvedCity = fsData.city || fsData.location || '';
+              const resolvedName = fsData.displayName || fsData.name || '';
 
-                const finalPhone = (resolvedPhone && String(resolvedPhone).trim() !== '')
-                  ? resolvedPhone
-                  : (curProf.phone || curProf.phoneNumber || curSess.phone || curSess.phoneNumber || '');
-                const finalCity = (resolvedCity && String(resolvedCity).trim() !== '')
-                  ? resolvedCity
-                  : (curProf.city || curProf.location || curSess.city || curSess.location || '');
-                const finalName = resolvedName || curProf.displayName || curProf.name || curSess.name || '';
+              const finalPhone = (resolvedPhone && String(resolvedPhone).trim() !== '')
+                ? resolvedPhone
+                : (curProf.phone || curProf.phoneNumber || curSess.phone || curSess.phoneNumber || '');
+              const finalCity = (resolvedCity && String(resolvedCity).trim() !== '')
+                ? resolvedCity
+                : (curProf.city || curProf.location || curSess.city || curSess.location || '');
+              const finalName = resolvedName || curProf.displayName || curProf.name || curSess.name || '';
 
-                setUser(prev => {
-                  if (!prev) return prev;
-                  return {
-                    ...prev,
-                    name: finalName || prev.name,
-                    displayName: finalName || prev.displayName,
-                    phone: finalPhone || prev.phone,
-                    phoneNumber: finalPhone || prev.phoneNumber,
-                    city: finalCity || prev.city,
-                    location: finalCity || prev.location,
-                    accountStatus: uAccStatus,
-                    status: uAccStatus,
-                    suspension: fsData.suspension || null
-                  };
-                });
+              setUser(prev => {
+                if (!prev) return prev;
+                return {
+                  ...prev,
+                  name: finalName || prev.name,
+                  displayName: finalName || prev.displayName,
+                  phone: finalPhone || prev.phone,
+                  phoneNumber: finalPhone || prev.phoneNumber,
+                  city: finalCity || prev.city,
+                  location: finalCity || prev.location,
+                  accountStatus: uAccStatus,
+                  status: uAccStatus,
+                  suspension: fsData.suspension || null
+                };
+              });
 
-                setProfile(prev => {
-                  return {
-                    ...(prev || {}),
-                    ...fsData,
-                    name: finalName || prev?.name,
-                    displayName: finalName || prev?.displayName,
-                    phone: finalPhone || prev?.phone,
-                    phoneNumber: finalPhone || prev?.phoneNumber,
-                    city: finalCity || prev?.city,
-                    location: finalCity || prev?.location,
-                    accountStatus: uAccStatus,
-                    status: uAccStatus,
-                    suspension: fsData.suspension || null
-                  };
-                });
+              setProfile(prev => {
+                return {
+                  ...(prev || {}),
+                  ...fsData,
+                  name: finalName || prev?.name,
+                  displayName: finalName || prev?.displayName,
+                  phone: finalPhone || prev?.phone,
+                  phoneNumber: finalPhone || prev?.phoneNumber,
+                  city: finalCity || prev?.city,
+                  location: finalCity || prev?.location,
+                  accountStatus: uAccStatus,
+                  status: uAccStatus,
+                  suspension: fsData.suspension || null
+                };
+              });
 
-                // Update persistent local caches so page refreshes and route guards are always instantaneous and never stale
-                try {
-                  localStorage.setItem(uKey, JSON.stringify({
-                    ...curProf,
-                    ...fsData,
+              // Update persistent local caches so page refreshes and route guards are always instantaneous and never stale
+              try {
+                localStorage.setItem(uKey, JSON.stringify({
+                  ...curProf,
+                  ...fsData,
+                  name: finalName,
+                  displayName: finalName,
+                  phone: finalPhone,
+                  phoneNumber: finalPhone,
+                  city: finalCity,
+                  location: finalCity,
+                  accountStatus: uAccStatus
+                }));
+
+                localStorage.setItem('easeland_session_user', JSON.stringify({
+                  ...curSess,
+                  name: finalName,
+                  displayName: finalName,
+                  phone: finalPhone,
+                  phoneNumber: finalPhone,
+                  city: finalCity,
+                  location: finalCity,
+                  accountStatus: uAccStatus
+                }));
+              } catch (e) { }
+
+              if (typeof window !== 'undefined') {
+                window.dispatchEvent(new CustomEvent('easeland-user-profile-updated', {
+                  detail: {
+                    uid: currentUser.uid,
                     name: finalName,
                     displayName: finalName,
+                    email: currentUser.email || fsData.email || curProf.email || '',
                     phone: finalPhone,
                     phoneNumber: finalPhone,
                     city: finalCity,
                     location: finalCity,
                     accountStatus: uAccStatus
-                  }));
-
-                  localStorage.setItem('easeland_session_user', JSON.stringify({
-                    ...curSess,
-                    name: finalName,
-                    displayName: finalName,
-                    phone: finalPhone,
-                    phoneNumber: finalPhone,
-                    city: finalCity,
-                    location: finalCity,
-                    accountStatus: uAccStatus
-                  }));
-                } catch (e) {}
-
-                if (typeof window !== 'undefined') {
-                  window.dispatchEvent(new CustomEvent('easeland-user-profile-updated', {
-                    detail: {
-                      uid: currentUser.uid,
-                      name: finalName,
-                      displayName: finalName,
-                      email: currentUser.email || fsData.email || curProf.email || '',
-                      phone: finalPhone,
-                      phoneNumber: finalPhone,
-                      city: finalCity,
-                      location: finalCity,
-                      accountStatus: uAccStatus
-                    }
-                  }));
-                }
+                  }
+                }));
+              }
             }, (err) => {
               console.warn('Live user profile snapshot notice:', err.message);
             });
@@ -575,7 +598,7 @@ export function AuthProvider({ children }) {
                 city: rCity || curProf.city,
                 location: rCity || curProf.location
               }));
-            } catch (e) {}
+            } catch (e) { }
           }
         }).catch(e => console.warn('Background profile sync note:', e));
       } else {
@@ -681,25 +704,6 @@ export function AuthProvider({ children }) {
     let authResult;
     try {
       authResult = await apiRegisterUser(email, password, cleanDisplayName, cleanPhone, cleanLocation);
-      
-      // Dev Fallback if Firebase API key is unconfigured, placeholder, or invalid in local dev
-      if (!authResult.success && (
-        authResult.error?.includes('api-key-not-valid') ||
-        authResult.error?.includes('invalid-api-key') ||
-        authResult.error?.includes('unconfigured') ||
-        !import.meta.env.VITE_FIREBASE_API_KEY ||
-        import.meta.env.VITE_FIREBASE_API_KEY === 'demo-api-key'
-      )) {
-        const mockUid = 'user_' + Date.now();
-        const mockUser = {
-          uid: mockUid,
-          email: email,
-          displayName: cleanDisplayName,
-          emailVerified: true
-        };
-        authResult = { success: true, user: mockUser };
-      }
-
       if (!authResult.success) return authResult;
 
       const userProfile = {
@@ -723,7 +727,7 @@ export function AuthProvider({ children }) {
       // Create corresponding Firestore profile in users/{uid}
       try {
         await createUserProfile(authResult.user.uid, userProfile);
-      } catch (e) {}
+      } catch (e) { }
 
       // Save to localStorage for instant offline / local availability across modules
       try {
@@ -739,7 +743,7 @@ export function AuthProvider({ children }) {
           }
           localStorage.setItem('easeland_registered_users', JSON.stringify(parsedReg));
         }
-      } catch (eLoc) {}
+      } catch (eLoc) { }
 
       setUser(authResult.user);
       setProfile(userProfile);
@@ -783,7 +787,7 @@ export function AuthProvider({ children }) {
             localStorage.removeItem('easeland_draft_' + result.user.uid);
             localStorage.removeItem('easeland_wizard_location_' + result.user.uid);
           }
-        } catch (e) {}
+        } catch (e) { }
       }
 
       loggedInUser = result.user;
@@ -801,7 +805,7 @@ export function AuthProvider({ children }) {
             location: exProf.location || exProf.city || ''
           });
           pRes = await getCurrentUserProfile(result.user.uid);
-        } catch (e) {}
+        } catch (e) { }
       }
       if (pRes.success && pRes.profile) {
         userProfileData = pRes.profile;
@@ -833,7 +837,7 @@ export function AuthProvider({ children }) {
             location: userProfileData.city
           };
         }
-      } catch (ePg) {}
+      } catch (ePg) { }
     } else if (lowerEmail === (localStorage.getItem('easeland_admin_email') || 'admin@easeland.in').toLowerCase().trim() || lowerEmail === 'admin@easeland.in') {
       const dedicatedAdminEmail = (localStorage.getItem('easeland_admin_email') || 'admin@easeland.in').toLowerCase().trim();
       const dedicatedAdminName = localStorage.getItem('easeland_admin_name') || 'EaseLand Admin';
@@ -865,44 +869,7 @@ export function AuthProvider({ children }) {
         ownerVerificationState: 'VERIFIED',
         accountStatus: 'ACTIVE'
       };
-      try { localStorage.setItem('easeland_admin_authenticated', 'true'); } catch(e){}
-    } else if (!result.success && (
-      result.error?.includes('api-key-not-valid') ||
-      result.error?.includes('invalid-api-key') ||
-      result.error?.includes('user-not-found') ||
-      result.error?.includes('unconfigured')
-    )) {
-      const mockUid = 'user_' + Math.abs(lowerEmail.split('').reduce((a,b)=>{a=((a<<5)-a)+b.charCodeAt(0);return a&a},0));
-      const storedUserObj = JSON.parse(localStorage.getItem('easeland_user_profile_' + mockUid) || '{}');
-      const mCity = storedUserObj.city || storedUserObj.location || '';
-      const mPhone = storedUserObj.phone || storedUserObj.phoneNumber || '';
-      loggedInUser = {
-        uid: mockUid,
-        email: lowerEmail,
-        displayName: storedUserObj.displayName || storedUserObj.name || lowerEmail.split('@')[0] || 'EaseLand User',
-        name: storedUserObj.name || storedUserObj.displayName || lowerEmail.split('@')[0] || 'EaseLand User',
-        phone: mPhone,
-        phoneNumber: mPhone,
-        city: mCity,
-        location: mCity,
-        emailVerified: true
-      };
-      userProfileData = {
-        uid: mockUid,
-        displayName: storedUserObj.displayName || storedUserObj.name || lowerEmail.split('@')[0] || 'EaseLand User',
-        name: storedUserObj.name || storedUserObj.displayName || lowerEmail.split('@')[0] || 'EaseLand User',
-        email: lowerEmail,
-        phone: mPhone,
-        phoneNumber: mPhone,
-        city: mCity,
-        location: mCity,
-        role: 'USER',
-        adminRole: false,
-        capabilities: ['CUSTOMER', 'OWNER'],
-        ownerVerificationState: 'VERIFIED',
-        accountStatus: 'ACTIVE',
-        ...storedUserObj
-      };
+      try { localStorage.setItem('easeland_admin_authenticated', 'true'); } catch (e) { }
     }
 
     if (loggedInUser && userProfileData) {
@@ -910,14 +877,14 @@ export function AuthProvider({ children }) {
       if (userProfileData?.security?.enable2FA && !userProfileData?.security?.twoFactorExplicitlyEnabled) {
         if (userProfileData.security) userProfileData.security.enable2FA = false;
         if (userProfileData.communicationPreferences) userProfileData.communicationPreferences.enable2FA = false;
-        try { localStorage.setItem('easeland_user_profile_' + loggedInUser.uid, JSON.stringify(userProfileData)); } catch(e){}
+        try { localStorage.setItem('easeland_user_profile_' + loggedInUser.uid, JSON.stringify(userProfileData)); } catch (e) { }
       }
 
       // 1. Check 2FA Security Preference (Disabled by default, enabled only if explicitly configured)
       const twoFactorCfg = resolveTwoFactorConfig(userProfileData);
       const has2FA = twoFactorCfg.enabled;
       const isVerified = is2FAVerifiedForSession(loggedInUser.uid);
-      
+
       // 2. Check Security Alerts Preference
       const hasAlerts = userProfileData?.security?.loginAlerts ?? userProfileData?.communicationPreferences?.loginAlerts ?? true;
       if (hasAlerts) {
@@ -985,7 +952,7 @@ export function AuthProvider({ children }) {
       };
       setUser(adminUser);
       setProfile(adminProfile);
-      try { localStorage.setItem('easeland_admin_authenticated', 'true'); } catch(e){}
+      try { localStorage.setItem('easeland_admin_authenticated', 'true'); } catch (e) { }
       return { success: true, user: adminUser };
     }
 
@@ -1016,7 +983,7 @@ export function AuthProvider({ children }) {
           }
         });
       }
-    } catch(e) {}
+    } catch (e) { }
 
     const result = await apiLogoutUser();
     setUser(null);
@@ -1026,7 +993,7 @@ export function AuthProvider({ children }) {
       localStorage.removeItem('easeland_admin_authenticated');
       localStorage.removeItem('easeland_session_user');
       localStorage.removeItem('easeland_active_page');
-    } catch(e){}
+    } catch (e) { }
     return result;
   };
 
@@ -1099,7 +1066,7 @@ export function AuthProvider({ children }) {
 
     try {
       localStorage.setItem('easeland_session_user', JSON.stringify(updatedUser));
-    } catch (e) {}
+    } catch (e) { }
 
     setUser(updatedUser);
     setProfile(updatedProfile);
@@ -1129,7 +1096,7 @@ export function AuthProvider({ children }) {
           });
           localStorage.setItem('easeland_registered_users', JSON.stringify(updatedReg));
         }
-      } catch (e) {}
+      } catch (e) { }
 
       try {
         await syncUserToPostgres({
@@ -1150,7 +1117,7 @@ export function AuthProvider({ children }) {
           accountStatus: 'ACTIVE',
           isProfileUpdate: true
         });
-      } catch (e) {}
+      } catch (e) { }
 
       try {
         updateOwnProfile(targetUid, updatesToSave).catch(e => {
@@ -1209,13 +1176,13 @@ export function AuthProvider({ children }) {
       ? String(cleanPreferences?.twoFactorType || 'EMAIL').trim().toUpperCase()
       : (isDisabling2FA
         ? String(
-            explicitDisabledType ||
-            prev2FAConfig.twoFactorType ||
-            profile?.twoFactorType ||
-            profile?.security?.twoFactorType ||
-            profile?.communicationPreferences?.twoFactorType ||
-            (profile?.security?.totpSecret || profile?.communicationPreferences?.totpSecret ? 'AUTHENTICATOR_APP' : 'EMAIL')
-          ).trim().toUpperCase()
+          explicitDisabledType ||
+          prev2FAConfig.twoFactorType ||
+          profile?.twoFactorType ||
+          profile?.security?.twoFactorType ||
+          profile?.communicationPreferences?.twoFactorType ||
+          (profile?.security?.totpSecret || profile?.communicationPreferences?.totpSecret ? 'AUTHENTICATOR_APP' : 'EMAIL')
+        ).trim().toUpperCase()
         : '');
     const securityEventType = isDisabling2FA ? 'DISABLED' : (isEnabling2FA ? 'ENABLED' : '');
 
@@ -1265,7 +1232,7 @@ export function AuthProvider({ children }) {
       if (typeof window !== 'undefined' && effectiveUid) {
         localStorage.setItem('easeland_user_profile_' + effectiveUid, JSON.stringify(nextProfile));
       }
-    } catch (eLoc) {}
+    } catch (eLoc) { }
 
     if (effectiveUid) {
       await reloadProfile(effectiveUid);
@@ -1304,7 +1271,7 @@ export function AuthProvider({ children }) {
             localStorage.removeItem('easeland_draft_' + result.user.uid);
             localStorage.removeItem('easeland_wizard_location_' + result.user.uid);
           }
-        } catch (e) {}
+        } catch (e) { }
       }
 
       const existingStored = typeof window !== 'undefined'
@@ -1334,7 +1301,7 @@ export function AuthProvider({ children }) {
             ...(result.isNewUser ? { isNewRegistration: true } : {})
           });
           pRes = await getCurrentUserProfile(result.user.uid);
-        } catch(e) {}
+        } catch (e) { }
       }
 
       const userProfileData = pRes.profile || {
@@ -1374,7 +1341,7 @@ export function AuthProvider({ children }) {
       let pgUser = null;
       try {
         pgUser = await fetchUserFromPostgres(result.user.uid);
-      } catch (ePg) {}
+      } catch (ePg) { }
 
       const pgPhone = (pgUser?.phone && String(pgUser.phone).trim()) || (pgUser?.phoneNumber && String(pgUser.phoneNumber).trim()) || '';
       const pgCity = (pgUser?.city && String(pgUser.city).trim()) || (pgUser?.location && String(pgUser.location).trim()) || '';
@@ -1421,11 +1388,22 @@ export function AuthProvider({ children }) {
         role: userProfileData?.role || 'USER'
       };
 
+      // Guarantee Google sign-in users missing from PostgreSQL are synced authoritatively
+      if (!pgUser && activeUserObj.email) {
+        try {
+          await syncUserToPostgres({
+            ...activeUserObj,
+            accountStatus: 'ACTIVE',
+            registrationPending: !hasCompletedGoogleFields
+          });
+        } catch (ePgBackfill) { }
+      }
+
       setUser(activeUserObj);
       try {
         localStorage.setItem('easeland_session_user', JSON.stringify(activeUserObj));
         localStorage.setItem('easeland_user_profile_' + result.user.uid, JSON.stringify(mergedProfileData));
-      } catch(e) {}
+      } catch (e) { }
       setProfile(mergedProfileData);
 
       return { success: true, user: activeUserObj };
@@ -1536,7 +1514,7 @@ export function AuthProvider({ children }) {
           error: existenceCheck.error || 'An account already exists with this email or mobile number.'
         };
       }
-    } catch (e) {}
+    } catch (e) { }
 
     const resolvedAuthProvider =
       profile?.authProvider ||
@@ -1569,7 +1547,7 @@ export function AuthProvider({ children }) {
     } catch (e) {
       try {
         await createUserProfile(user.uid, updatedProfileObj);
-      } catch (err) {}
+      } catch (err) { }
     }
 
     // Mirror synchronously into Postgres so completed onboarding profiles persist across devices
@@ -1589,7 +1567,7 @@ export function AuthProvider({ children }) {
         authProvider: resolvedAuthProvider,
         profileCompleted: true
       });
-    } catch (e) {}
+    } catch (e) { }
 
     if (typeof window !== 'undefined') {
       try {
@@ -1604,7 +1582,7 @@ export function AuthProvider({ children }) {
           reg.push(updatedProfileObj);
         }
         localStorage.setItem('easeland_registered_users', JSON.stringify(reg));
-      } catch (e) {}
+      } catch (e) { }
       window.dispatchEvent(new CustomEvent('easeland-user-profile-updated', { detail: updatedUserObj }));
     }
 

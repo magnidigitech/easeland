@@ -59,6 +59,7 @@ import {
   applyDirectPhotoRotationToProperty,
   findMatchingExistingPhoto
 } from './src/utils/directPhotoRotation.js';
+import { mapPgUserRow } from './src/utils/authoritativeUserSync.js';
 let PAN_INDIA_ADMINISTRATIVE_HIERARCHY = {};
 let getIndiaStates = () => Object.keys(PAN_INDIA_ADMINISTRATIVE_HIERARCHY);
 let getIndiaDistricts = (stateName) => PAN_INDIA_ADMINISTRATIVE_HIERARCHY[stateName] || [];
@@ -262,13 +263,13 @@ app.use('/uploads', async (req, res) => {
       const originalName = mediaIdMatch ? fileName.slice(mediaIdMatch[1].length + 1) : fileName;
       const fallbackRes = maybePropId
         ? await pgPool.query(
-            'SELECT content_type, file_data FROM media_files WHERE property_id = ' + P + '1 AND file_name = ' + P + '2 ORDER BY created_at DESC LIMIT 1;',
-            [maybePropId, originalName]
-          )
+          'SELECT content_type, file_data FROM media_files WHERE property_id = ' + P + '1 AND file_name = ' + P + '2 ORDER BY created_at DESC LIMIT 1;',
+          [maybePropId, originalName]
+        )
         : await pgPool.query(
-            'SELECT content_type, file_data FROM media_files WHERE file_name = ' + P + '1 ORDER BY created_at DESC LIMIT 1;',
-            [originalName]
-          );
+          'SELECT content_type, file_data FROM media_files WHERE file_name = ' + P + '1 ORDER BY created_at DESC LIMIT 1;',
+          [originalName]
+        );
       if (fallbackRes.rows.length > 0 && fallbackRes.rows[0].file_data) {
         return serveMediaBufferWithRanges(req, res, fallbackRes.rows[0].file_data, fallbackRes.rows[0].content_type);
       }
@@ -1841,7 +1842,7 @@ async function resolveOwnerContactForMail(propertyObj = {}, previousObj = {}) {
         if (!email) email = normalizeEmailAddress(row.email || raw.email);
         if (!name) name = String(row.display_name || raw.displayName || raw.name || '').trim();
       }
-    } catch (e) {}
+    } catch (e) { }
 
     if (!email || !name) {
       const localU = localUsersMap.get(ownerId) || localUsersMap.get(ownerId.toLowerCase());
@@ -1858,7 +1859,7 @@ async function resolveOwnerContactForMail(propertyObj = {}, previousObj = {}) {
           if (!email) email = normalizeEmailAddress(fbUser.email);
           if (!name) name = String(fbUser.displayName || '').trim();
         }
-      } catch (e) {}
+      } catch (e) { }
       if (!email || !name) {
         try {
           const adminDb = getAdminDb();
@@ -1870,7 +1871,7 @@ async function resolveOwnerContactForMail(propertyObj = {}, previousObj = {}) {
               if (!name) name = String(d.displayName || d.name || '').trim();
             }
           }
-        } catch (e) {}
+        } catch (e) { }
       }
     }
   }
@@ -1917,10 +1918,10 @@ async function dispatchVerificationWorkflowEmail({ previousProperty, nextPropert
   const decision = event.eventType === 'OWNER_APPROVED'
     ? (event.isReAudit ? 'REAUDIT_APPROVED' : 'APPROVED')
     : event.eventType === 'OWNER_CHANGES_REQUIRED'
-    ? 'CHANGES_REQUIRED'
-    : event.eventType === 'OWNER_EDITS_REJECTED'
-    ? 'EDITS_REJECTED'
-    : 'REJECTED';
+      ? 'CHANGES_REQUIRED'
+      : event.eventType === 'OWNER_EDITS_REJECTED'
+        ? 'EDITS_REJECTED'
+        : 'REJECTED';
 
   const mailRes = await sendStalwartOwnerPropertyDecisionNotification({
     email: ownerContact.email,
@@ -2529,41 +2530,41 @@ app.delete('/api/properties/:id', async (req, res) => {
     try {
       const adminDb = getAdminDb();
       if (adminDb) {
-          const idsToPurge = Array.from(new Set([
-            targetId,
-            cleanNum,
-            refWithPrefix,
-            propWithPrefix,
-            extraId,
-            extraRef
-          ].filter(Boolean)));
+        const idsToPurge = Array.from(new Set([
+          targetId,
+          cleanNum,
+          refWithPrefix,
+          propWithPrefix,
+          extraId,
+          extraRef
+        ].filter(Boolean)));
 
-          for (const cid of idsToPurge) {
-            // Direct doc deletions across collections
-            try { await adminDb.collection('properties').doc(cid).delete(); } catch (e) { }
-            try { await adminDb.collection('propertyPrivate').doc(cid).delete(); } catch (e) { }
-            try { await adminDb.collection('propertyMediaPrivate').doc(cid).delete(); } catch (e) { }
-            try { await adminDb.collection('verificationRecords').doc(cid).delete(); } catch (e) { }
+        for (const cid of idsToPurge) {
+          // Direct doc deletions across collections
+          try { await adminDb.collection('properties').doc(cid).delete(); } catch (e) { }
+          try { await adminDb.collection('propertyPrivate').doc(cid).delete(); } catch (e) { }
+          try { await adminDb.collection('propertyMediaPrivate').doc(cid).delete(); } catch (e) { }
+          try { await adminDb.collection('verificationRecords').doc(cid).delete(); } catch (e) { }
 
-            // Query matching properties by propertyId or referenceId
-            try {
-              const pSnap = await adminDb.collection('properties').where('propertyId', '==', cid).get();
-              for (const d of pSnap.docs) { await d.ref.delete(); }
-            } catch (e) { }
+          // Query matching properties by propertyId or referenceId
+          try {
+            const pSnap = await adminDb.collection('properties').where('propertyId', '==', cid).get();
+            for (const d of pSnap.docs) { await d.ref.delete(); }
+          } catch (e) { }
 
-            // Query matching confidential documents
-            try {
-              const docSnap = await adminDb.collection('propertyDocuments').where('propertyId', '==', cid).get();
-              for (const d of docSnap.docs) { await d.ref.delete(); }
-            } catch (e) { }
+          // Query matching confidential documents
+          try {
+            const docSnap = await adminDb.collection('propertyDocuments').where('propertyId', '==', cid).get();
+            for (const d of docSnap.docs) { await d.ref.delete(); }
+          } catch (e) { }
 
-            // Query matching enquiries
-            try {
-              const enqSnap = await adminDb.collection('enquiries').where('propertyId', '==', cid).get();
-              for (const d of enqSnap.docs) { await d.ref.delete(); }
-            } catch (e) { }
-          }
+          // Query matching enquiries
+          try {
+            const enqSnap = await adminDb.collection('enquiries').where('propertyId', '==', cid).get();
+            for (const d of enqSnap.docs) { await d.ref.delete(); }
+          } catch (e) { }
         }
+      }
     } catch (adminFsErr) {
       console.warn('Firebase Admin Firestore purge note:', adminFsErr.message);
     }
@@ -2706,40 +2707,40 @@ app.post('/api/admin/purge-all-properties', async (req, res) => {
     try {
       const adminDb = getAdminDb();
       if (adminDb) {
-          const targetCollections = [
-            'properties',
-            'propertyPrivate',
-            'propertyMediaPrivate',
-            'propertyDocuments',
-            'verificationRecords',
-            'enquiries',
-            'activityLogs',
-            'crm_deals',
-            'crm_leads',
-            'deals',
-            'followUps'
-          ];
+        const targetCollections = [
+          'properties',
+          'propertyPrivate',
+          'propertyMediaPrivate',
+          'propertyDocuments',
+          'verificationRecords',
+          'enquiries',
+          'activityLogs',
+          'crm_deals',
+          'crm_leads',
+          'deals',
+          'followUps'
+        ];
 
-          for (const colName of targetCollections) {
-            let totalDeletedInCol = 0;
-            try {
-              while (true) {
-                const snapshot = await adminDb.collection(colName).limit(300).get();
-                if (snapshot.empty) break;
+        for (const colName of targetCollections) {
+          let totalDeletedInCol = 0;
+          try {
+            while (true) {
+              const snapshot = await adminDb.collection(colName).limit(300).get();
+              if (snapshot.empty) break;
 
-                const batch = adminDb.batch();
-                snapshot.docs.forEach((d) => batch.delete(d.ref));
-                await batch.commit();
+              const batch = adminDb.batch();
+              snapshot.docs.forEach((d) => batch.delete(d.ref));
+              await batch.commit();
 
-                totalDeletedInCol += snapshot.size;
-                if (snapshot.size < 300) break;
-              }
-            } catch (colErr) {
-              console.warn('Error purging Firestore collection ' + colName + ':', colErr.message);
+              totalDeletedInCol += snapshot.size;
+              if (snapshot.size < 300) break;
             }
-            firestoreDeleted[colName] = totalDeletedInCol;
+          } catch (colErr) {
+            console.warn('Error purging Firestore collection ' + colName + ':', colErr.message);
           }
+          firestoreDeleted[colName] = totalDeletedInCol;
         }
+      }
     } catch (fsErr) {
       console.warn('Firestore bulk purge note:', fsErr.message);
     }
@@ -3621,7 +3622,7 @@ app.post('/api/auth/reset-password', async (req, res) => {
           "UPDATE users SET updated_at = NOW(), raw_data = jsonb_set(COALESCE(raw_data, '{}'::jsonb), '{passwordUpdated}', 'true'::jsonb) WHERE uid = " + P + "1;",
           [targetUid]
         );
-      } catch (pgErr) {}
+      } catch (pgErr) { }
     }
 
     // 5. Update in localUsersMap
@@ -3652,30 +3653,7 @@ app.get('/api/users/:id', async (req, res) => {
       [target]
     );
     if (pgRes.rows.length > 0) {
-      const row = pgRes.rows[0];
-      const raw = row.raw_data || {};
-      const resolvedPhone = (row.phone && row.phone.trim()) || (raw.phone && String(raw.phone).trim()) || (raw.phoneNumber && String(raw.phoneNumber).trim()) || '';
-      const resolvedCity = (row.city && row.city.trim()) || (row.location && row.location.trim()) || (raw.city && String(raw.city).trim()) || (raw.location && String(raw.location).trim()) || '';
-      const resolvedName = (row.display_name && row.display_name.trim()) || (raw.displayName && String(raw.displayName).trim()) || (raw.name && String(raw.name).trim()) || 'EaseLand User';
-      const resolvedEmail = (row.email && row.email.trim()) || (raw.email && String(raw.email).trim()) || '';
-
-      const mergedUser = {
-        ...raw,
-        id: row.uid,
-        uid: row.uid,
-        displayName: resolvedName,
-        name: resolvedName,
-        email: resolvedEmail,
-        phone: resolvedPhone,
-        phoneNumber: resolvedPhone,
-        city: resolvedCity,
-        location: resolvedCity,
-        role: row.role || raw.role || 'USER',
-        accountStatus: row.account_status || raw.accountStatus || 'ACTIVE',
-        emailVerified: Boolean(row.email_verified ?? raw.emailVerified),
-        createdAt: row.created_at || raw.createdAt,
-        updatedAt: row.updated_at || raw.updatedAt
-      };
+      const mergedUser = mapPgUserRow(pgRes.rows[0]);
       return res.json({ success: true, user: mergedUser });
     }
     return res.status(404).json({ success: false, error: 'User not found.' });
@@ -3750,7 +3728,7 @@ app.post('/api/auth/mpin/set', async (req, res) => {
         }
         const lookupRes = await pgPool.query(lookupSql, lookupParams);
         existingMpinUser = lookupRes?.rows?.[0] || null;
-      } catch {}
+      } catch { }
 
       try {
         let updateSql = 'UPDATE users SET mpin_hash = ' + P + '1, mpin_salt = ' + P + '2, mpin_failed_attempts = 0, mpin_locked_until = NULL, mpin_updated_at = NOW(), updated_at = NOW() WHERE ';
@@ -3763,6 +3741,7 @@ app.post('/api/auth/mpin/set', async (req, res) => {
           updateSql += 'LOWER(email) = LOWER(' + P + '3);';
         }
         await pgPool.query(updateSql, params);
+        invalidateAdminUsersCache();
       } catch (dbErr) {
         console.warn('PostgreSQL set MPIN note:', dbErr.message);
       }
@@ -4031,7 +4010,7 @@ app.post('/api/auth/mpin/remove', async (req, res) => {
         }
         const lookupRes = await pgPool.query(lookupSql, lookupParams);
         existingMpinUser = lookupRes?.rows?.[0] || null;
-      } catch {}
+      } catch { }
 
       try {
         let sql = 'UPDATE users SET mpin_hash = NULL, mpin_salt = NULL, mpin_failed_attempts = 0, mpin_locked_until = NULL, mpin_updated_at = NOW() WHERE ';
@@ -4044,6 +4023,7 @@ app.post('/api/auth/mpin/remove', async (req, res) => {
           sql += 'LOWER(email) = LOWER(' + P + '1);';
         }
         await pgPool.query(sql, params);
+        invalidateAdminUsersCache();
       } catch (dbErr) {
         console.warn('PostgreSQL remove MPIN note:', dbErr.message);
       }
@@ -4229,6 +4209,7 @@ app.post('/api/auth/security-setup-notification', async (req, res) => {
             ? 'UPDATE users SET raw_data = COALESCE(raw_data, \'{}\'::jsonb) || ' + P + '2::jsonb, updated_at = NOW() WHERE LOWER(uid) = LOWER(' + P + '1);'
             : 'UPDATE users SET raw_data = COALESCE(raw_data, \'{}\'::jsonb) || ' + P + '2::jsonb, updated_at = NOW() WHERE LOWER(email) = LOWER(' + P + '1);';
           await pgPool.query(updateSql, [updateUidKey || targetEmail, JSON.stringify(patchPayload)]);
+          invalidateAdminUsersCache();
         }
       } catch (pgErr) {
         console.warn('[EaseLand Security Mail] Postgres preference sync note:', pgErr?.message || pgErr);
@@ -4502,7 +4483,7 @@ app.post('/api/auth/confirm-password-reset', async (req, res) => {
       if (consumed.uid) {
         try {
           fbUser = await auth.getUser(consumed.uid);
-        } catch {}
+        } catch { }
       }
     }
 
@@ -4522,9 +4503,10 @@ app.post('/api/auth/confirm-password-reset', async (req, res) => {
 
     const P = String.fromCharCode(36);
     await pgPool.query(
-      `UPDATE users SET email_verified = true, updated_at = NOW() WHERE LOWER(email) = LOWER(${P}1);`,
+      `UPDATE users SET email_verified = true, raw_data = COALESCE(raw_data, '{}'::jsonb) || jsonb_build_object('emailVerified', true), updated_at = NOW() WHERE LOWER(email) = LOWER(${P}1);`,
       [targetEmail]
     );
+    invalidateAdminUsersCache();
     await pgPool.query(
       `UPDATE auth_action_tokens
        SET used_at = COALESCE(used_at, NOW())
@@ -4661,7 +4643,7 @@ app.post('/api/auth/confirm-email-verification', async (req, res) => {
         if (consumed.uid) {
           try {
             fbUser = await auth.getUser(consumed.uid);
-          } catch {}
+          } catch { }
         }
       }
       if (fbUser) {
@@ -4685,6 +4667,7 @@ app.post('/api/auth/confirm-email-verification', async (req, res) => {
        WHERE LOWER(email) = LOWER(${P}1);`,
       [targetEmail]
     );
+    invalidateAdminUsersCache();
     await pgPool.query(
       `UPDATE auth_action_tokens
        SET used_at = COALESCE(used_at, NOW())
@@ -5213,34 +5196,52 @@ function unifyServerUsers(userList, deletedUsersSet = new Set()) {
   });
 }
 
-// Registered Users API Endpoints (Firebase Auth + PostgreSQL User Governance)
+// Registered Users API Endpoints (Authoritative PostgreSQL + Firebase Auth User Governance)
 app.get('/api/admin/firebase-users', async (req, res) => {
   try {
     const forceRefresh = req.query.refresh === 'true';
     if (!forceRefresh && cachedAdminUsersData && Date.now() < cachedAdminUsersExpiry) {
       return res.json(cachedAdminUsersData);
     }
-    let authUsers = [];
+
+    let pgRows = [];
     try {
-      const adminApps = getApps();
-      const adminApp = adminApps.length ? adminApps[0] : initializeApp({ projectId: process.env.VITE_FIREBASE_PROJECT_ID || 'easeland-fba04' });
-      const auth = getAuth(adminApp);
-      const listResult = await auth.listUsers(1000);
-      authUsers = listResult.users.map(u => ({
-        uid: u.uid,
-        id: u.uid,
-        email: u.email || '',
-        displayName: (u.displayName || (u.email === 'admin@easeland.in' ? 'EaseLand Admin' : (u.email ? u.email.split('@')[0] : 'Registered User'))).trim(),
-        name: (u.displayName || (u.email === 'admin@easeland.in' ? 'EaseLand Admin' : (u.email ? u.email.split('@')[0] : 'Registered User'))).trim(),
-        phone: u.phoneNumber || '',
-        emailVerified: u.emailVerified ?? true,
-        authProvider: u.providerData?.[0]?.providerId === 'google.com' || u.email?.endsWith('@gmail.com') ? 'Google OAuth' : 'Email/Password',
-        role: u.email === 'admin@easeland.in' ? 'ADMIN' : 'USER',
-        accountStatus: u.disabled ? 'SUSPENDED' : 'ACTIVE',
-        createdAt: u.metadata?.creationTime || new Date().toISOString()
-      }));
-    } catch (authErr) {
-      console.warn('Firebase Admin listUsers note:', authErr.message);
+      const result = await pgPool.query(
+        'SELECT uid, email, display_name, phone, city, location, role, account_status, email_verified, raw_data, created_at, updated_at FROM users ORDER BY created_at DESC LIMIT 1000;'
+      );
+      pgRows = result.rows || [];
+    } catch (pgErr) {
+      console.error('CRITICAL: PostgreSQL fetch users failed in /api/admin/firebase-users:', pgErr.message);
+      return res.status(503).json({ success: false, error: 'Database unavailable: ' + pgErr.message });
+    }
+
+    const pgUsers = pgRows.map(mapPgUserRow).filter(Boolean);
+    const pgUidSet = new Set(pgUsers.map(u => String(u.uid || '').toLowerCase().trim()).filter(Boolean));
+    const pgEmailSet = new Set(pgUsers.map(u => String(u.email || '').toLowerCase().trim()).filter(Boolean));
+
+    let authUsers = [];
+    if (hasAdminCredential) {
+      try {
+        const adminApps = getApps();
+        const adminApp = adminApps.length ? adminApps[0] : initializeApp({ projectId: process.env.VITE_FIREBASE_PROJECT_ID || 'easeland-fba04' });
+        const auth = getAuth(adminApp);
+        const listResult = await auth.listUsers(1000);
+        authUsers = listResult.users.map(u => ({
+          uid: u.uid,
+          id: u.uid,
+          email: u.email || '',
+          displayName: (u.displayName || (u.email === 'admin@easeland.in' ? 'EaseLand Admin' : (u.email ? u.email.split('@')[0] : 'Registered User'))).trim(),
+          name: (u.displayName || (u.email === 'admin@easeland.in' ? 'EaseLand Admin' : (u.email ? u.email.split('@')[0] : 'Registered User'))).trim(),
+          phone: u.phoneNumber || '',
+          emailVerified: u.emailVerified ?? true,
+          authProvider: u.providerData?.[0]?.providerId === 'google.com' || u.email?.endsWith('@gmail.com') ? 'Google OAuth' : 'Email/Password',
+          role: u.email === 'admin@easeland.in' ? 'ADMIN' : 'USER',
+          accountStatus: u.disabled ? 'SUSPENDED' : 'ACTIVE',
+          createdAt: u.metadata?.creationTime || new Date().toISOString()
+        }));
+      } catch (authErr) {
+        console.warn('Firebase Admin listUsers note:', authErr.message);
+      }
     }
 
     let fsUsers = [];
@@ -5265,14 +5266,6 @@ app.get('/api/admin/firebase-users', async (req, res) => {
       console.warn('Firestore users read note:', fsErr.message);
     }
 
-    let pgUsers = [];
-    try {
-      const result = await pgPool.query('SELECT raw_data FROM users ORDER BY created_at DESC LIMIT 1000;');
-      pgUsers = result.rows.map(row => row.raw_data).filter(Boolean);
-    } catch (pgErr) {
-      console.warn('PostgreSQL fetch users note in firebase-users:', pgErr.message);
-    }
-
     const deletedUsersSet = new Set(localDeletedUsersSet);
     try {
       const delRes = await pgPool.query('SELECT uid, email FROM admin_deleted_users;');
@@ -5284,7 +5277,53 @@ app.get('/api/admin/firebase-users', async (req, res) => {
 
     const allUsers = unifyServerUsers([...authUsers, ...fsUsers, ...pgUsers], deletedUsersSet);
 
-    const payload = { success: true, count: allUsers.length, users: allUsers };
+    // Self-heal: persist any Firebase Auth / Firestore user missing from PostgreSQL so all devices match
+    const missingFromPg = allUsers.filter(u => {
+      const uUid = String(u.uid || u.id || '').toLowerCase().trim();
+      const uEmail = String(u.email || '').toLowerCase().trim();
+      if (!uUid || uUid.startsWith('owner-')) return false;
+      return !pgUidSet.has(uUid) && (!uEmail || !pgEmailSet.has(uEmail));
+    });
+    if (missingFromPg.length > 0) {
+      const bp = (idx) => String.fromCharCode(36) + idx;
+      const backfillSql =
+        'INSERT INTO users (uid, email, display_name, phone, city, location, role, account_status, email_verified, raw_data, created_at, updated_at) ' +
+        `VALUES (${bp(1)}, ${bp(2)}, ${bp(3)}, ${bp(4)}, ${bp(5)}, ${bp(6)}, ${bp(7)}, ${bp(8)}, ${bp(9)}, ${bp(10)}, NOW(), NOW()) ` +
+        'ON CONFLICT (uid) DO UPDATE SET ' +
+        'email = COALESCE(NULLIF(EXCLUDED.email, \'\'), users.email), ' +
+        'display_name = COALESCE(NULLIF(EXCLUDED.display_name, \'\'), users.display_name), ' +
+        'email_verified = CASE WHEN EXCLUDED.email_verified THEN true ELSE users.email_verified END, ' +
+        'raw_data = COALESCE(users.raw_data, \'{}\'::jsonb) || EXCLUDED.raw_data, ' +
+        'updated_at = NOW();';
+      for (const u of missingFromPg) {
+        try {
+          saveLocalUser(u);
+          await pgPool.query(backfillSql, [
+            u.uid,
+            u.email || '',
+            u.displayName || u.name || 'EaseLand User',
+            u.phone || u.phoneNumber || '',
+            u.city || u.location || '',
+            u.location || u.city || '',
+            u.role || 'USER',
+            u.accountStatus || 'ACTIVE',
+            Boolean(u.emailVerified),
+            JSON.stringify(u)
+          ]);
+        } catch (bfErr) {
+          console.warn('[EaseLand Users] Backfill note:', u.uid, bfErr.message);
+        }
+      }
+    }
+
+    const deletedLedger = Array.from(deletedUsersSet);
+    const payload = {
+      success: true,
+      authoritative: true,
+      count: allUsers.length,
+      users: allUsers,
+      deletedLedger
+    };
     cachedAdminUsersData = payload;
     cachedAdminUsersExpiry = Date.now() + ADMIN_USERS_CACHE_TTL;
     return res.json(payload);
@@ -5372,9 +5411,9 @@ app.post('/api/admin/sync-users-and-config', async (req, res) => {
 
     // 1c. PostgreSQL Users table
     try {
-      const pgRes = await pgPool.query('SELECT raw_data FROM users ORDER BY created_at DESC LIMIT 1000;');
+      const pgRes = await pgPool.query('SELECT uid, email, display_name, phone, city, location, role, account_status, email_verified, raw_data, created_at, updated_at FROM users ORDER BY created_at DESC LIMIT 1000;');
       pgRes.rows.forEach(r => {
-        const u = r.raw_data;
+        const u = mapPgUserRow(r);
         if (!u) return;
         const uid = u.uid || u.id;
         if (!uid) return;
@@ -5553,31 +5592,7 @@ app.post('/api/admin/sync-users-and-config', async (req, res) => {
 app.get('/api/users', async (req, res) => {
   try {
     const result = await pgPool.query('SELECT uid, email, display_name, phone, city, location, role, account_status, email_verified, raw_data, created_at, updated_at FROM users ORDER BY created_at DESC LIMIT 500;');
-    const allUsers = result.rows.map(row => {
-      const raw = row.raw_data || {};
-      const resolvedPhone = (row.phone && row.phone.trim()) || (raw.phone && String(raw.phone).trim()) || (raw.phoneNumber && String(raw.phoneNumber).trim()) || '';
-      const resolvedCity = (row.city && row.city.trim()) || (row.location && row.location.trim()) || (raw.city && String(raw.city).trim()) || (raw.location && String(raw.location).trim()) || '';
-      const resolvedName = (row.display_name && row.display_name.trim()) || (raw.displayName && String(raw.displayName).trim()) || (raw.name && String(raw.name).trim()) || 'EaseLand User';
-      const resolvedEmail = (row.email && row.email.trim()) || (raw.email && String(raw.email).trim()) || '';
-
-      return {
-        ...raw,
-        id: row.uid,
-        uid: row.uid,
-        displayName: resolvedName,
-        name: resolvedName,
-        email: resolvedEmail,
-        phone: resolvedPhone,
-        phoneNumber: resolvedPhone,
-        city: resolvedCity,
-        location: resolvedCity,
-        role: row.role || raw.role || 'USER',
-        accountStatus: row.account_status || raw.accountStatus || 'ACTIVE',
-        emailVerified: Boolean(row.email_verified ?? raw.emailVerified),
-        createdAt: row.created_at || raw.createdAt,
-        updatedAt: row.updated_at || raw.updatedAt
-      };
-    }).filter(Boolean);
+    const allUsers = result.rows.map(mapPgUserRow).filter(Boolean);
     return res.json({ success: true, count: allUsers.length, users: allUsers });
   } catch (err) {
     console.error('CRITICAL: PostgreSQL fetch users failed:', err.message);
@@ -5589,28 +5604,33 @@ app.post('/api/users', async (req, res) => {
   try {
     invalidateAdminUsersCache();
     const userData = req.body || {};
-    const uUid = userData.uid || userData.id || ('user-' + Date.now());
+    const uUid = String(userData.uid || userData.id || ('user-' + Date.now())).trim();
     const nowIso = new Date().toISOString();
-
-    const existing = localUsersMap.get(uUid) || {};
-
-    // Also fetch existing row from PostgreSQL to ensure in-memory cold cache or server reboot doesn't lose existing values
-    let existingPg = {};
-    try {
-      const P1 = String.fromCharCode(36) + '1';
-      const pgUserCheck = await pgPool.query(
-        "SELECT uid, email, display_name, phone, city, location, role, account_status, raw_data FROM users WHERE uid = " + P1 + " LIMIT 1;",
-        [uUid]
-      );
-      if (pgUserCheck.rows.length > 0) {
-        existingPg = pgUserCheck.rows[0];
-      }
-    } catch (eCheck) { }
 
     const incomingPhone = (userData.phone || userData.phoneNumber || '').trim();
     const incomingCity = (userData.city || userData.location || '').trim();
     const incomingName = (userData.displayName || userData.name || '').trim();
     const incomingEmail = (userData.email || '').trim();
+    const existing = localUsersMap.get(uUid) || (incomingEmail ? localUsersMap.get(incomingEmail.toLowerCase()) : null) || {};
+
+    // Fetch existing row from PostgreSQL by uid first, then email fallback to avoid split-row duplicates
+    let existingPg = {};
+    try {
+      const P1 = String.fromCharCode(36) + '1';
+      let pgUserCheck = await pgPool.query(
+        'SELECT uid, email, display_name, phone, city, location, role, account_status, email_verified, raw_data FROM users WHERE LOWER(uid) = LOWER(' + P1 + ') LIMIT 1;',
+        [uUid]
+      );
+      if (pgUserCheck.rows.length === 0 && incomingEmail) {
+        pgUserCheck = await pgPool.query(
+          'SELECT uid, email, display_name, phone, city, location, role, account_status, email_verified, raw_data FROM users WHERE LOWER(email) = LOWER(' + P1 + ') LIMIT 1;',
+          [incomingEmail]
+        );
+      }
+      if (pgUserCheck.rows.length > 0) {
+        existingPg = pgUserCheck.rows[0];
+      }
+    } catch (eCheck) { }
 
     const existingPgRaw = existingPg.raw_data || {};
     const effectivePhone = incomingPhone || existingPg.phone || existingPgRaw.phone || existingPgRaw.phoneNumber || existing.phone || existing.phoneNumber || '';
@@ -5684,6 +5704,7 @@ app.post('/api/users', async (req, res) => {
         "  location = CASE WHEN COALESCE(EXCLUDED.location, '') <> '' THEN EXCLUDED.location ELSE users.location END, " +
         "  role = COALESCE(NULLIF(EXCLUDED.role, ''), users.role), " +
         "  account_status = COALESCE(NULLIF(EXCLUDED.account_status, ''), users.account_status), " +
+        "  email_verified = CASE WHEN EXCLUDED.email_verified THEN true ELSE users.email_verified END, " +
         "  raw_data = COALESCE(users.raw_data, '{}'::jsonb) || EXCLUDED.raw_data, " +
         "  updated_at = NOW() " +
         "RETURNING (xmax = 0) AS is_new_user, raw_data;";
@@ -5699,6 +5720,17 @@ app.post('/api/users', async (req, res) => {
         Boolean(fullPayload.emailVerified),
         JSON.stringify(fullPayload)
       ]);
+      if (fullPayload.email && !String(uUid).startsWith('owner-') && !String(uUid).startsWith('user-')) {
+        try {
+          const dupP1 = String.fromCharCode(36) + '1';
+          const dupP2 = String.fromCharCode(36) + '2';
+          await pgPool.query(
+            'DELETE FROM users WHERE LOWER(email) = LOWER(' + dupP1 + ') AND uid <> ' + dupP2 + ';',
+            [fullPayload.email, uUid]
+          );
+        } catch (eDup) { }
+      }
+      invalidateAdminUsersCache();
       const savedRow = pgSaveRes?.rows?.[0];
       isNewUserRow = savedRow?.is_new_user === true;
       postSaveRawData = { ...existingPgRaw, ...(savedRow?.raw_data || {}) };
@@ -7474,7 +7506,7 @@ app.get(['/property/:id', '/property-detail/:id'], async (req, res, next) => {
             };
           }
         }
-      } catch {}
+      } catch { }
     }
 
     if (!matchedProperty && localPropsMap.has(targetId)) {
