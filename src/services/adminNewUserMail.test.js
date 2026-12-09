@@ -424,8 +424,8 @@ test('buildAdminNewUserEmailPayload escapes XSS, renders all details, and dispat
   clearJmapContextCache();
 });
 
-test('Continue with Google new registration sends Admin alert even when concurrent onAuthStateChanged raced, and never duplicates returning Google logins', () => {
-  // Concurrent onAuthStateChanged created the DB row moments before loginWithGoogle sent isNewRegistration: true
+test('Continue with Google new registration defers without mobile/location, sends once completed even on concurrent race, and never duplicates returning Google logins', () => {
+  // Concurrent onAuthStateChanged without mobile/location must defer until popup details arrive
   assert.equal(
     evaluateAdminNewUserNotification({
       isNewUser: false,
@@ -437,6 +437,24 @@ test('Continue with Google new registration sends Admin alert even when concurre
         isNewRegistration: true
       },
       existingRawData: {}
+    }),
+    'DEFER'
+  );
+
+  // Once mobile and location are completed (with adminNewUserNotificationPending or isNewRegistration), sends immediately
+  assert.equal(
+    evaluateAdminNewUserNotification({
+      isNewUser: false,
+      incomingUser: {
+        uid: 'google_u1',
+        email: 'newgoogle@gmail.com',
+        displayName: 'New Google Member',
+        phone: '9909909900',
+        city: 'Guntur',
+        authProvider: 'Google OAuth',
+        profileCompleted: true
+      },
+      existingRawData: { adminNewUserNotificationPending: true }
     }),
     'SEND_NOW'
   );
@@ -563,6 +581,18 @@ test('Google OAuth signup defers Admin + Welcome mails until mobile and location
   };
 
   assert.equal(shouldDeferNewUserAdminAlert(stubGoogleUser), true);
+  // Even if profileCompleted is omitted (e.g. from background auth state listeners), missing phone/city still defers
+  assert.equal(
+    shouldDeferNewUserAdminAlert({
+      uid,
+      displayName: 'Space',
+      email: 'cosmocrack33@gmail.com',
+      phone: '',
+      city: '',
+      authProvider: 'Google OAuth'
+    }),
+    true
+  );
 
   const pgPool = createMockPgPool({
     uid,
@@ -852,16 +882,21 @@ test('MandatoryProfileModal, AuthModal, AuthContext, authService, userService & 
   const modalSource = fs.readFileSync(path.join(rootDir, 'src/components/MandatoryProfileModal.jsx'), 'utf8');
   const authModalSource = fs.readFileSync(path.join(rootDir, 'src/components/AuthModal.jsx'), 'utf8');
   const authContextSource = fs.readFileSync(path.join(rootDir, 'src/context/AuthContext.jsx'), 'utf8');
+  const authServiceSource = fs.readFileSync(path.join(rootDir, 'src/firebase/authService.js'), 'utf8');
   const serverSource = fs.readFileSync(path.join(rootDir, 'server.js'), 'utf8');
 
   assert.match(modalSource, /checkAccountExists/);
   assert.match(modalSource, /Location \(City & State\)/);
   assert.match(modalSource, /Enter your 10-digit mobile number/);
+  assert.match(modalSource, /my-auto/);
+  assert.doesNotMatch(modalSource, /Primary Goal on EaseLand/i);
   assert.match(authModalSource, /Location \(City & State\)/);
   assert.match(authModalSource, /formData\.location\.trim\(\)/);
   assert.match(authContextSource, /isProfileUpdate:\s*true/);
   assert.match(authContextSource, /registrationPending:\s*Boolean/);
+  assert.match(authContextSource, /hasCompleteLocalGoogleProfile/);
   assert.match(authContextSource, /isGoogleAuth/);
+  assert.match(authServiceSource, /if \(authProvider !== 'Google OAuth'\)/);
   assert.match(serverSource, /claimAndSendUserWelcomeEmail/);
   assert.match(serverSource, /detectUserProfileUpdatedEvent/);
   assert.match(serverSource, /sendStalwartAdminUserProfileUpdatedNotification/);

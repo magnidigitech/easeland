@@ -231,21 +231,30 @@ export function AuthProvider({ children }) {
           const effectiveCity = userProfileData?.city || userProfileData?.location || sessUser?.city || sessUser?.location || '';
           const effectiveName = userProfileData?.displayName || userProfileData?.name || currentUser.displayName || sessUser?.name || (resolvedAuthEmail === 'admin@easeland.in' ? 'EaseLand Admin' : 'EaseLand User');
 
-          syncUserToPostgres({
-            uid: currentUser.uid,
-            id: currentUser.uid,
-            displayName: effectiveName,
-            name: effectiveName,
-            email: resolvedAuthEmail,
-            phone: effectivePhone,
-            phoneNumber: effectivePhone,
-            city: effectiveCity,
-            location: effectiveCity,
-            role: resolvedAuthEmail === 'admin@easeland.in' ? 'ADMIN' : 'USER',
-            accountStatus: 'ACTIVE',
-            emailVerified: currentUser.emailVerified,
-            authProvider: isGoogleAuth ? 'Google OAuth' : 'Email/Password'
-          });
+          const hasCompleteLocalGoogleProfile = Boolean(
+            String(effectivePhone || '').replace(/\D/g, '').length >= 10 &&
+            String(effectiveCity || '').trim().length > 0
+          );
+
+          // For Google OAuth users missing mobile/location locally, wait for loginWithGoogle / fetchUserFromPostgres
+          // instead of firing a premature incomplete sync that would trigger Admin/Welcome mails before onboarding finishes.
+          if (!isGoogleAuth || hasCompleteLocalGoogleProfile) {
+            syncUserToPostgres({
+              uid: currentUser.uid,
+              id: currentUser.uid,
+              displayName: effectiveName,
+              name: effectiveName,
+              email: resolvedAuthEmail,
+              phone: effectivePhone,
+              phoneNumber: effectivePhone,
+              city: effectiveCity,
+              location: effectiveCity,
+              role: resolvedAuthEmail === 'admin@easeland.in' ? 'ADMIN' : 'USER',
+              accountStatus: 'ACTIVE',
+              emailVerified: currentUser.emailVerified,
+              authProvider: isGoogleAuth ? 'Google OAuth' : 'Email/Password'
+            });
+          }
 
           // Asynchronous hydration from PostgreSQL to restore saved profile on fresh devices or page refresh
           fetchUserFromPostgres(currentUser.uid).then(pgUser => {
@@ -399,6 +408,11 @@ export function AuthProvider({ children }) {
                 const pPhone = curProf.phone || curProf.phoneNumber || curSess.phone || curSess.phoneNumber || currentUser.phoneNumber || '';
                 const pCity = curProf.city || curProf.location || curSess.city || curSess.location || '';
                 const pName = curProf.displayName || curProf.name || currentUser.displayName || curSess.name || (currentUser.email === 'admin@easeland.in' ? 'EaseLand Admin' : 'EaseLand User');
+                const snapProviders = Array.isArray(currentUser.providerData) ? currentUser.providerData : [];
+                const isSnapGoogle = snapProviders.some(p => p?.providerId === 'google.com');
+                if (isSnapGoogle && (!pPhone || !pCity)) {
+                  return;
+                }
                 // If user document is missing in Firestore, re-establish active clean slate with known attributes
                 createUserProfile(currentUser.uid, {
                   displayName: pName,
@@ -407,7 +421,8 @@ export function AuthProvider({ children }) {
                   phone: pPhone,
                   phoneNumber: pPhone,
                   city: pCity,
-                  location: pCity
+                  location: pCity,
+                  authProvider: isSnapGoogle ? 'Google OAuth' : 'Email/Password'
                 });
                 return;
               }
@@ -1218,7 +1233,7 @@ export function AuthProvider({ children }) {
             authProvider: 'Google OAuth',
             emailVerified: Boolean(result.user.emailVerified),
             profileCompleted: result.isNewUser ? isInitialGoogleComplete : undefined,
-            registrationPending: Boolean(result.isNewUser && !isInitialGoogleComplete),
+            registrationPending: Boolean(!isInitialGoogleComplete),
             ...(result.isNewUser ? { isNewRegistration: true } : {})
           });
           pRes = await getCurrentUserProfile(result.user.uid);
@@ -1391,7 +1406,11 @@ export function AuthProvider({ children }) {
     const cleanName = String(details.name || '').trim();
     const cleanEmail = String(details.email || '').trim().toLowerCase();
     const cleanCity = String(details.city || '').trim();
-    const cleanUserType = details.userType || details.role || 'BUYER';
+    const cleanUserType = String(
+      details.userType !== undefined
+        ? details.userType
+        : (details.role !== undefined ? details.role : (profile?.userType || ''))
+    ).trim();
     const rawPhoneInput = details.phone !== undefined ? details.phone : (user.phone || user.phoneNumber || profile?.phone || '');
     const cleanPhone = String(rawPhoneInput || '').replace(/\D/g, '').slice(-10);
 

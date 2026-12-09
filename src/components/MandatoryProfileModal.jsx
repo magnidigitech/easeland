@@ -12,7 +12,6 @@ export default function MandatoryProfileModal({ isOpen, onComplete }) {
     String(profile?.phone || profile?.phoneNumber || user?.phone || user?.phoneNumber || '').replace(/\D/g, '').slice(-10)
   );
   const [city, setCity] = useState(profile?.city || profile?.location || user?.city || user?.location || '');
-  const [userType, setUserType] = useState(profile?.userType || 'BUYER');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const lastInitKeyRef = useRef('');
@@ -32,7 +31,6 @@ export default function MandatoryProfileModal({ isOpen, onComplete }) {
       .replace(/\D/g, '')
       .slice(-10);
     const resolvedCity = profile?.city || profile?.location || user?.city || user?.location || '';
-    const resolvedUserType = profile?.userType || 'BUYER';
 
     if (lastInitKeyRef.current !== initKey) {
       lastInitKeyRef.current = initKey;
@@ -40,7 +38,6 @@ export default function MandatoryProfileModal({ isOpen, onComplete }) {
       setEmail(resolvedEmail);
       setPhone(resolvedPhone);
       setCity(resolvedCity);
-      setUserType(resolvedUserType);
       setError(null);
       return;
     }
@@ -66,8 +63,7 @@ export default function MandatoryProfileModal({ isOpen, onComplete }) {
     profile?.phone,
     profile?.phoneNumber,
     profile?.city,
-    profile?.location,
-    profile?.userType
+    profile?.location
   ]);
 
   if (!isOpen) return null;
@@ -82,13 +78,6 @@ export default function MandatoryProfileModal({ isOpen, onComplete }) {
   );
   const verifiedPhone = existingVerifiedDigits ? `+91 ${existingVerifiedDigits}` : 'Mobile Number';
   const isGoogleEmailVerified = Boolean(user?.emailVerified || authProviderStr.includes('google'));
-
-  const roleOptions = [
-    { id: 'BUYER', title: 'Buyer / Tenant', desc: 'Looking for verified plots, lands, or homes' },
-    { id: 'SELLER', title: 'Property Owner', desc: 'Listing land, plots, or houses for sale/rent' },
-    { id: 'AGENT', title: 'Real Estate Agent', desc: 'Verified realtor representing clients' },
-    { id: 'INVESTOR', title: 'Plot Investor', desc: 'Commercial ventures & development layouts' }
-  ];
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -140,7 +129,7 @@ export default function MandatoryProfileModal({ isOpen, onComplete }) {
         email: cleanEmail,
         phone: cleanPhone,
         city: cleanCity,
-        userType
+        userType: profile?.userType || ''
       });
 
       if (res.success) {
@@ -159,8 +148,8 @@ export default function MandatoryProfileModal({ isOpen, onComplete }) {
   };
 
   return (
-    <div className="fixed inset-0 z-[60] bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-4 overflow-y-auto animate-in fade-in duration-200">
-      <div className="bg-white rounded-3xl w-full max-w-lg p-6 sm:p-8 shadow-2xl border border-amber-300/50 my-8 animate-in zoom-in-95 duration-200">
+    <div className="fixed inset-0 z-[60] bg-slate-950/85 backdrop-blur-md flex justify-center p-3 sm:p-4 overflow-y-auto animate-in fade-in duration-200">
+      <div className="bg-white rounded-3xl w-full max-w-lg p-5 sm:p-7 shadow-2xl border border-amber-300/50 my-auto animate-in zoom-in-95 duration-200">
         
         {/* HEADER BADGE */}
         <div className="flex items-center gap-3 pb-5 border-b border-gray-100">
@@ -307,39 +296,11 @@ export default function MandatoryProfileModal({ isOpen, onComplete }) {
             </div>
           </div>
 
-          {/* ROLE / INTENT SELECTOR */}
-          <div>
-            <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1.5">
-              Primary Goal on EaseLand <span className="text-rose-500">*</span>
-            </label>
-            <div className="grid grid-cols-2 gap-2">
-              {roleOptions.map((role) => (
-                <button
-                  key={role.id}
-                  type="button"
-                  onClick={() => setUserType(role.id)}
-                  className={`p-2.5 rounded-xl border text-left transition-all ${
-                    userType === role.id
-                      ? 'bg-amber-50/80 border-amber-400 ring-2 ring-amber-400/40 shadow-sm'
-                      : 'bg-gray-50 border-gray-200 hover:bg-gray-100'
-                  }`}
-                >
-                  <span className={`block text-xs font-extrabold ${userType === role.id ? 'text-slate-950' : 'text-slate-800'}`}>
-                    {role.title}
-                  </span>
-                  <span className="block text-[10px] text-gray-500 leading-tight mt-0.5">
-                    {role.desc}
-                  </span>
-                </button>
-              ))}
-            </div>
-          </div>
-
           {/* SUBMIT BUTTON */}
           <button
             type="submit"
             disabled={loading}
-            className="w-full mt-6 py-3.5 px-4 bg-metallic-gold hover:bg-amber-400 text-slate-950 font-black text-xs uppercase tracking-wider rounded-xl shadow-lg border border-amber-300 transition-all transform hover:-translate-y-0.5 active:translate-y-0 disabled:opacity-60 flex items-center justify-center gap-2 cursor-pointer"
+            className="w-full mt-4 py-3.5 px-4 bg-metallic-gold hover:bg-amber-400 text-slate-950 font-black text-xs uppercase tracking-wider rounded-xl shadow-lg border border-amber-300 transition-all transform hover:-translate-y-0.5 active:translate-y-0 disabled:opacity-60 flex items-center justify-center gap-2 cursor-pointer"
           >
             {loading ? (
               <>

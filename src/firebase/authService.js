@@ -241,13 +241,17 @@ export function subscribeToAuthState(callback) {
   return onAuthStateChanged(auth, (user) => {
     if (user && user.uid) {
       const { authProvider, email } = resolveUserProviderAndEmail(user);
-      createUserProfile(user.uid, {
-        displayName: user.displayName || (email === 'admin@easeland.in' ? 'EaseLand Admin' : 'EaseLand User'),
-        email,
-        phone: user.phoneNumber || '',
-        emailVerified: Boolean(user.emailVerified),
-        authProvider
-      });
+      // Google OAuth accounts are synced explicitly by loginWithGoogle / checkGoogleRedirectSignIn
+      // so incomplete Google signups never race ahead of the mandatory mobile/location modal.
+      if (authProvider !== 'Google OAuth') {
+        createUserProfile(user.uid, {
+          displayName: user.displayName || (email === 'admin@easeland.in' ? 'EaseLand Admin' : 'EaseLand User'),
+          email,
+          phone: user.phoneNumber || '',
+          emailVerified: Boolean(user.emailVerified),
+          authProvider
+        });
+      }
     }
     callback(user);
   });

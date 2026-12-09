@@ -100,13 +100,16 @@ export function shouldDeferNewUserAdminAlert(user = {}) {
   if (user.registrationPending === true) return true;
 
   const summary = formatUserAccountSummary(user);
+  const isAdminRole = summary.role === 'ADMIN';
   const isIncompleteMobileStub =
+    !isAdminRole &&
     user.profileCompleted === false &&
     !summary.email &&
     !summary.hasCustomName;
 
   const isIncompleteGoogleStub =
-    user.profileCompleted === false &&
+    !isAdminRole &&
+    user.profileCompleted !== true &&
     summary.authProvider.toLowerCase().includes('google') &&
     (!summary.phone || !summary.city);
 
