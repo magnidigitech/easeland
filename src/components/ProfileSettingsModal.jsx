@@ -1543,7 +1543,7 @@ export default function ProfileSettingsModal({ isOpen, onClose, onUserUpdated, i
                         {isRestoredPendingSecret ? (
                           <><strong>Saved from your unfinished setup:</strong> This is the same QR code and 16-character key shown earlier. If you already scanned it into Google Authenticator, just enter the 6-digit code below — no need to scan again.</>
                         ) : (
-                          <><strong>One-time setup scan:</strong> Scan this QR code (or copy the 16-character key) once into Google Authenticator, then verify the 6-digit code below. EaseLand will keep this key even if you cancel midway, turn off 2FA, or switch to Email OTP later.</>
+                          <><strong>One-time setup scan:</strong> Delete any older EaseLand entries inside Google Authenticator first (apps cannot delete old entries for you), then scan this QR code once. Going forward EaseLand keeps this key even if you cancel midway, turn off 2FA, or switch to Email OTP.</>
                         )}
                       </p>
                       {totpSetupState.canRevertToSaved && (

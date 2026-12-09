@@ -172,6 +172,8 @@ test('AuthContext & server.js: merge security preferences so partial updates pre
   assert.match(auth, /updateCommunicationPreferences\(effectiveUid,\s*mergedPreferences\)/);
   assert.match(server, /const mergedSecurity\s*=\s*\{\s*\.\.\.existingPgSecurity,\s*\.\.\.preferences\s*\}/);
   assert.match(server, /const explicitNoNotify\s*=\s*notifySetup === false/);
+  assert.match(server, /lookupByEmailSql/);
+  assert.match(server, /matchedPgUid/);
 });
 
 test('resolveAuthenticatorSetupState handles fresh, pending (unverified scan), reuse, and active scenarios flexibly', () => {

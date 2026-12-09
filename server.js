@@ -4176,16 +4176,23 @@ app.post('/api/auth/security-setup-notification', async (req, res) => {
     let existingPgSecurity = {};
     let existingPgCommPrefs = {};
     let existingPgTwoFactorType = null;
+    let matchedPgUid = '';
 
     const P = String.fromCharCode(36);
     if (pgPool && (targetUid || targetEmail)) {
       try {
-        const lookupSql = targetUid
-          ? 'SELECT uid, email, display_name, raw_data FROM users WHERE LOWER(uid) = LOWER(' + P + '1) LIMIT 1;'
-          : 'SELECT uid, email, display_name, raw_data FROM users WHERE LOWER(email) = LOWER(' + P + '1) LIMIT 1;';
-        const uRes = await pgPool.query(lookupSql, [targetUid || targetEmail]);
+        let uRes = { rows: [] };
+        if (targetUid) {
+          const lookupByUidSql = 'SELECT uid, email, display_name, raw_data FROM users WHERE LOWER(uid) = LOWER(' + P + '1) LIMIT 1;';
+          uRes = await pgPool.query(lookupByUidSql, [targetUid]);
+        }
+        if (uRes.rows.length === 0 && targetEmail) {
+          const lookupByEmailSql = 'SELECT uid, email, display_name, raw_data FROM users WHERE LOWER(email) = LOWER(' + P + '1) LIMIT 1;';
+          uRes = await pgPool.query(lookupByEmailSql, [targetEmail]);
+        }
         if (uRes.rows.length > 0) {
           const r = uRes.rows[0];
+          matchedPgUid = String(r.uid || '').trim();
           existingPgSecurity = (r.raw_data?.security && typeof r.raw_data.security === 'object') ? r.raw_data.security : {};
           existingPgCommPrefs = (r.raw_data?.communicationPreferences && typeof r.raw_data.communicationPreferences === 'object') ? r.raw_data.communicationPreferences : {};
           existingPgTwoFactorType = r.raw_data?.twoFactorType ?? null;
@@ -4217,10 +4224,11 @@ app.post('/api/auth/security-setup-notification', async (req, res) => {
               ? (preferences.twoFactorType ?? null)
               : existingPgTwoFactorType
           };
-          const updateSql = targetUid
+          const updateUidKey = matchedPgUid || targetUid;
+          const updateSql = updateUidKey
             ? 'UPDATE users SET raw_data = COALESCE(raw_data, \'{}\'::jsonb) || ' + P + '2::jsonb, updated_at = NOW() WHERE LOWER(uid) = LOWER(' + P + '1);'
             : 'UPDATE users SET raw_data = COALESCE(raw_data, \'{}\'::jsonb) || ' + P + '2::jsonb, updated_at = NOW() WHERE LOWER(email) = LOWER(' + P + '1);';
-          await pgPool.query(updateSql, [targetUid || targetEmail, JSON.stringify(patchPayload)]);
+          await pgPool.query(updateSql, [updateUidKey || targetEmail, JSON.stringify(patchPayload)]);
         }
       } catch (pgErr) {
         console.warn('[EaseLand Security Mail] Postgres preference sync note:', pgErr?.message || pgErr);
