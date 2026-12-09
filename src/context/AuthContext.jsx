@@ -1173,30 +1173,71 @@ export function AuthProvider({ children }) {
 
   const updatePreferencesData = async (preferences) => {
     if (!user) return { success: false, error: 'Unauthenticated.' };
-    const res = await updateCommunicationPreferences(user.uid, preferences);
-    if (res.success) {
-      if (preferences?.enable2FA === true && preferences?.twoFactorExplicitlyEnabled === true) {
-        const targetEmail = user.email || profile?.email || '';
-        const targetName = user.displayName || user.name || profile?.displayName || profile?.name || '';
-        const twoFactorMethod = String(preferences.twoFactorType || 'EMAIL').trim().toUpperCase();
-        if (targetEmail && typeof fetch === 'function') {
-          fetch('/api/auth/security-setup-notification', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              uid: user.uid,
-              email: targetEmail,
-              userName: targetName,
-              twoFactorType: twoFactorMethod,
-              setupMethod: twoFactorMethod,
-              preferences
-            })
-          }).catch(() => {});
+    const effectiveUid = user.uid || user.id || profile?.uid || profile?.id;
+    const targetEmail = user.email || profile?.email || '';
+    const targetName = user.displayName || user.name || profile?.displayName || profile?.name || '';
+
+    const fsRes = await updateCommunicationPreferences(effectiveUid, preferences).catch((err) => ({
+      success: false,
+      error: err?.message || 'Firestore update failed'
+    }));
+
+    const isEnabling2FA = Boolean(
+      preferences?.enable2FA === true && preferences?.twoFactorExplicitlyEnabled === true
+    );
+    const twoFactorMethod = String(preferences?.twoFactorType || 'EMAIL').trim().toUpperCase();
+
+    let serverSyncOk = false;
+    let serverError = null;
+    if (typeof fetch === 'function' && (effectiveUid || targetEmail)) {
+      try {
+        const apiRes = await fetch('/api/auth/security-setup-notification', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            uid: effectiveUid,
+            email: targetEmail,
+            userName: targetName,
+            twoFactorType: isEnabling2FA ? twoFactorMethod : '',
+            setupMethod: isEnabling2FA ? twoFactorMethod : '',
+            preferences,
+            notifySetup: isEnabling2FA
+          })
+        });
+        const apiData = await apiRes.json().catch(() => null);
+        serverSyncOk = Boolean(apiRes.ok && apiData?.success);
+        if (!serverSyncOk) {
+          serverError = apiData?.error || `HTTP ${apiRes.status}`;
         }
+      } catch (apiErr) {
+        serverError = apiErr?.message || 'Network error while saving security settings';
       }
-      await reloadProfile(user.uid);
     }
-    return res;
+
+    if (!fsRes?.success && !serverSyncOk) {
+      return {
+        success: false,
+        error: fsRes?.error || serverError || 'Failed to update security preferences.'
+      };
+    }
+
+    // Update local state & localStorage immediately so reloadProfile / listeners never revert preferences
+    try {
+      const nextProfile = {
+        ...(profile || {}),
+        security: { ...((profile && profile.security) || {}), ...preferences },
+        communicationPreferences: { ...((profile && profile.communicationPreferences) || {}), ...preferences }
+      };
+      setProfile(nextProfile);
+      if (typeof window !== 'undefined' && effectiveUid) {
+        localStorage.setItem('easeland_user_profile_' + effectiveUid, JSON.stringify(nextProfile));
+      }
+    } catch (eLoc) {}
+
+    if (effectiveUid) {
+      await reloadProfile(effectiveUid);
+    }
+    return { success: true };
   };
 
   const loginWithGoogle = async () => {

@@ -4104,12 +4104,17 @@ app.get('/api/auth/mpin/status', async (req, res) => {
   }
 });
 
-// API Endpoint: Confirm Two-Factor Authentication Setup (Email OTP or Authenticator App) via Stalwart MailServer
+// API Endpoint: Sync 2FA Security Preferences & Confirm Setup (Email OTP or Authenticator App) via Stalwart MailServer
 app.post('/api/auth/security-setup-notification', async (req, res) => {
   try {
-    const { uid, email, userName, twoFactorType, setupMethod, preferences } = req.body || {};
+    const { uid, email, userName, twoFactorType, setupMethod, preferences, notifySetup } = req.body || {};
     const targetUid = String(uid || '').trim();
-    const methodRaw = String(setupMethod || twoFactorType || '').trim().toUpperCase();
+    const shouldSendConfirmation = Boolean(
+      notifySetup === true ||
+      (preferences?.enable2FA === true && preferences?.twoFactorExplicitlyEnabled === true) ||
+      (!preferences && (setupMethod || twoFactorType))
+    );
+    const methodRaw = String(setupMethod || twoFactorType || preferences?.twoFactorType || '').trim().toUpperCase();
     const resolvedMethod = (methodRaw === 'AUTHENTICATOR_APP' || methodRaw === 'AUTHENTICATOR' || methodRaw === 'TOTP')
       ? 'AUTHENTICATOR_APP'
       : (methodRaw === 'MPIN' ? 'MPIN' : 'EMAIL');
@@ -4118,29 +4123,27 @@ app.post('/api/auth/security-setup-notification', async (req, res) => {
     let targetName = String(userName || '').trim();
 
     const P = String.fromCharCode(36);
-    if (pgPool && targetUid) {
+    if (pgPool && (targetUid || targetEmail)) {
       try {
-        const uRes = await pgPool.query(
-          'SELECT uid, email, display_name, raw_data FROM users WHERE uid = ' + P + '1 LIMIT 1;',
-          [targetUid]
-        );
+        const lookupSql = targetUid
+          ? 'SELECT uid, email, display_name, raw_data FROM users WHERE LOWER(uid) = LOWER(' + P + '1) LIMIT 1;'
+          : 'SELECT uid, email, display_name, raw_data FROM users WHERE LOWER(email) = LOWER(' + P + '1) LIMIT 1;';
+        const uRes = await pgPool.query(lookupSql, [targetUid || targetEmail]);
         if (uRes.rows.length > 0) {
           const r = uRes.rows[0];
           if (!targetEmail) targetEmail = normalizeEmailAddress(r.email || r.raw_data?.email);
           if (!targetName) targetName = String(r.display_name || r.raw_data?.displayName || r.raw_data?.name || '').trim();
         }
         if (preferences && typeof preferences === 'object') {
-          await pgPool.query(
-            'UPDATE users SET raw_data = COALESCE(raw_data, \'{}\'::jsonb) || ' + P + '2::jsonb, updated_at = NOW() WHERE uid = ' + P + '1;',
-            [
-              targetUid,
-              JSON.stringify({
-                security: preferences,
-                communicationPreferences: preferences,
-                twoFactorType: resolvedMethod
-              })
-            ]
-          );
+          const patchPayload = {
+            security: preferences,
+            communicationPreferences: preferences,
+            twoFactorType: preferences.twoFactorType ?? null
+          };
+          const updateSql = targetUid
+            ? 'UPDATE users SET raw_data = COALESCE(raw_data, \'{}\'::jsonb) || ' + P + '2::jsonb, updated_at = NOW() WHERE LOWER(uid) = LOWER(' + P + '1);'
+            : 'UPDATE users SET raw_data = COALESCE(raw_data, \'{}\'::jsonb) || ' + P + '2::jsonb, updated_at = NOW() WHERE LOWER(email) = LOWER(' + P + '1);';
+          await pgPool.query(updateSql, [targetUid || targetEmail, JSON.stringify(patchPayload)]);
         }
       } catch (pgErr) {
         console.warn('[EaseLand Security Mail] Postgres preference sync note:', pgErr?.message || pgErr);
@@ -4151,6 +4154,29 @@ app.post('/api/auth/security-setup-notification', async (req, res) => {
       const cached = localUsersMap.get(targetUid);
       targetEmail = normalizeEmailAddress(cached?.email);
       if (!targetName) targetName = String(cached?.displayName || cached?.name || '').trim();
+    }
+
+    if (preferences && typeof preferences === 'object') {
+      const cacheKeys = [targetUid, targetEmail].filter(Boolean);
+      for (const k of cacheKeys) {
+        if (localUsersMap.has(k)) {
+          const existingCached = localUsersMap.get(k);
+          localUsersMap.set(k, {
+            ...existingCached,
+            security: { ...(existingCached?.security || {}), ...preferences },
+            communicationPreferences: { ...(existingCached?.communicationPreferences || {}), ...preferences },
+            twoFactorType: preferences.twoFactorType ?? existingCached?.twoFactorType ?? null
+          });
+        }
+      }
+    }
+
+    if (!shouldSendConfirmation) {
+      return res.json({
+        success: true,
+        mailSent: false,
+        message: 'Security preferences saved.'
+      });
     }
 
     if (!targetEmail) {
@@ -4175,6 +4201,7 @@ app.post('/api/auth/security-setup-notification', async (req, res) => {
     console.log('[EaseLand Security Mail] Security setup confirmation sent:', resolvedMethod, targetEmail);
     return res.json({
       success: true,
+      mailSent: true,
       setupMethod: resolvedMethod,
       message: 'Security setup confirmation email sent.'
     });

@@ -1125,6 +1125,13 @@ test('Security setup confirmation emails distinguish Email OTP, Authenticator Ap
     return { ok: true, status: 200, json: async () => ({ methodResponses: [['Email/set', { created: { m1: { id: 'e1' } } }, 'e'], ['EmailSubmission/set', { created: { s1: { id: 's1' } } }, 's']] }) };
   };
 
+  const emailOtpRes = await sendStalwartSecuritySetupEmail({
+    email: 'arjun@example.com',
+    userName: 'Arjun',
+    setupMethod: 'EMAIL',
+    env: { STALWART_PASS: 'test-pass' },
+    fetchImpl: mockFetch
+  });
   const dispatchRes = await sendStalwartSecuritySetupEmail({
     email: 'arjun@example.com',
     userName: 'Arjun',
@@ -1132,15 +1139,19 @@ test('Security setup confirmation emails distinguish Email OTP, Authenticator Ap
     env: { STALWART_PASS: 'test-pass' },
     fetchImpl: mockFetch
   });
+  assert.equal(emailOtpRes.ok, true);
   assert.equal(dispatchRes.ok, true);
-  assert.equal(sent.length, 1);
+  assert.equal(sent.length, 2);
+  assert.match(sent[0].subject, /Email OTP 2FA enabled/i);
   assert.deepEqual(sent[0].to, [{ email: 'arjun@example.com' }]);
+  assert.deepEqual(sent[1].to, [{ email: 'arjun@example.com' }]);
   clearJmapContextCache();
 
   const rootDir = path.resolve(__dirname, '../..');
   const authContextSource = fs.readFileSync(path.join(rootDir, 'src/context/AuthContext.jsx'), 'utf8');
   const serverSource = fs.readFileSync(path.join(rootDir, 'server.js'), 'utf8');
-  assert.match(authContextSource, /\/api\/auth\/security-setup-notification/);
+  assert.match(authContextSource, /await fetch\('\/api\/auth\/security-setup-notification'/);
+  assert.match(authContextSource, /notifySetup:\s*isEnabling2FA/);
   assert.match(serverSource, /app\.post\('\/api\/auth\/security-setup-notification'/);
   assert.match(serverSource, /sendStalwartSecuritySetupEmail/);
   assert.match(serverSource, /setupMethod:\s*'MPIN'/);
