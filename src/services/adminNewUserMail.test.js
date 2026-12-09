@@ -18,6 +18,7 @@ import {
   buildAdminNewUserEmailPayload,
   buildAdminUserProfileUpdatedEmailPayload,
   buildAdminUserSelfDeletedEmailPayload,
+  buildSecuritySetupEmailPayload,
   buildUserGovernanceActionEmailPayload,
   buildUserSelfDeletedConfirmationEmailPayload,
   buildUserWelcomeEmailPayload,
@@ -25,6 +26,7 @@ import {
   sendStalwartAdminNewUserNotification,
   sendStalwartAdminUserProfileUpdatedNotification,
   sendStalwartAdminUserSelfDeletedNotification,
+  sendStalwartSecuritySetupEmail,
   sendStalwartUserGovernanceEmail,
   sendStalwartUserSelfDeletedConfirmationEmail,
   sendStalwartWelcomeUserEmail
@@ -1056,4 +1058,90 @@ test('User self-deletion sends distinct confirmation mail to user and notificati
   assert.match(serverSource, /const isSelfDeletion = !isAdminRemoval && \(req\.query\.selfDeleted === 'true' \|\| req\.body\?\.selfDeleted === true\)/);
   assert.match(serverSource, /sendStalwartUserSelfDeletedConfirmationEmail/);
   assert.match(serverSource, /sendStalwartAdminUserSelfDeletedNotification/);
+});
+
+test('Security setup confirmation emails distinguish Email OTP, Authenticator App, and 4-Digit MPIN cleanly', async () => {
+  const emailOtpPayload = buildSecuritySetupEmailPayload({
+    accountId: 'a1',
+    draftsMailboxId: 'd1',
+    identityId: 'i1',
+    fromEmail: 'admin@easeland.in',
+    fromName: 'EaseLand',
+    replyTo: 'support@easeland.in',
+    toEmail: 'arjun@example.com',
+    userName: 'Arjun',
+    setupMethod: 'EMAIL'
+  });
+  const emailOtpMsg = emailOtpPayload.methodCalls[0][1].create.m1;
+  assert.match(emailOtpMsg.subject, /Email OTP 2FA enabled/i);
+  assert.match(emailOtpMsg.bodyValues.bHtml.value, /Email OTP Verification \(2FA\)/);
+  assert.match(emailOtpMsg.bodyValues.bHtml.value, /2FA ENABLED • EMAIL OTP/);
+  assert.match(emailOtpMsg.bodyValues.bHtml.value, /display:block;width:100%;box-sizing:border-box/);
+
+  const totpPayload = buildSecuritySetupEmailPayload({
+    accountId: 'a1',
+    draftsMailboxId: 'd1',
+    identityId: 'i1',
+    fromEmail: 'admin@easeland.in',
+    fromName: 'EaseLand',
+    replyTo: 'support@easeland.in',
+    toEmail: 'arjun@example.com',
+    userName: 'Arjun',
+    setupMethod: 'AUTHENTICATOR_APP'
+  });
+  const totpMsg = totpPayload.methodCalls[0][1].create.m1;
+  assert.match(totpMsg.subject, /Authenticator App 2FA enabled/i);
+  assert.match(totpMsg.bodyValues.bHtml.value, /Authenticator App \(TOTP 2FA\)/);
+  assert.match(totpMsg.bodyValues.bHtml.value, /2FA ENABLED • AUTHENTICATOR APP/);
+
+  const mpinPayload = buildSecuritySetupEmailPayload({
+    accountId: 'a1',
+    draftsMailboxId: 'd1',
+    identityId: 'i1',
+    fromEmail: 'admin@easeland.in',
+    fromName: 'EaseLand',
+    replyTo: 'support@easeland.in',
+    toEmail: 'arjun@example.com',
+    userName: 'Arjun',
+    setupMethod: 'MPIN',
+    actionStatus: 'Updated & Active'
+  });
+  const mpinMsg = mpinPayload.methodCalls[0][1].create.m1;
+  assert.match(mpinMsg.subject, /4-Digit MPIN enabled/i);
+  assert.match(mpinMsg.bodyValues.bHtml.value, /4-Digit Quick Unlock MPIN/);
+  assert.match(mpinMsg.bodyValues.bHtml.value, /Updated &amp; Active/);
+
+  clearJmapContextCache();
+  const sent = [];
+  const mockFetch = async (_url, init = {}) => {
+    if (init.method === 'GET') {
+      return { ok: true, status: 200, json: async () => ({ apiUrl: 'https://mail.easeland.in/jmap/', primaryAccounts: { 'urn:ietf:params:jmap:mail': 'acc1' } }) };
+    }
+    const parsed = JSON.parse(init.body || '{}');
+    if (parsed.methodCalls?.some(([m]) => m === 'Mailbox/get')) {
+      return { ok: true, status: 200, json: async () => ({ methodResponses: [['Mailbox/get', { list: [{ id: 'mb-d', role: 'drafts' }] }, 'mb'], ['Identity/get', { list: [{ id: 'id-1', email: 'admin@easeland.in' }] }, 'id']] }) };
+    }
+    sent.push(parsed.methodCalls[0][1].create.m1);
+    return { ok: true, status: 200, json: async () => ({ methodResponses: [['Email/set', { created: { m1: { id: 'e1' } } }, 'e'], ['EmailSubmission/set', { created: { s1: { id: 's1' } } }, 's']] }) };
+  };
+
+  const dispatchRes = await sendStalwartSecuritySetupEmail({
+    email: 'arjun@example.com',
+    userName: 'Arjun',
+    setupMethod: 'AUTHENTICATOR_APP',
+    env: { STALWART_PASS: 'test-pass' },
+    fetchImpl: mockFetch
+  });
+  assert.equal(dispatchRes.ok, true);
+  assert.equal(sent.length, 1);
+  assert.deepEqual(sent[0].to, [{ email: 'arjun@example.com' }]);
+  clearJmapContextCache();
+
+  const rootDir = path.resolve(__dirname, '../..');
+  const authContextSource = fs.readFileSync(path.join(rootDir, 'src/context/AuthContext.jsx'), 'utf8');
+  const serverSource = fs.readFileSync(path.join(rootDir, 'server.js'), 'utf8');
+  assert.match(authContextSource, /\/api\/auth\/security-setup-notification/);
+  assert.match(serverSource, /app\.post\('\/api\/auth\/security-setup-notification'/);
+  assert.match(serverSource, /sendStalwartSecuritySetupEmail/);
+  assert.match(serverSource, /setupMethod:\s*'MPIN'/);
 });

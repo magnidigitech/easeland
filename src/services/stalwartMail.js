@@ -2110,3 +2110,160 @@ export async function sendStalwartAdminUserSelfDeletedNotification({
       })
   });
 }
+
+const SECURITY_SETUP_METHOD_CONFIG = {
+  EMAIL: {
+    label: 'Email OTP Verification (2FA)',
+    badgeText: '2FA ENABLED • EMAIL OTP',
+    heading: 'Email OTP verification is active',
+    subject: 'Security update: Email OTP 2FA enabled on your EaseLand account',
+    intro: 'Two-factor authentication using Email OTP codes has been successfully enabled on your EaseLand account.',
+    detail: 'At each sign-in, a 6-digit verification code will be sent to your registered email address.'
+  },
+  AUTHENTICATOR_APP: {
+    label: 'Authenticator App (TOTP 2FA)',
+    badgeText: '2FA ENABLED • AUTHENTICATOR APP',
+    heading: 'Authenticator app two-step verification is active',
+    subject: 'Security update: Authenticator App 2FA enabled on your EaseLand account',
+    intro: 'Two-factor authentication using an Authenticator app (TOTP) has been successfully enabled on your EaseLand account.',
+    detail: 'At each sign-in, enter the 6-digit time-based code from your linked Authenticator app.'
+  },
+  MPIN: {
+    label: '4-Digit Quick Unlock MPIN',
+    badgeText: 'SECURITY ENABLED • 4-DIGIT MPIN',
+    heading: '4-Digit MPIN quick unlock is active',
+    subject: 'Security update: 4-Digit MPIN enabled on your EaseLand account',
+    intro: 'Your 4-Digit Quick Unlock MPIN has been set up and activated on your EaseLand account.',
+    detail: 'You can now use your 4-digit MPIN for quick unlock on your trusted devices.'
+  }
+};
+
+function normalizeSecuritySetupMethod(method = '') {
+  const raw = String(method || '').trim().toUpperCase();
+  if (raw === 'AUTHENTICATOR_APP' || raw === 'AUTHENTICATOR' || raw === 'TOTP') return 'AUTHENTICATOR_APP';
+  if (raw === 'MPIN' || raw === 'PIN') return 'MPIN';
+  return 'EMAIL';
+}
+
+/**
+ * Builds the security confirmation email sent when a member enables Email OTP, Authenticator App, or MPIN.
+ */
+export function buildSecuritySetupEmailPayload({
+  accountId,
+  draftsMailboxId,
+  identityId,
+  fromEmail,
+  fromName,
+  replyTo,
+  toEmail,
+  userName = '',
+  setupMethod = 'EMAIL',
+  actionStatus = 'Enabled & Active',
+  configuredAtLabel = '',
+  appUrl = DEFAULT_APP_URL
+}) {
+  const safeReplyTo = normalizeEmailAddress(replyTo) || DEFAULT_REPLY_TO;
+  const methodKey = normalizeSecuritySetupMethod(setupMethod);
+  const cfg = SECURITY_SETUP_METHOD_CONFIG[methodKey];
+  const baseApp = String(appUrl || DEFAULT_APP_URL).replace(/\/+$/, '');
+  const securityUrl = normalizeActionUrl(`${baseApp}/dashboard`) || `${DEFAULT_APP_URL}/dashboard`;
+  const cleanName = String(userName || '').trim();
+  const greetingName = cleanName && cleanName !== 'EaseLand User' ? cleanName : 'there';
+  const safeTimeLabel = String(configuredAtLabel || formatAccountCreatedTimestamp(new Date().toISOString()));
+
+  const rows = [
+    { label: 'Security Setup', value: cfg.label },
+    { label: 'Status', value: String(actionStatus || 'Enabled & Active') },
+    { label: 'Account Email', value: toEmail },
+    { label: 'Configured At', value: safeTimeLabel }
+  ];
+
+  const plainTextBody = [
+    `Hello ${greetingName},`,
+    '',
+    cfg.intro,
+    cfg.detail,
+    '',
+    'Security Setup Details:',
+    ...rows.map((r) => `- ${r.label}: ${r.value}`),
+    '',
+    `Open EaseLand Dashboard: ${securityUrl}`,
+    '',
+    `If you did not make this change, contact ${safeReplyTo} immediately and reset your password.`,
+    '',
+    'EaseLand Account Security'
+  ].join('\n');
+
+  const primaryBlockHtml = `<div style="margin:0 0 16px 0;">
+          <span style="display:inline-block;padding:6px 12px;border-radius:999px;background-color:#ecfdf5;border:1px solid #10b981;color:#065f46;font-size:11px;font-weight:800;letter-spacing:0.8px;text-transform:uppercase;">${escapeHtml(cfg.badgeText)}</span>
+        </div>
+        <div style="margin:0 0 16px 0;padding:14px 16px;background-color:#f8fafc;border:1px solid #e2e8f0;border-left:4px solid #f59e0b;border-radius:10px;">
+          <p style="margin:0;font-size:13px;line-height:1.55;color:#1e293b;">${escapeHtml(cfg.detail)}</p>
+        </div>
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:0 0 18px 0;background-color:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;overflow:hidden;">
+          ${renderSummaryRowsHtml(rows)}
+        </table>
+        ${renderFullWidthCtaButtonHtml({ href: securityUrl, label: 'Manage Security Settings' })}`;
+
+  const htmlBody = renderEaseLandEmailHtml({
+    eyebrow: 'Account Security Update',
+    heading: cfg.heading,
+    intro: `Hi ${greetingName}, ${cfg.intro}`,
+    primaryBlockHtml,
+    securityNote: 'If you did not configure or authorize this security change, reset your password right away and notify EaseLand support.',
+    secondaryNoteHtml: `Need help with two-step verification? Contact <a href="mailto:${escapeHtml(safeReplyTo)}" style="color:#0b2545;font-weight:600;text-decoration:underline;">${escapeHtml(safeReplyTo)}</a>.`,
+    replyTo: safeReplyTo
+  });
+
+  return buildJmapEmailPayload({
+    accountId,
+    draftsMailboxId,
+    identityId,
+    fromEmail,
+    fromName,
+    replyTo: safeReplyTo,
+    toEmail,
+    subject: cfg.subject,
+    plainTextBody,
+    htmlBody
+  });
+}
+
+/**
+ * Dispatches confirmation email when Email OTP 2FA, Authenticator App (TOTP), or 4-Digit MPIN is enabled.
+ */
+export async function sendStalwartSecuritySetupEmail({
+  email,
+  userName = '',
+  setupMethod = 'EMAIL',
+  actionStatus = 'Enabled & Active',
+  configuredAtLabel = '',
+  env = process.env,
+  fetchImpl = fetch
+}) {
+  const toEmail = normalizeEmailAddress(email);
+  if (!toEmail) {
+    return { ok: false, status: 400, error: 'A valid email address is required for security setup confirmation.' };
+  }
+  const appUrl = resolveAppBaseUrl(env);
+
+  return dispatchStalwartJmap({
+    env,
+    fetchImpl,
+    buildPayload: (ctx, config) =>
+      buildSecuritySetupEmailPayload({
+        accountId: ctx.accountId,
+        draftsMailboxId: ctx.draftsMailboxId,
+        identityId: ctx.identityId,
+        fromEmail: config.fromEmail,
+        fromName: config.fromName,
+        replyTo: config.replyTo,
+        toEmail,
+        userName,
+        setupMethod,
+        actionStatus,
+        configuredAtLabel,
+        appUrl
+      })
+  });
+}

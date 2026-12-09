@@ -1175,6 +1175,25 @@ export function AuthProvider({ children }) {
     if (!user) return { success: false, error: 'Unauthenticated.' };
     const res = await updateCommunicationPreferences(user.uid, preferences);
     if (res.success) {
+      if (preferences?.enable2FA === true && preferences?.twoFactorExplicitlyEnabled === true) {
+        const targetEmail = user.email || profile?.email || '';
+        const targetName = user.displayName || user.name || profile?.displayName || profile?.name || '';
+        const twoFactorMethod = String(preferences.twoFactorType || 'EMAIL').trim().toUpperCase();
+        if (targetEmail && typeof fetch === 'function') {
+          fetch('/api/auth/security-setup-notification', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              uid: user.uid,
+              email: targetEmail,
+              userName: targetName,
+              twoFactorType: twoFactorMethod,
+              setupMethod: twoFactorMethod,
+              preferences
+            })
+          }).catch(() => {});
+        }
+      }
       await reloadProfile(user.uid);
     }
     return res;

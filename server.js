@@ -22,6 +22,7 @@ import {
   sendStalwartEmailVerification,
   sendStalwartOwnerPropertyDecisionNotification,
   sendStalwartPasswordReset,
+  sendStalwartSecuritySetupEmail,
   sendStalwartUserGovernanceEmail,
   sendStalwartUserSelfDeletedConfirmationEmail,
   sendStalwartWelcomeUserEmail
@@ -3735,7 +3736,22 @@ app.post('/api/auth/mpin/set', async (req, res) => {
     }
 
     const P = String.fromCharCode(36);
+    let existingMpinUser = null;
     if (pgPool) {
+      try {
+        let lookupSql = 'SELECT uid, email, display_name, mpin_hash, raw_data FROM users WHERE ';
+        const lookupParams = [];
+        if (targetUid) {
+          lookupParams.push(targetUid);
+          lookupSql += 'uid = ' + P + '1 LIMIT 1;';
+        } else {
+          lookupParams.push(targetEmail);
+          lookupSql += 'LOWER(email) = LOWER(' + P + '1) LIMIT 1;';
+        }
+        const lookupRes = await pgPool.query(lookupSql, lookupParams);
+        existingMpinUser = lookupRes?.rows?.[0] || null;
+      } catch {}
+
       try {
         let updateSql = 'UPDATE users SET mpin_hash = ' + P + '1, mpin_salt = ' + P + '2, mpin_failed_attempts = 0, mpin_locked_until = NULL, mpin_updated_at = NOW(), updated_at = NOW() WHERE ';
         const params = [hash, salt];
@@ -3751,6 +3767,20 @@ app.post('/api/auth/mpin/set', async (req, res) => {
         console.warn('PostgreSQL set MPIN note:', dbErr.message);
       }
     }
+
+    const cachedSnapshot = (targetUid ? localUsersMap.get(targetUid) : null) || (targetEmail ? localUsersMap.get(targetEmail) : null) || {};
+    const hadMpin = Boolean(existingMpinUser?.mpin_hash || cachedSnapshot?.hasMpin);
+    const resolvedNotifyEmail = normalizeEmailAddress(
+      targetEmail || existingMpinUser?.email || existingMpinUser?.raw_data?.email || cachedSnapshot?.email
+    );
+    const resolvedNotifyName = String(
+      existingMpinUser?.display_name ||
+      existingMpinUser?.raw_data?.displayName ||
+      existingMpinUser?.raw_data?.name ||
+      cachedSnapshot?.displayName ||
+      cachedSnapshot?.name ||
+      ''
+    ).trim();
 
     // Sync in-memory cache
     if (targetUid || targetEmail) {
@@ -3785,7 +3815,32 @@ app.post('/api/auth/mpin/set', async (req, res) => {
       }
     }
 
-    return res.json({ success: true, message: 'MPIN set successfully.' });
+    let mailNotification = null;
+    if (resolvedNotifyEmail) {
+      try {
+        const mpinMailRes = await sendStalwartSecuritySetupEmail({
+          email: resolvedNotifyEmail,
+          userName: resolvedNotifyName,
+          setupMethod: 'MPIN',
+          actionStatus: hadMpin ? 'Updated & Active' : 'Enabled & Active'
+        });
+        mailNotification = {
+          triggered: true,
+          setupMethod: 'MPIN',
+          ok: Boolean(mpinMailRes?.ok),
+          error: mpinMailRes?.ok ? null : (mpinMailRes?.error || 'Dispatch failed')
+        };
+        if (!mpinMailRes?.ok) {
+          console.error('[EaseLand Security Mail] MPIN confirmation email failed:', resolvedNotifyEmail, mpinMailRes?.error);
+        } else {
+          console.log('[EaseLand Security Mail] MPIN setup confirmation sent:', resolvedNotifyEmail);
+        }
+      } catch (mailErr) {
+        console.error('[EaseLand Security Mail] MPIN mail dispatch note:', mailErr?.message || mailErr);
+      }
+    }
+
+    return res.json({ success: true, message: 'MPIN set successfully.', mailNotification });
   } catch (err) {
     console.error('Set MPIN failed:', err);
     return res.status(500).json({ success: false, error: err.message });
@@ -4046,6 +4101,86 @@ app.get('/api/auth/mpin/status', async (req, res) => {
   } catch (err) {
     console.error('Get MPIN status failed:', err);
     return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// API Endpoint: Confirm Two-Factor Authentication Setup (Email OTP or Authenticator App) via Stalwart MailServer
+app.post('/api/auth/security-setup-notification', async (req, res) => {
+  try {
+    const { uid, email, userName, twoFactorType, setupMethod, preferences } = req.body || {};
+    const targetUid = String(uid || '').trim();
+    const methodRaw = String(setupMethod || twoFactorType || '').trim().toUpperCase();
+    const resolvedMethod = (methodRaw === 'AUTHENTICATOR_APP' || methodRaw === 'AUTHENTICATOR' || methodRaw === 'TOTP')
+      ? 'AUTHENTICATOR_APP'
+      : (methodRaw === 'MPIN' ? 'MPIN' : 'EMAIL');
+
+    let targetEmail = normalizeEmailAddress(email);
+    let targetName = String(userName || '').trim();
+
+    const P = String.fromCharCode(36);
+    if (pgPool && targetUid) {
+      try {
+        const uRes = await pgPool.query(
+          'SELECT uid, email, display_name, raw_data FROM users WHERE uid = ' + P + '1 LIMIT 1;',
+          [targetUid]
+        );
+        if (uRes.rows.length > 0) {
+          const r = uRes.rows[0];
+          if (!targetEmail) targetEmail = normalizeEmailAddress(r.email || r.raw_data?.email);
+          if (!targetName) targetName = String(r.display_name || r.raw_data?.displayName || r.raw_data?.name || '').trim();
+        }
+        if (preferences && typeof preferences === 'object') {
+          await pgPool.query(
+            'UPDATE users SET raw_data = COALESCE(raw_data, \'{}\'::jsonb) || ' + P + '2::jsonb, updated_at = NOW() WHERE uid = ' + P + '1;',
+            [
+              targetUid,
+              JSON.stringify({
+                security: preferences,
+                communicationPreferences: preferences,
+                twoFactorType: resolvedMethod
+              })
+            ]
+          );
+        }
+      } catch (pgErr) {
+        console.warn('[EaseLand Security Mail] Postgres preference sync note:', pgErr?.message || pgErr);
+      }
+    }
+
+    if (!targetEmail && targetUid && localUsersMap.has(targetUid)) {
+      const cached = localUsersMap.get(targetUid);
+      targetEmail = normalizeEmailAddress(cached?.email);
+      if (!targetName) targetName = String(cached?.displayName || cached?.name || '').trim();
+    }
+
+    if (!targetEmail) {
+      return res.status(400).json({ success: false, error: 'A valid user email address is required.' });
+    }
+
+    const mailRes = await sendStalwartSecuritySetupEmail({
+      email: targetEmail,
+      userName: targetName,
+      setupMethod: resolvedMethod,
+      actionStatus: 'Enabled & Active'
+    });
+
+    if (!mailRes?.ok) {
+      console.error('[EaseLand Security Mail] Setup confirmation dispatch failed:', resolvedMethod, targetEmail, mailRes?.error);
+      return res.status(mailRes?.status || 502).json({
+        success: false,
+        error: mailRes?.error || 'Failed to send security setup confirmation email.'
+      });
+    }
+
+    console.log('[EaseLand Security Mail] Security setup confirmation sent:', resolvedMethod, targetEmail);
+    return res.json({
+      success: true,
+      setupMethod: resolvedMethod,
+      message: 'Security setup confirmation email sent.'
+    });
+  } catch (err) {
+    console.error('[EaseLand Security Mail] Security setup notify error:', err?.message || err);
+    return res.status(500).json({ success: false, error: err?.message || 'Internal error' });
   }
 });
 
