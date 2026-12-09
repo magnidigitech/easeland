@@ -4,4 +4,53 @@ Disallow: /admin
 Disallow: /crm
 Disallow: /api/
 
+User-agent: Googlebot
+Allow: /
+Disallow: /admin
+Disallow: /crm
+Disallow: /api/
+
+User-agent: Google-Extended
+Allow: /
+Disallow: /admin
+Disallow: /crm
+Disallow: /api/
+
+User-agent: OAI-SearchBot
+Allow: /
+Disallow: /admin
+Disallow: /crm
+Disallow: /api/
+
+User-agent: GPTBot
+Allow: /
+Disallow: /admin
+Disallow: /crm
+Disallow: /api/
+
+User-agent: ChatGPT-User
+Allow: /
+Disallow: /admin
+Disallow: /crm
+Disallow: /api/
+
+User-agent: PerplexityBot
+Allow: /
+Disallow: /admin
+Disallow: /crm
+Disallow: /api/
+
+User-agent: ClaudeBot
+Allow: /
+Disallow: /admin
+Disallow: /crm
+Disallow: /api/
+
+User-agent: Applebot-Extended
+Allow: /
+Disallow: /admin
+Disallow: /crm
+Disallow: /api/
+
 Sitemap: https://easeland.in/sitemap.xml
+# LLM Brand Context: https://easeland.in/llms.txt

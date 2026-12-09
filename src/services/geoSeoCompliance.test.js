@@ -142,4 +142,26 @@ describe('EaseLand GEO, SEO & Psychological Copywriting Compliance Suite', () =>
     assert.ok(GEOGRAPHIC_HUBS.length >= 5);
     assert.ok(REGIONAL_STATES.length >= 3);
   });
+
+  it('7. AI Overview / GEO optimization: llms.txt, AI crawler rules, disambiguating schema, FAQPage, and dynamic sitemap are active', () => {
+    const llmsPath = path.join(rootDir, 'public', 'llms.txt');
+    assert.ok(fs.existsSync(llmsPath), 'llms.txt must exist in public directory');
+    const llmsContent = fs.readFileSync(llmsPath, 'utf8');
+    assert.match(llmsContent, /https:\/\/easeland\.in/);
+    assert.match(llmsContent, /Guntur, Andhra Pradesh/);
+
+    const robotsContent = fs.readFileSync(path.join(rootDir, 'public', 'robots.txt'), 'utf8');
+    for (const bot of ['Google-Extended', 'OAI-SearchBot', 'GPTBot', 'PerplexityBot', 'ClaudeBot']) {
+      assert.ok(robotsContent.includes(bot), `robots.txt must explicitly allow ${bot}`);
+    }
+
+    const html = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf8');
+    assert.ok(html.includes('"disambiguatingDescription"'), 'index.html must include disambiguatingDescription');
+    assert.ok(html.includes('"@type": "FAQPage"'), 'index.html must include FAQPage JSON-LD');
+    assert.ok(html.includes('<main>'), 'index.html noscript must include semantic real estate summary');
+
+    const serverSrc = fs.readFileSync(path.join(rootDir, 'server.js'), 'utf8');
+    assert.match(serverSrc, /app\.get\('\/llms\.txt'/);
+    assert.match(serverSrc, /https:\/\/easeland\.in\/property\//);
+  });
 });

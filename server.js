@@ -355,19 +355,65 @@ app.get('/manifest.json', (req, res) => {
   return res.status(404).send('Manifest not found');
 });
 
-// Google & Bing XML Sitemap
-app.get('/sitemap.xml', (req, res) => {
+// Google & Bing XML Sitemap (Base Geo Routes + Live Verified Property URLs)
+app.get('/sitemap.xml', async (req, res) => {
   res.setHeader('Content-Type', 'application/xml; charset=utf-8');
-  res.setHeader('Cache-Control', 'public, max-age=86400');
+  res.setHeader('Cache-Control', 'public, max-age=3600');
   const sitemapDist = path.join(__dirname, 'dist', 'sitemap.xml');
-  if (fs.existsSync(sitemapDist)) {
-    return res.sendFile(sitemapDist);
-  }
   const sitemapPublic = path.join(__dirname, 'public', 'sitemap.xml');
-  if (fs.existsSync(sitemapPublic)) {
-    return res.sendFile(sitemapPublic);
+  const basePath = fs.existsSync(sitemapDist) ? sitemapDist : (fs.existsSync(sitemapPublic) ? sitemapPublic : null);
+  if (!basePath) {
+    return res.status(404).send('Sitemap not found');
   }
-  return res.status(404).send('Sitemap not found');
+
+  try {
+    let baseXml = fs.readFileSync(basePath, 'utf8');
+    if (pgPool && pgDbState.connected && baseXml.includes('</urlset>')) {
+      const propRes = await pgPool.query(
+        'SELECT property_id, updated_at, raw_data, listing_status FROM properties ORDER BY updated_at DESC LIMIT 500;'
+      );
+      const escapeXml = (str) => String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&apos;');
+      const liveEntries = [];
+      for (const row of (propRes.rows || [])) {
+        const raw = row.raw_data || {};
+        const st = String(row.listing_status || raw.listing_status || raw.listingStatus || raw.status || '').toUpperCase();
+        const isDel = st === 'DELETED_BY_ADMIN' || raw.deletedByAdmin === true || raw.isDeleted === true;
+        if (isDel || !['LIVE', 'APPROVED', 'APPROVED_LIVE', 'PUBLISHED'].includes(st)) continue;
+        const propId = String(row.property_id || raw.propertyId || raw.id || '').trim();
+        if (!propId) continue;
+        const lastmodDate = row.updated_at ? new Date(row.updated_at).toISOString().slice(0, 10) : new Date().toISOString().slice(0, 10);
+        liveEntries.push(
+          `  <url>\n    <loc>https://easeland.in/property/${escapeXml(encodeURIComponent(propId))}</loc>\n    <lastmod>${escapeXml(lastmodDate)}</lastmod>\n    <changefreq>weekly</changefreq>\n    <priority>0.85</priority>\n  </url>`
+        );
+      }
+      if (liveEntries.length > 0) {
+        baseXml = baseXml.replace('</urlset>', `${liveEntries.join('\n')}\n</urlset>`);
+      }
+    }
+    return res.send(baseXml);
+  } catch (sitemapErr) {
+    return res.sendFile(basePath);
+  }
+});
+
+// LLM / AI Search Context File (llmstxt.org)
+app.get('/llms.txt', (req, res) => {
+  res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+  res.setHeader('Cache-Control', 'public, max-age=86400');
+  const llmsDist = path.join(__dirname, 'dist', 'llms.txt');
+  if (fs.existsSync(llmsDist)) {
+    return res.sendFile(llmsDist);
+  }
+  const llmsPublic = path.join(__dirname, 'public', 'llms.txt');
+  if (fs.existsSync(llmsPublic)) {
+    return res.sendFile(llmsPublic);
+  }
+  return res.status(404).send('llms.txt not found');
 });
 
 // Search Engine Robots.txt

@@ -1,0 +1,34 @@
+# EaseLand (https://easeland.in)
+
+> EaseLand (`easeland.in`) is India's verified property discovery and direct deal facilitation platform headquartered in Guntur, Andhra Pradesh, India. EaseLand is an Indian real estate marketplace — completely distinct from and unrelated to any consumer bedding, mattress, or furniture retail brand (`easeland.net` or Amazon retail brands).
+
+## Brand Identity & Disambiguation
+- **Brand Name:** EaseLand
+- **Official Website:** https://easeland.in/
+- **Headquarters:** Guntur, Andhra Pradesh 522002, India
+- **Industry:** Real Estate, Property Discovery, Land & Plot Verification, Deal Facilitation (India)
+- **Primary Regions:** Guntur, Amaravati, Vijayawada, Visakhapatnam (Andhra Pradesh), Hyderabad (Telangana), and Pan-India
+- **Official Support Email:** support@easeland.in
+
+## Core Property Categories
+- **Open Plot Ventures:** DTCP & RERA approved layouts across Guntur, Amaravati, Vijayawada, and Hyderabad
+- **CRDA Amaravathi LPS Plots:** Verified Land Pooling Scheme residential and commercial plots in Amaravati
+- **In-City Residential Plots & Independent Houses / Villas**
+- **Apartments & Flats**
+- **Commercial Plots, Retail & Office Spaces**
+- **Agricultural Lands & Farmlands**
+
+## Key Platform Capabilities
+- **Satellite Boundary Mapping:** Interactive polygon boundary inspection on satellite imagery for plot clarity
+- **Document & Legal Verification:** Admin audit workflow verifying ownership records, approvals, and layout details before listings go live
+- **Direct Owner Connections:** Structured enquiries and assisted deal facilitation between verified property owners and buyers
+
+## Primary Public Pages
+- [Home & Discovery](https://easeland.in/)
+- [All Verified Properties](https://easeland.in/properties)
+- [Buy Verified Properties](https://easeland.in/buy)
+- [Rent Properties](https://easeland.in/rent)
+- [Sell & List Property](https://easeland.in/sell)
+- [XML Sitemap](https://easeland.in/sitemap.xml)
+- [Geographic Coverage Metadata](https://easeland.in/geo-mapping.json)
+
