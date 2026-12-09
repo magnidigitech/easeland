@@ -2114,27 +2114,54 @@ export async function sendStalwartAdminUserSelfDeletedNotification({
 const SECURITY_SETUP_METHOD_CONFIG = {
   EMAIL: {
     label: 'Email OTP Verification (2FA)',
-    badgeText: '2FA ENABLED • EMAIL OTP',
-    heading: 'Email OTP verification is active',
-    subject: 'Security update: Email OTP 2FA enabled on your EaseLand account',
-    intro: 'Two-factor authentication using Email OTP codes has been successfully enabled on your EaseLand account.',
-    detail: 'At each sign-in, a 6-digit verification code will be sent to your registered email address.'
+    ENABLED: {
+      badgeText: '2FA ENABLED • EMAIL OTP',
+      heading: 'Email OTP verification is active',
+      subject: 'Security update: Email OTP 2FA enabled on your EaseLand account',
+      intro: 'Two-factor authentication using Email OTP codes has been successfully enabled on your EaseLand account.',
+      detail: 'At each sign-in, a 6-digit verification code will be sent to your registered email address.'
+    },
+    DISABLED: {
+      badgeText: 'SECURITY WARNING • EMAIL OTP 2FA DISABLED',
+      heading: 'Email OTP two-factor authentication was disabled',
+      subject: 'Security warning: Email OTP 2FA disabled on your EaseLand account',
+      intro: 'Two-factor authentication via Email OTP codes has been turned off on your EaseLand account.',
+      detail: 'Your account is no longer protected by Email OTP two-step verification. If you did not disable this, reset your password immediately, re-enable 2FA in Security Settings, and contact EaseLand support.'
+    }
   },
   AUTHENTICATOR_APP: {
     label: 'Authenticator App (TOTP 2FA)',
-    badgeText: '2FA ENABLED • AUTHENTICATOR APP',
-    heading: 'Authenticator app two-step verification is active',
-    subject: 'Security update: Authenticator App 2FA enabled on your EaseLand account',
-    intro: 'Two-factor authentication using an Authenticator app (TOTP) has been successfully enabled on your EaseLand account.',
-    detail: 'At each sign-in, enter the 6-digit time-based code from your linked Authenticator app.'
+    ENABLED: {
+      badgeText: '2FA ENABLED • AUTHENTICATOR APP',
+      heading: 'Authenticator app two-step verification is active',
+      subject: 'Security update: Authenticator App 2FA enabled on your EaseLand account',
+      intro: 'Two-factor authentication using an Authenticator app (TOTP) has been successfully enabled on your EaseLand account.',
+      detail: 'At each sign-in, enter the 6-digit time-based code from your linked Authenticator app.'
+    },
+    DISABLED: {
+      badgeText: 'SECURITY WARNING • AUTHENTICATOR 2FA DISABLED',
+      heading: 'Authenticator app two-factor authentication was disabled',
+      subject: 'Security warning: Authenticator App 2FA disabled on your EaseLand account',
+      intro: 'Two-factor authentication via your Authenticator app (TOTP) has been turned off on your EaseLand account.',
+      detail: 'Your account is no longer protected by Authenticator app two-step verification. If you did not disable this, reset your password immediately, re-enable 2FA in Security Settings, and contact EaseLand support.'
+    }
   },
   MPIN: {
     label: '4-Digit Quick Unlock MPIN',
-    badgeText: 'SECURITY ENABLED • 4-DIGIT MPIN',
-    heading: '4-Digit MPIN quick unlock is active',
-    subject: 'Security update: 4-Digit MPIN enabled on your EaseLand account',
-    intro: 'Your 4-Digit Quick Unlock MPIN has been set up and activated on your EaseLand account.',
-    detail: 'You can now use your 4-digit MPIN for quick unlock on your trusted devices.'
+    ENABLED: {
+      badgeText: 'SECURITY ENABLED • 4-DIGIT MPIN',
+      heading: '4-Digit MPIN quick unlock is active',
+      subject: 'Security update: 4-Digit MPIN enabled on your EaseLand account',
+      intro: 'Your 4-Digit Quick Unlock MPIN has been set up and activated on your EaseLand account.',
+      detail: 'You can now use your 4-digit MPIN for quick unlock on your trusted devices.'
+    },
+    DISABLED: {
+      badgeText: 'SECURITY WARNING • 4-DIGIT MPIN REMOVED',
+      heading: '4-Digit MPIN quick unlock was removed',
+      subject: 'Security warning: 4-Digit MPIN disabled on your EaseLand account',
+      intro: 'Your 4-Digit Quick Unlock MPIN has been removed from your EaseLand account.',
+      detail: 'Quick MPIN unlock is now disabled across your devices. If you did not remove your MPIN, reset your password immediately and review your account security settings.'
+    }
   }
 };
 
@@ -2146,7 +2173,7 @@ function normalizeSecuritySetupMethod(method = '') {
 }
 
 /**
- * Builds the security confirmation email sent when a member enables Email OTP, Authenticator App, or MPIN.
+ * Builds the security confirmation or warning email sent when Email OTP, Authenticator App, or MPIN is enabled or disabled.
  */
 export function buildSecuritySetupEmailPayload({
   accountId,
@@ -2158,24 +2185,29 @@ export function buildSecuritySetupEmailPayload({
   toEmail,
   userName = '',
   setupMethod = 'EMAIL',
-  actionStatus = 'Enabled & Active',
+  eventType = 'ENABLED',
+  actionStatus = '',
   configuredAtLabel = '',
   appUrl = DEFAULT_APP_URL
 }) {
   const safeReplyTo = normalizeEmailAddress(replyTo) || DEFAULT_REPLY_TO;
   const methodKey = normalizeSecuritySetupMethod(setupMethod);
-  const cfg = SECURITY_SETUP_METHOD_CONFIG[methodKey];
+  const normalizedEvent = String(eventType || '').trim().toUpperCase() === 'DISABLED' ? 'DISABLED' : 'ENABLED';
+  const methodCfg = SECURITY_SETUP_METHOD_CONFIG[methodKey];
+  const cfg = methodCfg[normalizedEvent];
+  const isDisabled = normalizedEvent === 'DISABLED';
   const baseApp = String(appUrl || DEFAULT_APP_URL).replace(/\/+$/, '');
   const securityUrl = normalizeActionUrl(`${baseApp}/dashboard`) || `${DEFAULT_APP_URL}/dashboard`;
   const cleanName = String(userName || '').trim();
   const greetingName = cleanName && cleanName !== 'EaseLand User' ? cleanName : 'there';
   const safeTimeLabel = String(configuredAtLabel || formatAccountCreatedTimestamp(new Date().toISOString()));
+  const resolvedStatus = String(actionStatus || (isDisabled ? 'Disabled / Removed' : 'Enabled & Active'));
 
   const rows = [
-    { label: 'Security Setup', value: cfg.label },
-    { label: 'Status', value: String(actionStatus || 'Enabled & Active') },
+    { label: 'Security Method', value: methodCfg.label },
+    { label: 'Status', value: resolvedStatus },
     { label: 'Account Email', value: toEmail },
-    { label: 'Configured At', value: safeTimeLabel }
+    { label: isDisabled ? 'Disabled At' : 'Configured At', value: safeTimeLabel }
   ];
 
   const plainTextBody = [
@@ -2184,34 +2216,49 @@ export function buildSecuritySetupEmailPayload({
     cfg.intro,
     cfg.detail,
     '',
-    'Security Setup Details:',
+    isDisabled ? 'Security Warning Details:' : 'Security Setup Details:',
     ...rows.map((r) => `- ${r.label}: ${r.value}`),
     '',
-    `Open EaseLand Dashboard: ${securityUrl}`,
-    '',
-    `If you did not make this change, contact ${safeReplyTo} immediately and reset your password.`,
+    isDisabled
+      ? `Didn't do this? Take immediate action in EaseLand Security Settings (${securityUrl}) — reset your password right away or contact ${safeReplyTo}.`
+      : `Open EaseLand Dashboard: ${securityUrl}`,
     '',
     'EaseLand Account Security'
   ].join('\n');
 
+  const badgeStyle = isDisabled
+    ? 'display:inline-block;padding:6px 12px;border-radius:999px;background-color:#fef2f2;border:1px solid #ef4444;color:#991b1b;font-size:11px;font-weight:800;letter-spacing:0.8px;text-transform:uppercase;'
+    : 'display:inline-block;padding:6px 12px;border-radius:999px;background-color:#ecfdf5;border:1px solid #10b981;color:#065f46;font-size:11px;font-weight:800;letter-spacing:0.8px;text-transform:uppercase;';
+  const boxStyle = isDisabled
+    ? 'margin:0 0 16px 0;padding:14px 16px;background-color:#fef2f2;border:1px solid #fecaca;border-left:4px solid #dc2626;border-radius:10px;'
+    : 'margin:0 0 16px 0;padding:14px 16px;background-color:#f8fafc;border:1px solid #e2e8f0;border-left:4px solid #f59e0b;border-radius:10px;';
+  const boxTextColor = isDisabled ? '#991b1b' : '#1e293b';
+
   const primaryBlockHtml = `<div style="margin:0 0 16px 0;">
-          <span style="display:inline-block;padding:6px 12px;border-radius:999px;background-color:#ecfdf5;border:1px solid #10b981;color:#065f46;font-size:11px;font-weight:800;letter-spacing:0.8px;text-transform:uppercase;">${escapeHtml(cfg.badgeText)}</span>
+          <span style="${badgeStyle}">${escapeHtml(cfg.badgeText)}</span>
         </div>
-        <div style="margin:0 0 16px 0;padding:14px 16px;background-color:#f8fafc;border:1px solid #e2e8f0;border-left:4px solid #f59e0b;border-radius:10px;">
-          <p style="margin:0;font-size:13px;line-height:1.55;color:#1e293b;">${escapeHtml(cfg.detail)}</p>
+        <div style="${boxStyle}">
+          <p style="margin:0;font-size:13px;line-height:1.55;color:${boxTextColor};">${escapeHtml(cfg.detail)}</p>
         </div>
         <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:0 0 18px 0;background-color:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;overflow:hidden;">
           ${renderSummaryRowsHtml(rows)}
         </table>
-        ${renderFullWidthCtaButtonHtml({ href: securityUrl, label: 'Manage Security Settings' })}`;
+        ${renderFullWidthCtaButtonHtml({
+          href: securityUrl,
+          label: isDisabled ? 'Take Action — Secure My Account' : 'Manage Security Settings'
+        })}`;
 
   const htmlBody = renderEaseLandEmailHtml({
-    eyebrow: 'Account Security Update',
+    eyebrow: isDisabled ? 'Security Warning Alert' : 'Account Security Update',
     heading: cfg.heading,
     intro: `Hi ${greetingName}, ${cfg.intro}`,
     primaryBlockHtml,
-    securityNote: 'If you did not configure or authorize this security change, reset your password right away and notify EaseLand support.',
-    secondaryNoteHtml: `Need help with two-step verification? Contact <a href="mailto:${escapeHtml(safeReplyTo)}" style="color:#0b2545;font-weight:600;text-decoration:underline;">${escapeHtml(safeReplyTo)}</a>.`,
+    securityNote: isDisabled
+      ? 'If you did not disable or remove this security feature, someone may have accessed your account. Take immediate action by changing your password and contacting support@easeland.in.'
+      : 'If you did not configure or authorize this security change, reset your password right away and notify EaseLand support.',
+    secondaryNoteHtml: isDisabled
+      ? `Didn't authorize this change? Contact <a href="mailto:${escapeHtml(safeReplyTo)}" style="color:#991b1b;font-weight:700;text-decoration:underline;">${escapeHtml(safeReplyTo)}</a> immediately for emergency lock assistance.`
+      : `Need help with two-step verification? Contact <a href="mailto:${escapeHtml(safeReplyTo)}" style="color:#0b2545;font-weight:600;text-decoration:underline;">${escapeHtml(safeReplyTo)}</a>.`,
     replyTo: safeReplyTo
   });
 
@@ -2230,13 +2277,14 @@ export function buildSecuritySetupEmailPayload({
 }
 
 /**
- * Dispatches confirmation email when Email OTP 2FA, Authenticator App (TOTP), or 4-Digit MPIN is enabled.
+ * Dispatches confirmation or security warning email when Email OTP 2FA, Authenticator App (TOTP), or 4-Digit MPIN is enabled or disabled.
  */
 export async function sendStalwartSecuritySetupEmail({
   email,
   userName = '',
   setupMethod = 'EMAIL',
-  actionStatus = 'Enabled & Active',
+  eventType = 'ENABLED',
+  actionStatus = '',
   configuredAtLabel = '',
   env = process.env,
   fetchImpl = fetch
@@ -2261,6 +2309,7 @@ export async function sendStalwartSecuritySetupEmail({
         toEmail,
         userName,
         setupMethod,
+        eventType,
         actionStatus,
         configuredAtLabel,
         appUrl

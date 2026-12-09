@@ -1151,8 +1151,67 @@ test('Security setup confirmation emails distinguish Email OTP, Authenticator Ap
   const authContextSource = fs.readFileSync(path.join(rootDir, 'src/context/AuthContext.jsx'), 'utf8');
   const serverSource = fs.readFileSync(path.join(rootDir, 'server.js'), 'utf8');
   assert.match(authContextSource, /await fetch\('\/api\/auth\/security-setup-notification'/);
-  assert.match(authContextSource, /notifySetup:\s*isEnabling2FA/);
+  assert.match(authContextSource, /notifySetup:\s*isEnabling2FA \|\| isDisabling2FA/);
+  assert.match(authContextSource, /const securityEventType = isDisabling2FA \? 'DISABLED' : \(isEnabling2FA \? 'ENABLED' : ''\)/);
   assert.match(serverSource, /app\.post\('\/api\/auth\/security-setup-notification'/);
   assert.match(serverSource, /sendStalwartSecuritySetupEmail/);
   assert.match(serverSource, /setupMethod:\s*'MPIN'/);
+  assert.match(serverSource, /eventType:\s*'DISABLED'/);
+});
+
+test('Security disabled warning emails fire for Email OTP, Authenticator App, and 4-Digit MPIN with action guidance', async () => {
+  for (const [method, expectedSubject, expectedBadge] of [
+    ['EMAIL', /Security warning: Email OTP 2FA disabled/i, /SECURITY WARNING • EMAIL OTP 2FA DISABLED/],
+    ['AUTHENTICATOR_APP', /Security warning: Authenticator App 2FA disabled/i, /SECURITY WARNING • AUTHENTICATOR 2FA DISABLED/],
+    ['MPIN', /Security warning: 4-Digit MPIN disabled/i, /SECURITY WARNING • 4-DIGIT MPIN REMOVED/]
+  ]) {
+    const payload = buildSecuritySetupEmailPayload({
+      accountId: 'a1',
+      draftsMailboxId: 'd1',
+      identityId: 'i1',
+      fromEmail: 'admin@easeland.in',
+      fromName: 'EaseLand',
+      replyTo: 'support@easeland.in',
+      toEmail: 'arjun@example.com',
+      userName: 'Arjun',
+      setupMethod: method,
+      eventType: 'DISABLED'
+    });
+    const msg = payload.methodCalls[0][1].create.m1;
+    assert.match(msg.subject, expectedSubject);
+    assert.match(msg.bodyValues.bHtml.value, expectedBadge);
+    assert.match(msg.bodyValues.bHtml.value, /Take Action — Secure My Account/);
+    assert.match(msg.bodyValues.bHtml.value, /If you did not/i);
+    assert.match(msg.bodyValues.bHtml.value, /display:block;width:100%;box-sizing:border-box/);
+    assert.match(msg.bodyValues.bText.value, /Take immediate action/i);
+  }
+
+  clearJmapContextCache();
+  const sent = [];
+  const mockFetch = async (_url, init = {}) => {
+    if (init.method === 'GET') {
+      return { ok: true, status: 200, json: async () => ({ apiUrl: 'https://mail.easeland.in/jmap/', primaryAccounts: { 'urn:ietf:params:jmap:mail': 'acc1' } }) };
+    }
+    const parsed = JSON.parse(init.body || '{}');
+    if (parsed.methodCalls?.some(([m]) => m === 'Mailbox/get')) {
+      return { ok: true, status: 200, json: async () => ({ methodResponses: [['Mailbox/get', { list: [{ id: 'mb-d', role: 'drafts' }] }, 'mb'], ['Identity/get', { list: [{ id: 'id-1', email: 'admin@easeland.in' }] }, 'id']] }) };
+    }
+    sent.push(parsed.methodCalls[0][1].create.m1);
+    return { ok: true, status: 200, json: async () => ({ methodResponses: [['Email/set', { created: { m1: { id: 'e1' } } }, 'e'], ['EmailSubmission/set', { created: { s1: { id: 's1' } } }, 's']] }) };
+  };
+
+  const disableRes = await sendStalwartSecuritySetupEmail({
+    email: 'arjun@example.com',
+    userName: 'Arjun',
+    setupMethod: 'MPIN',
+    eventType: 'DISABLED',
+    actionStatus: 'Removed & Disabled',
+    env: { STALWART_PASS: 'test-pass' },
+    fetchImpl: mockFetch
+  });
+  assert.equal(disableRes.ok, true);
+  assert.equal(sent.length, 1);
+  assert.match(sent[0].subject, /Security warning: 4-Digit MPIN disabled/i);
+  assert.deepEqual(sent[0].to, [{ email: 'arjun@example.com' }]);
+  clearJmapContextCache();
 });

@@ -1176,6 +1176,7 @@ export function AuthProvider({ children }) {
     const effectiveUid = user.uid || user.id || profile?.uid || profile?.id;
     const targetEmail = user.email || profile?.email || '';
     const targetName = user.displayName || user.name || profile?.displayName || profile?.name || '';
+    const prev2FAConfig = resolveTwoFactorConfig(profile);
 
     const fsRes = await updateCommunicationPreferences(effectiveUid, preferences).catch((err) => ({
       success: false,
@@ -1185,7 +1186,17 @@ export function AuthProvider({ children }) {
     const isEnabling2FA = Boolean(
       preferences?.enable2FA === true && preferences?.twoFactorExplicitlyEnabled === true
     );
-    const twoFactorMethod = String(preferences?.twoFactorType || 'EMAIL').trim().toUpperCase();
+    const isDisabling2FA = Boolean(
+      !isEnabling2FA &&
+      preferences?.enable2FA === false &&
+      (prev2FAConfig.enabled || profile?.twoFactorType || profile?.security?.twoFactorType)
+    );
+    const twoFactorMethod = isEnabling2FA
+      ? String(preferences?.twoFactorType || 'EMAIL').trim().toUpperCase()
+      : (isDisabling2FA
+        ? String(prev2FAConfig.twoFactorType || profile?.twoFactorType || profile?.security?.twoFactorType || 'EMAIL').trim().toUpperCase()
+        : '');
+    const securityEventType = isDisabling2FA ? 'DISABLED' : (isEnabling2FA ? 'ENABLED' : '');
 
     let serverSyncOk = false;
     let serverError = null;
@@ -1198,10 +1209,11 @@ export function AuthProvider({ children }) {
             uid: effectiveUid,
             email: targetEmail,
             userName: targetName,
-            twoFactorType: isEnabling2FA ? twoFactorMethod : '',
-            setupMethod: isEnabling2FA ? twoFactorMethod : '',
+            twoFactorType: twoFactorMethod,
+            setupMethod: twoFactorMethod,
+            eventType: securityEventType,
             preferences,
-            notifySetup: isEnabling2FA
+            notifySetup: isEnabling2FA || isDisabling2FA
           })
         });
         const apiData = await apiRes.json().catch(() => null);

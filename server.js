@@ -4017,13 +4017,28 @@ app.post('/api/auth/mpin/remove', async (req, res) => {
     const targetEmail = email ? String(email).trim().toLowerCase() : null;
 
     const P = String.fromCharCode(36);
-    if (pgPool) {
+    let existingMpinUser = null;
+    if (pgPool && (targetUid || targetEmail)) {
+      try {
+        let lookupSql = 'SELECT uid, email, display_name, mpin_hash, raw_data FROM users WHERE ';
+        const lookupParams = [];
+        if (targetUid) {
+          lookupParams.push(targetUid);
+          lookupSql += 'LOWER(uid) = LOWER(' + P + '1) LIMIT 1;';
+        } else {
+          lookupParams.push(targetEmail);
+          lookupSql += 'LOWER(email) = LOWER(' + P + '1) LIMIT 1;';
+        }
+        const lookupRes = await pgPool.query(lookupSql, lookupParams);
+        existingMpinUser = lookupRes?.rows?.[0] || null;
+      } catch {}
+
       try {
         let sql = 'UPDATE users SET mpin_hash = NULL, mpin_salt = NULL, mpin_failed_attempts = 0, mpin_locked_until = NULL, mpin_updated_at = NOW() WHERE ';
         const params = [];
         if (targetUid) {
           params.push(targetUid);
-          sql += 'uid = ' + P + '1;';
+          sql += 'LOWER(uid) = LOWER(' + P + '1);';
         } else {
           params.push(targetEmail);
           sql += 'LOWER(email) = LOWER(' + P + '1);';
@@ -4046,6 +4061,22 @@ app.post('/api/auth/mpin/remove', async (req, res) => {
       }
     }
 
+    const cachedSnapshot = (targetUid ? localUsersMap.get(targetUid) : null) || (targetEmail ? localUsersMap.get(targetEmail) : null) || {};
+    const hadMpin = Boolean(
+      existingMpinUser ? (existingMpinUser.mpin_hash || cachedSnapshot?.hasMpin) : (cachedSnapshot?.hasMpin ?? true)
+    );
+    const resolvedNotifyEmail = normalizeEmailAddress(
+      targetEmail || existingMpinUser?.email || existingMpinUser?.raw_data?.email || cachedSnapshot?.email
+    );
+    const resolvedNotifyName = String(
+      existingMpinUser?.display_name ||
+      existingMpinUser?.raw_data?.displayName ||
+      existingMpinUser?.raw_data?.name ||
+      cachedSnapshot?.displayName ||
+      cachedSnapshot?.name ||
+      ''
+    ).trim();
+
     const key = targetUid || targetEmail;
     if (key && localUsersMap.has(key)) {
       const u = localUsersMap.get(key);
@@ -4054,7 +4085,34 @@ app.post('/api/auth/mpin/remove', async (req, res) => {
       u.mpinSalt = null;
     }
 
-    return res.json({ success: true, message: 'MPIN removed successfully.' });
+    let mailNotification = null;
+    if (hadMpin && resolvedNotifyEmail) {
+      try {
+        const removeMailRes = await sendStalwartSecuritySetupEmail({
+          email: resolvedNotifyEmail,
+          userName: resolvedNotifyName,
+          setupMethod: 'MPIN',
+          eventType: 'DISABLED',
+          actionStatus: 'Removed & Disabled'
+        });
+        mailNotification = {
+          triggered: true,
+          setupMethod: 'MPIN',
+          eventType: 'DISABLED',
+          ok: Boolean(removeMailRes?.ok),
+          error: removeMailRes?.ok ? null : (removeMailRes?.error || 'Dispatch failed')
+        };
+        if (!removeMailRes?.ok) {
+          console.error('[EaseLand Security Mail] MPIN removal warning failed:', resolvedNotifyEmail, removeMailRes?.error);
+        } else {
+          console.log('[EaseLand Security Mail] MPIN removal warning sent:', resolvedNotifyEmail);
+        }
+      } catch (mailErr) {
+        console.error('[EaseLand Security Mail] MPIN removal mail note:', mailErr?.message || mailErr);
+      }
+    }
+
+    return res.json({ success: true, message: 'MPIN removed successfully.', mailNotification });
   } catch (err) {
     console.error('Remove MPIN failed:', err);
     return res.status(500).json({ success: false, error: err.message });
@@ -4104,23 +4162,23 @@ app.get('/api/auth/mpin/status', async (req, res) => {
   }
 });
 
-// API Endpoint: Sync 2FA Security Preferences & Confirm Setup (Email OTP or Authenticator App) via Stalwart MailServer
+// API Endpoint: Sync 2FA Security Preferences & Send Enabled Confirmation / Disabled Warning via Stalwart MailServer
 app.post('/api/auth/security-setup-notification', async (req, res) => {
   try {
-    const { uid, email, userName, twoFactorType, setupMethod, preferences, notifySetup } = req.body || {};
+    const { uid, email, userName, twoFactorType, setupMethod, eventType, preferences, notifySetup } = req.body || {};
     const targetUid = String(uid || '').trim();
-    const shouldSendConfirmation = Boolean(
+    const isExplicitDisable = String(eventType || '').trim().toUpperCase() === 'DISABLED' || Boolean(notifySetup === true && preferences?.enable2FA === false);
+    const resolvedEventType = isExplicitDisable ? 'DISABLED' : 'ENABLED';
+    const shouldSendMail = Boolean(
       notifySetup === true ||
+      isExplicitDisable ||
       (preferences?.enable2FA === true && preferences?.twoFactorExplicitlyEnabled === true) ||
       (!preferences && (setupMethod || twoFactorType))
     );
-    const methodRaw = String(setupMethod || twoFactorType || preferences?.twoFactorType || '').trim().toUpperCase();
-    const resolvedMethod = (methodRaw === 'AUTHENTICATOR_APP' || methodRaw === 'AUTHENTICATOR' || methodRaw === 'TOTP')
-      ? 'AUTHENTICATOR_APP'
-      : (methodRaw === 'MPIN' ? 'MPIN' : 'EMAIL');
 
     let targetEmail = normalizeEmailAddress(email);
     let targetName = String(userName || '').trim();
+    let previousPgMethod = '';
 
     const P = String.fromCharCode(36);
     if (pgPool && (targetUid || targetEmail)) {
@@ -4133,6 +4191,7 @@ app.post('/api/auth/security-setup-notification', async (req, res) => {
           const r = uRes.rows[0];
           if (!targetEmail) targetEmail = normalizeEmailAddress(r.email || r.raw_data?.email);
           if (!targetName) targetName = String(r.display_name || r.raw_data?.displayName || r.raw_data?.name || '').trim();
+          previousPgMethod = String(r.raw_data?.twoFactorType || r.raw_data?.security?.twoFactorType || '').trim().toUpperCase();
         }
         if (preferences && typeof preferences === 'object') {
           const patchPayload = {
@@ -4154,7 +4213,15 @@ app.post('/api/auth/security-setup-notification', async (req, res) => {
       const cached = localUsersMap.get(targetUid);
       targetEmail = normalizeEmailAddress(cached?.email);
       if (!targetName) targetName = String(cached?.displayName || cached?.name || '').trim();
+      if (!previousPgMethod) {
+        previousPgMethod = String(cached?.twoFactorType || cached?.security?.twoFactorType || '').trim().toUpperCase();
+      }
     }
+
+    const methodRaw = String(setupMethod || twoFactorType || preferences?.twoFactorType || previousPgMethod || '').trim().toUpperCase();
+    const resolvedMethod = (methodRaw === 'AUTHENTICATOR_APP' || methodRaw === 'AUTHENTICATOR' || methodRaw === 'TOTP')
+      ? 'AUTHENTICATOR_APP'
+      : (methodRaw === 'MPIN' ? 'MPIN' : 'EMAIL');
 
     if (preferences && typeof preferences === 'object') {
       const cacheKeys = [targetUid, targetEmail].filter(Boolean);
@@ -4171,7 +4238,7 @@ app.post('/api/auth/security-setup-notification', async (req, res) => {
       }
     }
 
-    if (!shouldSendConfirmation) {
+    if (!shouldSendMail) {
       return res.json({
         success: true,
         mailSent: false,
@@ -4187,23 +4254,27 @@ app.post('/api/auth/security-setup-notification', async (req, res) => {
       email: targetEmail,
       userName: targetName,
       setupMethod: resolvedMethod,
-      actionStatus: 'Enabled & Active'
+      eventType: resolvedEventType,
+      actionStatus: resolvedEventType === 'DISABLED' ? 'Disabled / Removed' : 'Enabled & Active'
     });
 
     if (!mailRes?.ok) {
-      console.error('[EaseLand Security Mail] Setup confirmation dispatch failed:', resolvedMethod, targetEmail, mailRes?.error);
+      console.error('[EaseLand Security Mail] Dispatch failed:', resolvedEventType, resolvedMethod, targetEmail, mailRes?.error);
       return res.status(mailRes?.status || 502).json({
         success: false,
-        error: mailRes?.error || 'Failed to send security setup confirmation email.'
+        error: mailRes?.error || 'Failed to send security notification email.'
       });
     }
 
-    console.log('[EaseLand Security Mail] Security setup confirmation sent:', resolvedMethod, targetEmail);
+    console.log('[EaseLand Security Mail] Security notification sent:', resolvedEventType, resolvedMethod, targetEmail);
     return res.json({
       success: true,
       mailSent: true,
       setupMethod: resolvedMethod,
-      message: 'Security setup confirmation email sent.'
+      eventType: resolvedEventType,
+      message: resolvedEventType === 'DISABLED'
+        ? 'Security disabled warning email sent.'
+        : 'Security setup confirmation email sent.'
     });
   } catch (err) {
     console.error('[EaseLand Security Mail] Security setup notify error:', err?.message || err);
