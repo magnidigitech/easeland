@@ -5,7 +5,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   claimAndSendAdminNewUserNotification,
+  claimAndSendUserWelcomeEmail,
+  computeUserProfileDiff,
   detectAdminUserActionMailEvent,
+  detectUserProfileUpdatedEvent,
   evaluateAdminNewUserNotification,
   formatUserAccountSummary,
   processAdminNewUserNotification,
@@ -13,10 +16,14 @@ import {
 } from '../utils/adminNewUserNotification.js';
 import {
   buildAdminNewUserEmailPayload,
+  buildAdminUserProfileUpdatedEmailPayload,
   buildUserGovernanceActionEmailPayload,
+  buildUserWelcomeEmailPayload,
   clearJmapContextCache,
   sendStalwartAdminNewUserNotification,
-  sendStalwartUserGovernanceEmail
+  sendStalwartAdminUserProfileUpdatedNotification,
+  sendStalwartUserGovernanceEmail,
+  sendStalwartWelcomeUserEmail
 } from './stalwartMail.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -43,6 +50,17 @@ function createMockPgPool(initialRow = null) {
         delete nextRaw.adminNewUserNotificationPending;
         nextRaw.adminNewUserNotifiedAt = params[1];
         storedRow = { ...storedRow, raw_data: nextRaw };
+        return { rows: [storedRow] };
+      }
+
+      if (sql.includes("jsonb_build_object('welcomeMailSentAt'") && sql.includes("COALESCE(raw_data->>'welcomeMailSentAt', '') = ''")) {
+        if (storedRow.raw_data?.welcomeMailSentAt) {
+          return { rows: [] };
+        }
+        storedRow = {
+          ...storedRow,
+          raw_data: { ...storedRow.raw_data, welcomeMailSentAt: params[1] }
+        };
         return { rows: [storedRow] };
       }
 
@@ -453,7 +471,7 @@ test('server.js, AuthContext.jsx, userService.js & authService.js wire Google OA
   assert.match(authContextSource, /providers\.some\(p => p\?\.providerId === 'google\.com'\)/);
   assert.match(authServiceSource, /getAdditionalUserInfo/);
   assert.match(authServiceSource, /getRedirectResult/);
-  assert.match(authServiceSource, /isNewRegistration: isNewUser/);
+  assert.match(authServiceSource, /isNewRegistration:\s*true/);
   assert.match(authServiceSource, /export async function registerUser\(email, password, displayName = '', phone = ''\)/);
   assert.match(userServiceSource, /await syncUserToPostgres\(/);
 });
@@ -528,4 +546,313 @@ test('detectAdminUserActionMailEvent & sendStalwartUserGovernanceEmail cover SUS
   assert.equal(mailRes.ok, true);
   assert.match(dispatched[0].subject, /temporarily suspended/i);
   clearJmapContextCache();
+});
+
+test('Google OAuth signup defers Admin + Welcome mails until mobile and location are submitted, then sends both once', async () => {
+  const uid = 'google-user-42';
+  const stubGoogleUser = {
+    uid,
+    displayName: 'Sai Kiran',
+    email: 'sai.kiran@gmail.com',
+    phone: '',
+    city: '',
+    authProvider: 'Google OAuth',
+    profileCompleted: false
+  };
+
+  assert.equal(shouldDeferNewUserAdminAlert(stubGoogleUser), true);
+
+  const pgPool = createMockPgPool({
+    uid,
+    email: 'sai.kiran@gmail.com',
+    display_name: 'Sai Kiran',
+    phone: '',
+    city: '',
+    location: '',
+    role: 'USER',
+    account_status: 'ACTIVE',
+    email_verified: true,
+    created_at: new Date('2026-12-09T09:00:00.000Z'),
+    raw_data: {
+      authProvider: 'Google OAuth',
+      profileCompleted: false,
+      registrationPending: true
+    }
+  });
+
+  const adminAlerts = [];
+  const welcomeMails = [];
+
+  // Step 1: Initial Google OAuth stub (missing mobile + location) defers Admin alert & Welcome email
+  const stubRes = await processAdminNewUserNotification({
+    pgPool,
+    uid,
+    isNewUser: true,
+    existingRawData: pgPool.getRow().raw_data,
+    mergedUser: {
+      ...stubGoogleUser,
+      isNewRegistration: true,
+      registrationPending: true
+    },
+    deferFallbackMs: 0,
+    sendNotificationFn: async ({ user }) => {
+      adminAlerts.push(user);
+      return { ok: true };
+    }
+  });
+  assert.equal(stubRes.deferred, true);
+  assert.equal(stubRes.triggered, false);
+
+  const stubWelcomeRes = await claimAndSendUserWelcomeEmail({
+    pgPool,
+    uid,
+    mergedUser: stubGoogleUser,
+    sendWelcomeFn: async ({ user }) => {
+      welcomeMails.push(user);
+      return { ok: true };
+    }
+  });
+  assert.equal(stubWelcomeRes.deferred, true);
+  assert.equal(adminAlerts.length, 0);
+  assert.equal(welcomeMails.length, 0);
+
+  // Step 2: MandatoryProfileModal completes mobile number + location
+  const completedUser = {
+    ...stubGoogleUser,
+    phone: '9848012345',
+    city: 'Vijayawada, Andhra Pradesh',
+    location: 'Vijayawada, Andhra Pradesh',
+    userType: 'BUYER',
+    profileCompleted: true
+  };
+  pgPool.getRow().phone = '9848012345';
+  pgPool.getRow().city = 'Vijayawada, Andhra Pradesh';
+  pgPool.getRow().location = 'Vijayawada, Andhra Pradesh';
+  pgPool.getRow().raw_data = {
+    ...pgPool.getRow().raw_data,
+    profileCompleted: true,
+    userType: 'BUYER'
+  };
+
+  assert.equal(shouldDeferNewUserAdminAlert(completedUser), false);
+
+  const completeAdminRes = await processAdminNewUserNotification({
+    pgPool,
+    uid,
+    isNewUser: false,
+    existingRawData: pgPool.getRow().raw_data,
+    mergedUser: completedUser,
+    deferFallbackMs: 0,
+    sendNotificationFn: async ({ user }) => {
+      adminAlerts.push(user);
+      return { ok: true };
+    }
+  });
+  assert.equal(completeAdminRes.triggered, true);
+  assert.equal(adminAlerts.length, 1);
+  assert.equal(adminAlerts[0].phone, '9848012345');
+  assert.equal(adminAlerts[0].city, 'Vijayawada, Andhra Pradesh');
+
+  const completeWelcomeRes = await claimAndSendUserWelcomeEmail({
+    pgPool,
+    uid,
+    mergedUser: completedUser,
+    sendWelcomeFn: async ({ user }) => {
+      welcomeMails.push(user);
+      return { ok: true };
+    }
+  });
+  assert.equal(completeWelcomeRes.triggered, true);
+  assert.equal(welcomeMails.length, 1);
+  assert.equal(welcomeMails[0].email, 'sai.kiran@gmail.com');
+
+  // Step 3: Duplicate welcome call must not send twice
+  const secondWelcomeRes = await claimAndSendUserWelcomeEmail({
+    pgPool,
+    uid,
+    mergedUser: completedUser,
+    sendWelcomeFn: async ({ user }) => {
+      welcomeMails.push(user);
+      return { ok: true };
+    }
+  });
+  assert.equal(secondWelcomeRes.triggered, false);
+  assert.equal(secondWelcomeRes.reason, 'already_welcomed');
+  assert.equal(welcomeMails.length, 1);
+});
+
+test('buildUserWelcomeEmailPayload & sendStalwartWelcomeUserEmail render professional onboarding mail', async () => {
+  const payload = buildUserWelcomeEmailPayload({
+    accountId: 'a1',
+    draftsMailboxId: 'd1',
+    identityId: 'i1',
+    fromEmail: 'admin@easeland.in',
+    fromName: 'EaseLand',
+    replyTo: 'support@easeland.in',
+    toEmail: 'sai.kiran@gmail.com',
+    user: {
+      uid: 'u-welcome-1',
+      displayName: 'Sai Kiran',
+      email: 'sai.kiran@gmail.com',
+      phone: '9848012345',
+      city: 'Vijayawada, Andhra Pradesh',
+      authProvider: 'Google OAuth',
+      userType: 'BUYER'
+    },
+    appUrl: 'https://easeland.in'
+  });
+
+  const emailObj = payload.methodCalls[0][1].create.m1;
+  assert.match(emailObj.subject, /Welcome to EaseLand/i);
+  assert.deepEqual(emailObj.to, [{ email: 'sai.kiran@gmail.com' }]);
+  assert.match(emailObj.bodyValues.bHtml.value, /Welcome aboard, Sai Kiran/);
+  assert.match(emailObj.bodyValues.bHtml.value, /9848012345/);
+  assert.match(emailObj.bodyValues.bHtml.value, /Vijayawada, Andhra Pradesh/);
+  assert.match(emailObj.bodyValues.bHtml.value, /Open My EaseLand Dashboard/);
+  assert.match(emailObj.bodyValues.bText.value, /Google OAuth/);
+
+  clearJmapContextCache();
+  const sent = [];
+  const mockFetch = async (_url, init = {}) => {
+    if (init.method === 'GET') {
+      return { ok: true, status: 200, json: async () => ({ apiUrl: 'https://mail.easeland.in/jmap/', primaryAccounts: { 'urn:ietf:params:jmap:mail': 'acc1' } }) };
+    }
+    const parsed = JSON.parse(init.body || '{}');
+    if (parsed.methodCalls?.some(([m]) => m === 'Mailbox/get')) {
+      return { ok: true, status: 200, json: async () => ({ methodResponses: [['Mailbox/get', { list: [{ id: 'mb-d', role: 'drafts' }] }, 'mb'], ['Identity/get', { list: [{ id: 'id-1', email: 'admin@easeland.in' }] }, 'id']] }) };
+    }
+    sent.push(parsed.methodCalls[0][1].create.m1);
+    return { ok: true, status: 200, json: async () => ({ methodResponses: [['Email/set', { created: { m1: { id: 'e1' } } }, 'e'], ['EmailSubmission/set', { created: { s1: { id: 's1' } } }, 's']] }) };
+  };
+
+  const res = await sendStalwartWelcomeUserEmail({
+    user: {
+      uid: 'u-welcome-1',
+      displayName: 'Sai Kiran',
+      email: 'sai.kiran@gmail.com',
+      phone: '9848012345',
+      city: 'Vijayawada, Andhra Pradesh',
+      authProvider: 'Google OAuth'
+    },
+    env: { STALWART_PASS: 'test-pass' },
+    fetchImpl: mockFetch
+  });
+  assert.equal(res.ok, true);
+  assert.equal(sent.length, 1);
+  assert.match(sent[0].subject, /Welcome to EaseLand/i);
+  clearJmapContextCache();
+});
+
+test('detectUserProfileUpdatedEvent & sendStalwartAdminUserProfileUpdatedNotification fire on every user profile save', async () => {
+  const prev = {
+    uid: 'u-edit-1',
+    displayName: 'Sai Kiran',
+    email: 'sai.kiran@gmail.com',
+    phone: '9848012345',
+    city: 'Vijayawada, AP'
+  };
+  const next = {
+    uid: 'u-edit-1',
+    displayName: 'Sai Kiran Reddy',
+    email: 'sai.kiran@gmail.com',
+    phone: '9848099999',
+    city: 'Guntur, AP',
+    authProvider: 'Google OAuth',
+    role: 'USER'
+  };
+
+  const diff = computeUserProfileDiff(prev, next);
+  assert.equal(diff.length, 3);
+  assert.deepEqual(diff.map((d) => d.label), ['Full Name', 'Mobile Number', 'City / Location']);
+
+  const evt = detectUserProfileUpdatedEvent({
+    previousUser: prev,
+    nextUser: next,
+    incomingPayload: { isProfileUpdate: true },
+    isNewUser: false,
+    newUserAdminMailTriggered: false
+  });
+  assert.equal(evt?.eventType, 'USER_PROFILE_UPDATED');
+  assert.equal(evt?.changedFields?.length, 3);
+
+  // Admin actions or brand-new registration requests must not emit duplicate profile-update emails
+  assert.equal(
+    detectUserProfileUpdatedEvent({
+      previousUser: prev,
+      nextUser: next,
+      incomingPayload: { isProfileUpdate: true, isAdminAction: true }
+    }),
+    null
+  );
+  assert.equal(
+    detectUserProfileUpdatedEvent({
+      previousUser: prev,
+      nextUser: next,
+      incomingPayload: { isProfileUpdate: true },
+      newUserAdminMailTriggered: true
+    }),
+    null
+  );
+
+  const payload = buildAdminUserProfileUpdatedEmailPayload({
+    accountId: 'a1',
+    draftsMailboxId: 'd1',
+    identityId: 'i1',
+    fromEmail: 'admin@easeland.in',
+    fromName: 'EaseLand',
+    replyTo: 'support@easeland.in',
+    toEmails: ['admin@easeland.in'],
+    user: evt.user,
+    changedFields: evt.changedFields,
+    appUrl: 'https://easeland.in'
+  });
+
+  const emailObj = payload.methodCalls[0][1].create.m1;
+  assert.match(emailObj.subject, /EaseLand profile updated: Sai Kiran Reddy/);
+  assert.match(emailObj.bodyValues.bHtml.value, /Sai Kiran -&gt; Sai Kiran Reddy/);
+  assert.match(emailObj.bodyValues.bHtml.value, /9848012345 -&gt; 9848099999/);
+  assert.match(emailObj.bodyValues.bHtml.value, /Guntur, AP/);
+  assert.match(emailObj.bodyValues.bText.value, /Complete Current Member Profile/);
+
+  clearJmapContextCache();
+  const sent = [];
+  const mockFetch = async (_url, init = {}) => {
+    if (init.method === 'GET') {
+      return { ok: true, status: 200, json: async () => ({ apiUrl: 'https://mail.easeland.in/jmap/', primaryAccounts: { 'urn:ietf:params:jmap:mail': 'acc1' } }) };
+    }
+    const parsed = JSON.parse(init.body || '{}');
+    if (parsed.methodCalls?.some(([m]) => m === 'Mailbox/get')) {
+      return { ok: true, status: 200, json: async () => ({ methodResponses: [['Mailbox/get', { list: [{ id: 'mb-d', role: 'drafts' }] }, 'mb'], ['Identity/get', { list: [{ id: 'id-1', email: 'admin@easeland.in' }] }, 'id']] }) };
+    }
+    sent.push(parsed.methodCalls[0][1].create.m1);
+    return { ok: true, status: 200, json: async () => ({ methodResponses: [['Email/set', { created: { m1: { id: 'e1' } } }, 'e'], ['EmailSubmission/set', { created: { s1: { id: 's1' } } }, 's']] }) };
+  };
+
+  const mailRes = await sendStalwartAdminUserProfileUpdatedNotification({
+    user: evt.user,
+    changedFields: evt.changedFields,
+    env: { STALWART_PASS: 'test-pass', ADMIN_EMAILS: 'admin@easeland.in' },
+    fetchImpl: mockFetch
+  });
+  assert.equal(mailRes.ok, true);
+  assert.equal(sent.length, 1);
+  assert.deepEqual(sent[0].to, [{ email: 'admin@easeland.in' }]);
+  clearJmapContextCache();
+});
+
+test('MandatoryProfileModal, AuthContext, authService, userService & server.js wire Google onboarding & profile update alerts', () => {
+  const rootDir = path.resolve(__dirname, '../..');
+  const modalSource = fs.readFileSync(path.join(rootDir, 'src/components/MandatoryProfileModal.jsx'), 'utf8');
+  const authContextSource = fs.readFileSync(path.join(rootDir, 'src/context/AuthContext.jsx'), 'utf8');
+  const serverSource = fs.readFileSync(path.join(rootDir, 'server.js'), 'utf8');
+
+  assert.match(modalSource, /checkAccountExists/);
+  assert.match(modalSource, /Location \(City & State\)/);
+  assert.match(modalSource, /Enter your 10-digit mobile number/);
+  assert.match(authContextSource, /isProfileUpdate:\s*true/);
+  assert.match(authContextSource, /registrationPending:\s*Boolean/);
+  assert.match(authContextSource, /isGoogleAuth/);
+  assert.match(serverSource, /claimAndSendUserWelcomeEmail/);
+  assert.match(serverSource, /detectUserProfileUpdatedEvent/);
+  assert.match(serverSource, /sendStalwartAdminUserProfileUpdatedNotification/);
 });

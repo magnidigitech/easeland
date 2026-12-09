@@ -1,21 +1,87 @@
-import React, { useState } from 'react';
-import { ShieldCheck, User, Mail, MapPin, Phone, ArrowRight, CheckCircle2, AlertCircle, Loader2, Sparkles, LogOut } from 'lucide-react';
+import React, { useState, useEffect, useRef } from 'react';
+import { ShieldCheck, User, Mail, MapPin, Phone, ArrowRight, CheckCircle2, AlertCircle, Loader2, LogOut } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { trackRegistrationComplete } from '../utils/metaPixel.js';
 
 export default function MandatoryProfileModal({ isOpen, onComplete }) {
-  const { user, profile, completeUserProfile, logoutUser } = useAuth();
+  const { user, profile, completeUserProfile, checkAccountExists, logoutUser } = useAuth();
 
-  const [name, setName] = useState(profile?.name || user?.name || '');
+  const [name, setName] = useState(profile?.name || profile?.displayName || user?.displayName || user?.name || '');
   const [email, setEmail] = useState(profile?.email || user?.email || '');
-  const [city, setCity] = useState(profile?.city || user?.city || '');
+  const [phone, setPhone] = useState(
+    String(profile?.phone || profile?.phoneNumber || user?.phone || user?.phoneNumber || '').replace(/\D/g, '').slice(-10)
+  );
+  const [city, setCity] = useState(profile?.city || profile?.location || user?.city || user?.location || '');
   const [userType, setUserType] = useState(profile?.userType || 'BUYER');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
+  const lastInitKeyRef = useRef('');
+
+  useEffect(() => {
+    if (!isOpen) {
+      lastInitKeyRef.current = '';
+      setError(null);
+      return;
+    }
+
+    const nextUid = user?.uid || user?.id || '';
+    const initKey = `${nextUid}:${isOpen ? 'open' : 'closed'}`;
+    const resolvedName = profile?.name || profile?.displayName || user?.displayName || user?.name || '';
+    const resolvedEmail = profile?.email || user?.email || '';
+    const resolvedPhone = String(profile?.phone || profile?.phoneNumber || user?.phone || user?.phoneNumber || '')
+      .replace(/\D/g, '')
+      .slice(-10);
+    const resolvedCity = profile?.city || profile?.location || user?.city || user?.location || '';
+    const resolvedUserType = profile?.userType || 'BUYER';
+
+    if (lastInitKeyRef.current !== initKey) {
+      lastInitKeyRef.current = initKey;
+      setName(resolvedName);
+      setEmail(resolvedEmail);
+      setPhone(resolvedPhone);
+      setCity(resolvedCity);
+      setUserType(resolvedUserType);
+      setError(null);
+      return;
+    }
+
+    if (!name && resolvedName) setName(resolvedName);
+    if (!email && resolvedEmail) setEmail(resolvedEmail);
+    if (!phone && resolvedPhone) setPhone(resolvedPhone);
+    if (!city && resolvedCity) setCity(resolvedCity);
+  }, [
+    isOpen,
+    user?.uid,
+    user?.id,
+    user?.displayName,
+    user?.name,
+    user?.email,
+    user?.phone,
+    user?.phoneNumber,
+    user?.city,
+    user?.location,
+    profile?.name,
+    profile?.displayName,
+    profile?.email,
+    profile?.phone,
+    profile?.phoneNumber,
+    profile?.city,
+    profile?.location,
+    profile?.userType
+  ]);
 
   if (!isOpen) return null;
 
-  const verifiedPhone = user?.phone || user?.phoneNumber || profile?.phone || profile?.phoneNumber || 'Mobile Number';
+  const existingVerifiedDigits = String(
+    profile?.phone || profile?.phoneNumber || user?.phone || user?.phoneNumber || ''
+  ).replace(/\D/g, '').slice(-10);
+  const authProviderStr = String(profile?.authProvider || user?.authProvider || '').toLowerCase();
+  const isGoogleUser = authProviderStr.includes('google') || Boolean(user?.emailVerified && !profile?.phoneVerified);
+  const isOtpVerifiedPhone = Boolean(
+    profile?.phoneVerified || (!isGoogleUser && existingVerifiedDigits.length === 10)
+  );
+  const verifiedPhone = existingVerifiedDigits ? `+91 ${existingVerifiedDigits}` : 'Mobile Number';
+  const isGoogleEmailVerified = Boolean(user?.emailVerified || authProviderStr.includes('google'));
 
   const roleOptions = [
     { id: 'BUYER', title: 'Buyer / Tenant', desc: 'Looking for verified plots, lands, or homes' },
@@ -30,6 +96,7 @@ export default function MandatoryProfileModal({ isOpen, onComplete }) {
 
     const cleanName = name.trim();
     const cleanEmail = email.trim().toLowerCase();
+    const cleanPhone = String(isOtpVerifiedPhone ? existingVerifiedDigits : phone).replace(/\D/g, '').slice(-10);
     const cleanCity = city.trim();
 
     if (!cleanName || cleanName.length < 2) {
@@ -43,16 +110,35 @@ export default function MandatoryProfileModal({ isOpen, onComplete }) {
       return;
     }
 
+    if (!cleanPhone || cleanPhone.length !== 10) {
+      setError('Please enter a valid 10-digit mobile number.');
+      return;
+    }
+
     if (!cleanCity || cleanCity.length < 2) {
-      setError('Please enter your city and state.');
+      setError('Please enter your city and state / location details.');
       return;
     }
 
     setLoading(true);
     try {
+      if (!isOtpVerifiedPhone && typeof checkAccountExists === 'function') {
+        const dupCheck = await checkAccountExists({
+          email: '',
+          phone: cleanPhone,
+          excludeUid: user?.uid || user?.id || ''
+        });
+        if (dupCheck?.phoneExists || dupCheck?.exists) {
+          setError(dupCheck.error || 'This mobile number is already registered with another account.');
+          setLoading(false);
+          return;
+        }
+      }
+
       const res = await completeUserProfile({
         name: cleanName,
         email: cleanEmail,
+        phone: cleanPhone,
         city: cleanCity,
         userType
       });
@@ -92,23 +178,39 @@ export default function MandatoryProfileModal({ isOpen, onComplete }) {
               Complete Your Account Details
             </h2>
             <p className="text-xs text-slate-500 font-medium">
-              Please enter your details to unlock and access your account.
+              {isOtpVerifiedPhone
+                ? 'Please enter your details to unlock and access your account.'
+                : 'Add your mobile number and location details to complete registration.'}
             </p>
           </div>
         </div>
 
-        {/* VERIFIED PHONE BADGE */}
-        <div className="mt-4 p-3 bg-emerald-50 border border-emerald-200 rounded-xl flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <Phone className="w-4 h-4 text-emerald-600" />
-            <span className="text-xs font-bold text-emerald-950">
-              Verified Mobile: <strong className="font-extrabold text-emerald-900">{verifiedPhone}</strong>
+        {/* VERIFIED IDENTITY BADGE */}
+        {isOtpVerifiedPhone ? (
+          <div className="mt-4 p-3 bg-emerald-50 border border-emerald-200 rounded-xl flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <Phone className="w-4 h-4 text-emerald-600" />
+              <span className="text-xs font-bold text-emerald-950">
+                Verified Mobile: <strong className="font-extrabold text-emerald-900">{verifiedPhone}</strong>
+              </span>
+            </div>
+            <span className="text-[10px] font-black text-emerald-700 bg-emerald-100/80 px-2 py-0.5 rounded-md flex items-center gap-1">
+              <CheckCircle2 className="w-3 h-3 text-emerald-600" /> OTP Verified
             </span>
           </div>
-          <span className="text-[10px] font-black text-emerald-700 bg-emerald-100/80 px-2 py-0.5 rounded-md flex items-center gap-1">
-            <CheckCircle2 className="w-3 h-3 text-emerald-600" /> OTP Verified
-          </span>
-        </div>
+        ) : isGoogleEmailVerified && email ? (
+          <div className="mt-4 p-3 bg-emerald-50 border border-emerald-200 rounded-xl flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <Mail className="w-4 h-4 text-emerald-600 shrink-0" />
+              <span className="text-xs font-bold text-emerald-950 truncate">
+                Google Account: <strong className="font-extrabold text-emerald-900">{email}</strong>
+              </span>
+            </div>
+            <span className="text-[10px] font-black text-emerald-700 bg-emerald-100/80 px-2 py-0.5 rounded-md flex items-center gap-1 shrink-0">
+              <CheckCircle2 className="w-3 h-3 text-emerald-600" /> Google Verified
+            </span>
+          </div>
+        ) : null}
 
         {/* ERROR NOTIFICATION */}
         {error && (
@@ -139,6 +241,31 @@ export default function MandatoryProfileModal({ isOpen, onComplete }) {
             </div>
           </div>
 
+          {/* MOBILE NUMBER (REQUIRED FOR GOOGLE / NON-OTP ACCOUNTS) */}
+          {!isOtpVerifiedPhone && (
+            <div>
+              <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1">
+                Mobile Number <span className="text-rose-500">*</span>
+              </label>
+              <div className="flex items-center bg-gray-50 border border-gray-200 rounded-xl overflow-hidden focus-within:ring-2 focus-within:ring-brand-yellow focus-within:bg-white">
+                <div className="flex items-center gap-1.5 pl-3.5 pr-2.5 py-2.5 border-r border-gray-200 text-xs font-extrabold text-slate-700 bg-gray-100/70 select-none">
+                  <Phone className="w-3.5 h-3.5 text-amber-600" />
+                  <span>+91</span>
+                </div>
+                <input
+                  type="tel"
+                  inputMode="numeric"
+                  maxLength={10}
+                  required
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value.replace(/\D/g, '').slice(0, 10))}
+                  placeholder="Enter your 10-digit mobile number"
+                  className="w-full px-3 py-2.5 bg-transparent text-xs font-semibold text-slate-900 focus:outline-none"
+                />
+              </div>
+            </div>
+          )}
+
           {/* EMAIL ADDRESS */}
           <div>
             <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1">
@@ -149,18 +276,23 @@ export default function MandatoryProfileModal({ isOpen, onComplete }) {
               <input
                 type="email"
                 required
+                readOnly={isGoogleEmailVerified && Boolean(user?.email)}
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="Enter your email address"
-                className="w-full pl-10 pr-4 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-brand-yellow focus:bg-white"
+                className={`w-full pl-10 pr-4 py-2.5 border border-gray-200 rounded-xl text-xs font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-brand-yellow ${
+                  isGoogleEmailVerified && user?.email
+                    ? 'bg-gray-100 text-slate-600 cursor-not-allowed'
+                    : 'bg-gray-50 focus:bg-white'
+                }`}
               />
             </div>
           </div>
 
-          {/* CITY & STATE */}
+          {/* CITY & STATE / LOCATION */}
           <div>
             <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1">
-              City & State <span className="text-rose-500">*</span>
+              Location (City & State) <span className="text-rose-500">*</span>
             </label>
             <div className="relative">
               <MapPin className="w-4 h-4 text-gray-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
@@ -169,7 +301,7 @@ export default function MandatoryProfileModal({ isOpen, onComplete }) {
                 required
                 value={city}
                 onChange={(e) => setCity(e.target.value)}
-                placeholder="Enter your city and state"
+                placeholder="e.g., Vijayawada, Andhra Pradesh"
                 className="w-full pl-10 pr-4 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-brand-yellow focus:bg-white"
               />
             </div>
@@ -235,7 +367,7 @@ export default function MandatoryProfileModal({ isOpen, onComplete }) {
               className="text-[11px] font-bold text-gray-500 hover:text-rose-600 transition-colors inline-flex items-center gap-1.5 cursor-pointer"
             >
               <LogOut className="w-3.5 h-3.5" />
-              <span>Use a different mobile number or Log Out</span>
+              <span>{isOtpVerifiedPhone ? 'Use a different mobile number or Log Out' : 'Use a different account or Log Out'}</span>
             </button>
           </div>
         </form>

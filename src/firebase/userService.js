@@ -385,7 +385,8 @@ export async function createUserProfile(uid, data) {
       uid,
       status: 'ACTIVE',
       accountStatus: 'ACTIVE',
-      ...(mergedData.isNewRegistration === true ? { isNewRegistration: true } : {})
+      ...(mergedData.isNewRegistration === true ? { isNewRegistration: true } : {}),
+      ...(mergedData.registrationPending === true ? { registrationPending: true } : {})
     });
 
     if (typeof window !== 'undefined') {

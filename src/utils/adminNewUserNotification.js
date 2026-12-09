@@ -90,10 +90,10 @@ export function formatUserAccountSummary(user = {}) {
 }
 
 /**
- * Mobile OTP login creates an initial `phone_<number>` stub with `profileCompleted: false`
- * and empty name/email right before the user fills MandatoryProfileModal (Name, Email, City).
- * Deferring briefly on that initial incomplete stub allows the Admin email to carry full details,
- * while still supporting a fallback timer dispatch if the user abandons profile completion.
+ * Mobile OTP and Google OAuth registrations create an initial account stub with
+ * `profileCompleted: false` right before the user fills MandatoryProfileModal
+ * (Mobile Number, Email, Location). Deferring briefly on those incomplete stubs
+ * allows Admin alert & Onboarding Welcome mail to carry complete user details.
  */
 export function shouldDeferNewUserAdminAlert(user = {}) {
   if (!user || typeof user !== 'object') return false;
@@ -105,7 +105,12 @@ export function shouldDeferNewUserAdminAlert(user = {}) {
     !summary.email &&
     !summary.hasCustomName;
 
-  return isIncompleteMobileStub;
+  const isIncompleteGoogleStub =
+    user.profileCompleted === false &&
+    summary.authProvider.toLowerCase().includes('google') &&
+    (!summary.phone || !summary.city);
+
+  return isIncompleteMobileStub || isIncompleteGoogleStub;
 }
 
 /**
@@ -358,6 +363,134 @@ export function detectAdminUserActionMailEvent({
   }
 
   return null;
+}
+
+/**
+ * Atomically claims `welcomeMailSentAt` and sends the user's onboarding welcome email
+ * once onboarding details are available (at-most-once per user account).
+ */
+export async function claimAndSendUserWelcomeEmail({
+  pgPool,
+  uid,
+  mergedUser = {},
+  sendWelcomeFn,
+  nowIso = new Date().toISOString()
+}) {
+  if (!pgPool || !uid || typeof sendWelcomeFn !== 'function') {
+    return { triggered: false, ok: false, reason: 'missing_dependencies' };
+  }
+
+  if (shouldDeferNewUserAdminAlert(mergedUser)) {
+    return { triggered: false, deferred: true, ok: true };
+  }
+
+  const candidateEmail = String(mergedUser.email || '').trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(candidateEmail)) {
+    return { triggered: false, ok: false, reason: 'no_valid_email' };
+  }
+
+  const p1 = String.fromCharCode(36) + '1';
+  const p2 = String.fromCharCode(36) + '2';
+
+  let claimedRow = null;
+  try {
+    const claimRes = await pgPool.query(
+      "UPDATE users " +
+      "SET raw_data = COALESCE(raw_data, '{}'::jsonb) || jsonb_build_object('welcomeMailSentAt', " + p2 + "::text), " +
+      "    updated_at = NOW() " +
+      "WHERE uid = " + p1 + " " +
+      "  AND COALESCE(raw_data->>'welcomeMailSentAt', '') = '' " +
+      "RETURNING uid, email, display_name, phone, city, location, role, account_status, email_verified, raw_data, created_at;",
+      [uid, nowIso]
+    );
+    claimedRow = claimRes?.rows?.[0] || null;
+  } catch (err) {
+    return { triggered: false, ok: false, error: err?.message || 'Welcome claim query failed' };
+  }
+
+  if (!claimedRow) {
+    return { triggered: false, ok: true, reason: 'already_welcomed' };
+  }
+
+  const hydratedUser = hydrateUserFromPgRow(claimedRow, mergedUser);
+  const mailRes = await sendWelcomeFn({ user: hydratedUser });
+  return {
+    triggered: true,
+    ok: Boolean(mailRes?.ok),
+    error: mailRes?.ok ? null : (mailRes?.error || 'Welcome mail failed')
+  };
+}
+
+/**
+ * Computes human-readable field changes between previous and updated member profiles.
+ */
+export function computeUserProfileDiff(previousUser = {}, nextUser = {}) {
+  const prevNorm = {
+    name: String(previousUser.displayName || previousUser.name || '').trim(),
+    email: String(previousUser.email || '').trim().toLowerCase(),
+    phone: String(previousUser.phone || previousUser.phoneNumber || '').trim(),
+    location: String(previousUser.city || previousUser.location || '').trim(),
+    userType: String(previousUser.userType || '').trim().toUpperCase()
+  };
+  const nextNorm = {
+    name: String(nextUser.displayName || nextUser.name || '').trim(),
+    email: String(nextUser.email || '').trim().toLowerCase(),
+    phone: String(nextUser.phone || nextUser.phoneNumber || '').trim(),
+    location: String(nextUser.city || nextUser.location || '').trim(),
+    userType: String(nextUser.userType || '').trim().toUpperCase()
+  };
+
+  const fields = [
+    { key: 'name', label: 'Full Name' },
+    { key: 'email', label: 'Email Address' },
+    { key: 'phone', label: 'Mobile Number' },
+    { key: 'location', label: 'City / Location' },
+    { key: 'userType', label: 'Primary Goal' }
+  ];
+
+  const changes = [];
+  for (const field of fields) {
+    const before = prevNorm[field.key];
+    const after = nextNorm[field.key];
+    if (before !== after && (before || after)) {
+      changes.push({
+        label: field.label,
+        previousValue: before || 'Not set',
+        updatedValue: after || 'Not set'
+      });
+    }
+  }
+  return changes;
+}
+
+/**
+ * Evaluates whether a profile save initiated by a member should notify Admin with updated details.
+ * Triggers every time a member submits profile updates (except during Admin actions or when a fresh
+ * registration alert already fired in the same request).
+ */
+export function detectUserProfileUpdatedEvent({
+  previousUser = {},
+  nextUser = {},
+  incomingPayload = {},
+  isNewUser = false,
+  newUserAdminMailTriggered = false
+} = {}) {
+  if (incomingPayload?.isProfileUpdate !== true) return null;
+  if (incomingPayload?.isAdminAction === true || incomingPayload?.isAdmin === true) return null;
+  if (isNewUser || newUserAdminMailTriggered) return null;
+
+  const summary = formatUserAccountSummary(nextUser);
+  const changedFields = computeUserProfileDiff(previousUser, nextUser);
+
+  return {
+    eventType: 'USER_PROFILE_UPDATED',
+    user: {
+      ...nextUser,
+      updatedAtLabel: formatAccountCreatedTimestamp(new Date().toISOString())
+    },
+    summary,
+    changedFields
+  };
 }
 
 

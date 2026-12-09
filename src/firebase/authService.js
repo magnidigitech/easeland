@@ -196,6 +196,7 @@ export async function checkGoogleRedirectSignIn() {
     if (redirectResult?.user) {
       const u = redirectResult.user;
       const additionalInfo = getAdditionalUserInfo(redirectResult);
+      const isNewUser = Boolean(additionalInfo?.isNewUser);
       const { authProvider, email } = resolveUserProviderAndEmail(u);
       await createUserProfile(u.uid, {
         displayName: u.displayName || 'EaseLand User',
@@ -204,9 +205,15 @@ export async function checkGoogleRedirectSignIn() {
         phone: u.phoneNumber || '',
         authProvider: authProvider || 'Google OAuth',
         emailVerified: Boolean(u.emailVerified),
-        isNewRegistration: Boolean(additionalInfo?.isNewUser)
+        ...(isNewUser
+          ? {
+              isNewRegistration: true,
+              profileCompleted: false,
+              registrationPending: true
+            }
+          : {})
       });
-      return { success: true, user: u, isNewUser: Boolean(additionalInfo?.isNewUser) };
+      return { success: true, user: u, isNewUser };
     }
     return { success: false };
   } catch (err) {
@@ -269,7 +276,13 @@ export async function loginWithGoogle() {
           phone: u.phoneNumber || '',
           authProvider: 'Google OAuth',
           emailVerified: Boolean(u.emailVerified),
-          isNewRegistration: isNewUser
+          ...(isNewUser
+            ? {
+                isNewRegistration: true,
+                profileCompleted: false,
+                registrationPending: true
+              }
+            : {})
         });
       }
       return { success: true, user: result.user, isNewUser };

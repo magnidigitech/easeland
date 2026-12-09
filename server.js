@@ -16,11 +16,13 @@ import {
   sendStalwartAdminGeneralContactNotification,
   sendStalwartAdminNewUserNotification,
   sendStalwartAdminPropertySubmissionNotification,
+  sendStalwartAdminUserProfileUpdatedNotification,
   sendStalwartAdminVisitorLeadNotification,
   sendStalwartEmailVerification,
   sendStalwartOwnerPropertyDecisionNotification,
   sendStalwartPasswordReset,
-  sendStalwartUserGovernanceEmail
+  sendStalwartUserGovernanceEmail,
+  sendStalwartWelcomeUserEmail
 } from './src/services/stalwartMail.js';
 import {
   detectVerificationMailEvent,
@@ -29,7 +31,9 @@ import {
   resolveIsAdminPropertyAction as resolveSharedAdminPropertyAction
 } from './src/utils/verificationNotifications.js';
 import {
+  claimAndSendUserWelcomeEmail,
   detectAdminUserActionMailEvent,
+  detectUserProfileUpdatedEvent,
   formatAccountCreatedTimestamp,
   processAdminNewUserNotification
 } from './src/utils/adminNewUserNotification.js';
@@ -5315,6 +5319,8 @@ app.post('/api/users', async (req, res) => {
     };
     delete fullPayload.isNewRegistration;
     delete fullPayload.isAdminAction;
+    delete fullPayload.isProfileUpdate;
+    delete fullPayload.registrationPending;
 
     saveLocalUser(fullPayload);
 
@@ -5381,6 +5387,7 @@ app.post('/api/users', async (req, res) => {
     }
 
     let mailNotification = null;
+    let welcomeMailNotification = null;
     try {
       mailNotification = await processAdminNewUserNotification({
         pgPool,
@@ -5391,8 +5398,10 @@ app.post('/api/users', async (req, res) => {
         existingRawData: postSaveRawData,
         mergedUser: {
           ...fullPayload,
-          ...(isExplicitNewRegistration ? { isNewRegistration: true } : {})
+          ...(isExplicitNewRegistration ? { isNewRegistration: true } : {}),
+          ...(userData.registrationPending === true ? { registrationPending: true } : {})
         },
+        deferFallbackMs: 180000,
         sendNotificationFn: ({ user }) => sendStalwartAdminNewUserNotification({ user })
       });
       if (mailNotification?.triggered) {
@@ -5402,15 +5411,40 @@ app.post('/api/users', async (req, res) => {
           console.log('[EaseLand Account Mail] Admin alert sent for new account:', uUid);
         }
       }
+
+      // Send professional Onboarding Welcome Email to user once complete email/profile onboarding is ready
+      welcomeMailNotification = await claimAndSendUserWelcomeEmail({
+        pgPool,
+        uid: uUid,
+        mergedUser: {
+          ...fullPayload,
+          ...(userData.registrationPending === true ? { registrationPending: true } : {})
+        },
+        sendWelcomeFn: ({ user }) => sendStalwartWelcomeUserEmail({ user })
+      });
+      if (welcomeMailNotification?.triggered) {
+        if (!welcomeMailNotification.ok) {
+          console.error('[EaseLand Welcome Mail] User welcome dispatch failed:', uUid, welcomeMailNotification.error);
+        } else {
+          console.log('[EaseLand Welcome Mail] Onboarding welcome email sent:', uUid, fullPayload.email);
+        }
+      }
     } catch (mailErr) {
       console.error('[EaseLand Account Mail] Unexpected notification error:', mailErr.message);
     }
 
     let userActionMailNotification = null;
+    let profileUpdateMailNotification = null;
     try {
       const prevUserSnapshot = {
         ...existingPgRaw,
         ...existing,
+        displayName: existingPg.display_name || existingPgRaw.displayName || existingPgRaw.name || existing.displayName || existing.name || '',
+        name: existingPg.display_name || existingPgRaw.name || existingPgRaw.displayName || existing.name || existing.displayName || '',
+        phone: existingPg.phone || existingPgRaw.phone || existingPgRaw.phoneNumber || existing.phone || existing.phoneNumber || '',
+        phoneNumber: existingPg.phone || existingPgRaw.phoneNumber || existingPgRaw.phone || existing.phoneNumber || existing.phone || '',
+        city: existingPg.city || existingPgRaw.city || existingPgRaw.location || existing.city || existing.location || '',
+        location: existingPg.location || existingPg.city || existingPgRaw.location || existingPgRaw.city || existing.location || existing.city || '',
         accountStatus: existingPg.account_status || existingPgRaw.accountStatus || existing.accountStatus || existing.status || 'ACTIVE',
         status: existingPg.account_status || existingPgRaw.status || existing.status || 'ACTIVE',
         role: existingPg.role || existingPgRaw.role || existing.role || 'USER',
@@ -5441,11 +5475,44 @@ app.post('/api/users', async (req, res) => {
           console.log('[EaseLand Governance Mail] Admin action email sent:', govEvent.eventType, govEvent.email);
         }
       }
+
+      const profileUpdateEvent = detectUserProfileUpdatedEvent({
+        previousUser: prevUserSnapshot,
+        nextUser: fullPayload,
+        incomingPayload: userData,
+        isNewUser: isNewUserRow,
+        newUserAdminMailTriggered: Boolean(mailNotification?.triggered)
+      });
+      if (profileUpdateEvent) {
+        const updRes = await sendStalwartAdminUserProfileUpdatedNotification({
+          user: profileUpdateEvent.user,
+          changedFields: profileUpdateEvent.changedFields
+        });
+        profileUpdateMailNotification = {
+          triggered: true,
+          eventType: profileUpdateEvent.eventType,
+          ok: Boolean(updRes?.ok),
+          error: updRes?.ok ? null : (updRes?.error || 'Dispatch failed')
+        };
+        if (!updRes?.ok) {
+          console.error('[EaseLand Profile Update Mail] Admin alert failed:', uUid, updRes?.error);
+        } else {
+          console.log('[EaseLand Profile Update Mail] Admin alert sent for updated profile:', uUid);
+        }
+      }
     } catch (govErr) {
       console.error('[EaseLand Governance Mail] Unexpected error:', govErr.message);
     }
 
-    return res.json({ success: true, uid: uUid, user: fullPayload, mailNotification, userActionMailNotification });
+    return res.json({
+      success: true,
+      uid: uUid,
+      user: fullPayload,
+      mailNotification,
+      welcomeMailNotification,
+      userActionMailNotification,
+      profileUpdateMailNotification
+    });
   } catch (err) {
     return res.status(500).json({ success: false, error: err.message });
   }

@@ -1101,7 +1101,7 @@ export function AuthProvider({ children }) {
       } catch (e) {}
 
       try {
-        syncUserToPostgres({
+        await syncUserToPostgres({
           uid: targetUid,
           id: targetUid,
           displayName: updatesToSave.displayName,
@@ -1110,8 +1110,11 @@ export function AuthProvider({ children }) {
           phone: updatesToSave.phone,
           city: updatesToSave.city,
           location: updatesToSave.location,
+          userType: updatedProfile.userType || '',
+          authProvider: updatedProfile.authProvider || user.authProvider || '',
           role: updatedProfile.role || (isAdmin ? 'ADMIN' : 'USER'),
-          accountStatus: 'ACTIVE'
+          accountStatus: 'ACTIVE',
+          isProfileUpdate: true
         });
       } catch (e) {}
 
@@ -1183,16 +1186,24 @@ export function AuthProvider({ children }) {
 
       let pRes = await getCurrentUserProfile(result.user.uid);
       const resolvedGoogleEmail = result.user.email || result.user.providerData?.find(p => p?.email)?.email || existingStored.email || '';
+      const initialGooglePhone = result.user.phoneNumber || existingStored.phone || existingStored.phoneNumber || '';
+      const initialGoogleCity = existingStored.city || existingStored.location || '';
+      const isInitialGoogleComplete = Boolean(
+        String(initialGooglePhone || '').replace(/\D/g, '').length >= 10 &&
+        String(initialGoogleCity || '').trim().length > 0
+      );
       if (!pRes.success || !pRes.profile || result.isNewUser) {
         try {
           await createUserProfile(result.user.uid, {
             displayName: result.user.displayName || existingStored.displayName || 'EaseLand User',
             email: resolvedGoogleEmail,
-            phone: result.user.phoneNumber || existingStored.phone || existingStored.phoneNumber || '',
-            city: existingStored.city || existingStored.location || '',
-            location: existingStored.city || existingStored.location || '',
+            phone: initialGooglePhone,
+            city: initialGoogleCity,
+            location: initialGoogleCity,
             authProvider: 'Google OAuth',
             emailVerified: Boolean(result.user.emailVerified),
+            profileCompleted: result.isNewUser ? isInitialGoogleComplete : undefined,
+            registrationPending: Boolean(result.isNewUser && !isInitialGoogleComplete),
             ...(result.isNewUser ? { isNewRegistration: true } : {})
           });
           pRes = await getCurrentUserProfile(result.user.uid);
@@ -1245,16 +1256,26 @@ export function AuthProvider({ children }) {
       const resolvedPhone = pgPhone || userProfileData?.phone || userProfileData?.phoneNumber || existingStored.phone || existingStored.phoneNumber || result.user.phoneNumber || '';
       const resolvedCity = pgCity || userProfileData?.city || userProfileData?.location || existingStored.city || existingStored.location || '';
       const resolvedName = pgName || userProfileData?.displayName || userProfileData?.name || existingStored.displayName || existingStored.name || result.user.displayName || (result.user.email === 'admin@easeland.in' ? 'EaseLand Admin' : 'EaseLand User');
+      const hasCompletedGoogleFields = Boolean(
+        String(resolvedPhone || '').replace(/\D/g, '').length >= 10 &&
+        String(resolvedCity || '').trim().length > 0 &&
+        resolvedName.trim().length >= 2
+      );
+      const resolvedProfileCompleted = result.isNewUser
+        ? hasCompletedGoogleFields
+        : (pgUser?.profileCompleted === true || (userProfileData?.profileCompleted !== false && hasCompletedGoogleFields));
 
       const mergedProfileData = {
         ...existingStored,
         ...userProfileData,
+        authProvider: userProfileData?.authProvider || pgUser?.authProvider || 'Google OAuth',
         phone: resolvedPhone,
         phoneNumber: resolvedPhone,
         city: resolvedCity,
         location: resolvedCity,
         displayName: resolvedName,
-        name: resolvedName
+        name: resolvedName,
+        profileCompleted: resolvedProfileCompleted
       };
 
       const activeUserObj = {
@@ -1262,12 +1283,14 @@ export function AuthProvider({ children }) {
         id: result.user.uid,
         displayName: resolvedName,
         name: resolvedName,
-        email: result.user.email || '',
+        email: result.user.email || resolvedGoogleEmail || '',
         phone: resolvedPhone,
         phoneNumber: resolvedPhone,
         city: resolvedCity,
         location: resolvedCity,
+        authProvider: mergedProfileData.authProvider,
         emailVerified: result.user.emailVerified,
+        profileCompleted: resolvedProfileCompleted,
         role: userProfileData?.role || 'USER'
       };
 
@@ -1354,6 +1377,8 @@ export function AuthProvider({ children }) {
     const cleanEmail = String(details.email || '').trim().toLowerCase();
     const cleanCity = String(details.city || '').trim();
     const cleanUserType = details.userType || details.role || 'BUYER';
+    const rawPhoneInput = details.phone !== undefined ? details.phone : (user.phone || user.phoneNumber || profile?.phone || '');
+    const cleanPhone = String(rawPhoneInput || '').replace(/\D/g, '').slice(-10);
 
     if (!cleanName || cleanName.length < 2) {
       return { success: false, error: 'Please enter your full name (minimum 2 characters).' };
@@ -1361,18 +1386,43 @@ export function AuthProvider({ children }) {
     if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
       return { success: false, error: 'Please enter a valid email address.' };
     }
+    if (!cleanPhone || cleanPhone.length < 10) {
+      return { success: false, error: 'Please enter a valid 10-digit mobile number.' };
+    }
     if (!cleanCity) {
       return { success: false, error: 'Please enter your city and state.' };
     }
+
+    try {
+      const existenceCheck = await checkAccountExists({
+        email: cleanEmail !== String(user.email || '').trim().toLowerCase() ? cleanEmail : '',
+        phone: cleanPhone,
+        excludeUid: user.uid
+      });
+      if (existenceCheck?.phoneExists || existenceCheck?.emailExists) {
+        return {
+          success: false,
+          error: existenceCheck.error || 'An account already exists with this email or mobile number.'
+        };
+      }
+    } catch (e) {}
+
+    const resolvedAuthProvider =
+      profile?.authProvider ||
+      user?.authProvider ||
+      (user?.emailVerified && !profile?.phoneVerified ? 'Google OAuth' : 'Mobile OTP');
 
     const updatedUserObj = {
       ...user,
       displayName: cleanName,
       name: cleanName,
       email: cleanEmail,
+      phone: cleanPhone,
+      phoneNumber: cleanPhone,
       city: cleanCity,
       location: cleanCity,
       userType: cleanUserType,
+      authProvider: resolvedAuthProvider,
       profileCompleted: true
     };
 
@@ -1391,20 +1441,21 @@ export function AuthProvider({ children }) {
       } catch (err) {}
     }
 
+    // Mirror synchronously into Postgres so completed onboarding profiles persist across devices
     try {
-      syncUserToPostgres({
+      await syncUserToPostgres({
         uid: user.uid,
         id: user.uid,
         displayName: cleanName,
         name: cleanName,
         email: cleanEmail,
-        phone: updatedUserObj.phone || user.phone || user.phoneNumber || '',
+        phone: cleanPhone,
         city: cleanCity,
         location: cleanCity,
         userType: cleanUserType,
         role: updatedProfileObj.role || 'USER',
         accountStatus: 'ACTIVE',
-        authProvider: updatedProfileObj.authProvider || user.authProvider || 'Mobile OTP',
+        authProvider: resolvedAuthProvider,
         profileCompleted: true
       });
     } catch (e) {}
@@ -1479,12 +1530,24 @@ export function AuthProvider({ children }) {
     return await apiCheckMpinStatus({ uid: targetUid || user?.uid, email: targetEmail || user?.email });
   };
 
+  const isAdminAccount = Boolean(
+    profile?.role === 'ADMIN' ||
+    profile?.adminRole === true ||
+    user?.role === 'ADMIN' ||
+    user?.email === 'admin@easeland.in'
+  );
+  const effectivePhone = String(profile?.phone || profile?.phoneNumber || user?.phone || user?.phoneNumber || '').replace(/\D/g, '');
+  const effectiveCity = String(profile?.city || profile?.location || user?.city || user?.location || '').trim();
+  const effectiveProvider = String(profile?.authProvider || user?.authProvider || '').toLowerCase();
+  const isGoogleAuth = effectiveProvider.includes('google') || Boolean(user?.emailVerified && !effectivePhone);
+
   const isProfileIncomplete = Boolean(
-    user && (
+    user && !isAdminAccount && (
       profile?.profileCompleted === false ||
       !profile?.name ||
       profile?.name.trim().length < 2 ||
-      !profile?.email
+      !profile?.email ||
+      (isGoogleAuth && (effectivePhone.length < 10 || !effectiveCity))
     )
   );
 

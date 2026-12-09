@@ -1637,3 +1637,269 @@ export async function sendStalwartEmailVerification({
       })
   });
 }
+
+/**
+ * Builds a professional Onboarding Welcome email for newly registered EaseLand members.
+ */
+export function buildUserWelcomeEmailPayload({
+  accountId,
+  draftsMailboxId,
+  identityId,
+  fromEmail,
+  fromName,
+  replyTo,
+  toEmail,
+  user = {},
+  appUrl = DEFAULT_APP_URL
+}) {
+  const safeReplyTo = normalizeEmailAddress(replyTo) || DEFAULT_REPLY_TO;
+  const summary = formatUserAccountSummary(user);
+  const baseApp = String(appUrl || DEFAULT_APP_URL).replace(/\/+$/, '');
+  const dashboardUrl = normalizeActionUrl(`${baseApp}/dashboard`) || `${DEFAULT_APP_URL}/dashboard`;
+  const exploreUrl = normalizeActionUrl(`${baseApp}/properties`) || `${DEFAULT_APP_URL}/properties`;
+  const greetingName = summary.hasCustomName ? summary.displayName : 'there';
+
+  const accountRows = [
+    { label: 'Full Name', value: summary.displayName },
+    { label: 'Registered Email', value: summary.email || 'Provided' },
+    { label: 'Mobile Number', value: summary.phone || 'Not provided' },
+    { label: 'Location', value: summary.city || 'Not provided' },
+    { label: 'Sign-Up Method', value: summary.authProvider },
+    ...(summary.userType ? [{ label: 'Primary Goal', value: summary.userType }] : [])
+  ];
+
+  const introText = `Welcome to EaseLand, ${greetingName}. Your account is now active and verified for direct, transparent property discovery without brokers.`;
+
+  const plainTextBody = [
+    `Hello ${greetingName},`,
+    '',
+    introText,
+    '',
+    'Your Account Summary:',
+    ...accountRows.map((r) => `- ${r.label}: ${r.value}`),
+    '',
+    'What you can do next on EaseLand:',
+    '1. Explore Verified Listings & Interactive Map Boundaries: ' + exploreUrl,
+    '2. Post a Property or Venture for Admin Physical Audit & Verification',
+    '3. Connect Directly with Verified Owners & Buyers with Zero Brokerage',
+    '',
+    `Open Your EaseLand Dashboard: ${dashboardUrl}`,
+    `Need help? Reply to ${safeReplyTo}`,
+    '',
+    'Warm regards,',
+    'EaseLand Member Support Team'
+  ].join('\n');
+
+  const primaryBlockHtml = `<div style="margin:0 0 16px 0;">
+          <span style="display:inline-block;padding:6px 12px;border-radius:999px;background-color:#ecfdf5;border:1px solid #10b981;color:#065f46;font-size:11px;font-weight:800;letter-spacing:0.8px;text-transform:uppercase;">ACCOUNT ACTIVE &amp; ONBOARDED</span>
+        </div>
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:0 0 18px 0;background-color:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;overflow:hidden;">
+          ${renderSummaryRowsHtml(accountRows)}
+        </table>
+        <div style="margin:0 0 18px 0;padding:16px 18px;background-color:#fffbeb;border:1px solid #fde68a;border-left:4px solid #f59e0b;border-radius:10px;">
+          <p style="margin:0 0 8px 0;font-size:12px;font-weight:800;letter-spacing:0.5px;text-transform:uppercase;color:#92400e;">Getting Started on EaseLand</p>
+          <p style="margin:0 0 6px 0;font-size:13px;line-height:1.55;color:#1e293b;">&#8226; <strong>Browse Verified Properties:</strong> Inspect boundary maps, real site photos, and direct pricing.</p>
+          <p style="margin:0 0 6px 0;font-size:13px;line-height:1.55;color:#1e293b;">&#8226; <strong>Direct Owner Connections:</strong> Save shortlists to your wishlist and send verified enquiries.</p>
+          <p style="margin:0;font-size:13px;line-height:1.55;color:#1e293b;">&#8226; <strong>List With Confidence:</strong> Submit plots, ventures, or homes for EaseLand's physical verification badge.</p>
+        </div>
+        <table role="presentation" cellspacing="0" cellpadding="0" style="margin:0 0 16px 0;">
+          <tr>
+            <td align="center" style="border-radius:10px;background-color:#071026;border:2px solid #f59e0b;">
+              <a href="${escapeHtml(dashboardUrl)}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:13px 26px;font-size:14px;font-weight:700;color:#f59e0b;text-decoration:none;">Open My EaseLand Dashboard</a>
+            </td>
+          </tr>
+        </table>`;
+
+  const htmlBody = renderEaseLandEmailHtml({
+    eyebrow: 'Welcome to EaseLand',
+    heading: `Welcome aboard, ${greetingName}`,
+    intro: introText,
+    primaryBlockHtml,
+    securityNote: 'Keep your registered contact details up to date in your Dashboard anytime so owners and buyers can reach you seamlessly.',
+    secondaryNoteHtml: `Explore verified properties at <a href="${escapeHtml(exploreUrl)}" style="color:#0b2545;font-weight:600;text-decoration:underline;">easeland.in/properties</a> or contact <a href="mailto:${escapeHtml(safeReplyTo)}" style="color:#0b2545;font-weight:600;text-decoration:underline;">${escapeHtml(safeReplyTo)}</a> for dedicated assistance.`,
+    replyTo: safeReplyTo
+  });
+
+  return buildJmapEmailPayload({
+    accountId,
+    draftsMailboxId,
+    identityId,
+    fromEmail,
+    fromName,
+    replyTo: safeReplyTo,
+    toEmail,
+    subject: 'Welcome to EaseLand — Your Verified Account is Ready',
+    plainTextBody,
+    htmlBody
+  });
+}
+
+/**
+ * Dispatches the Onboarding Welcome Email to a newly registered EaseLand member.
+ */
+export async function sendStalwartWelcomeUserEmail({
+  user = {},
+  env = process.env,
+  fetchImpl = fetch
+}) {
+  const toEmail = normalizeEmailAddress(user?.email);
+  if (!toEmail) {
+    return { ok: false, status: 400, error: 'A valid recipient email address is required for welcome mail.' };
+  }
+  const appUrl = resolveAppBaseUrl(env);
+
+  return dispatchStalwartJmap({
+    env,
+    fetchImpl,
+    buildPayload: (ctx, config) =>
+      buildUserWelcomeEmailPayload({
+        accountId: ctx.accountId,
+        draftsMailboxId: ctx.draftsMailboxId,
+        identityId: ctx.identityId,
+        fromEmail: config.fromEmail,
+        fromName: config.fromName,
+        replyTo: config.replyTo,
+        toEmail,
+        user,
+        appUrl
+      })
+  });
+}
+
+/**
+ * Builds an Admin notification email every time a member updates their profile details.
+ */
+export function buildAdminUserProfileUpdatedEmailPayload({
+  accountId,
+  draftsMailboxId,
+  identityId,
+  fromEmail,
+  fromName,
+  replyTo,
+  toEmails,
+  user = {},
+  changedFields = [],
+  appUrl = DEFAULT_APP_URL
+}) {
+  const safeReplyTo = normalizeEmailAddress(replyTo) || DEFAULT_REPLY_TO;
+  const summary = formatUserAccountSummary(user);
+  const baseApp = String(appUrl || DEFAULT_APP_URL).replace(/\/+$/, '');
+  const adminUsersUrl = normalizeActionUrl(`${baseApp}/admin`) || `${DEFAULT_APP_URL}/admin`;
+  const updatedAtLabel = String(user.updatedAtLabel || formatAccountCreatedTimestamp(new Date().toISOString()));
+
+  const diffRows = (Array.isArray(changedFields) ? changedFields : []).map((ch) => ({
+    label: ch.label,
+    value: `${ch.previousValue} -> ${ch.updatedValue}`
+  }));
+
+  const currentRows = [
+    { label: 'Full Name', value: summary.displayName },
+    { label: 'Email Address', value: summary.email || 'Not provided' },
+    { label: 'Mobile Number', value: summary.phone || 'Not provided' },
+    { label: 'City / Location', value: summary.city || 'Not provided' },
+    { label: 'Sign-Up Method', value: summary.authProvider },
+    { label: 'Account Role', value: summary.roleLabel },
+    { label: 'User ID (UID)', value: summary.uid },
+    { label: 'Updated At', value: updatedAtLabel }
+  ];
+
+  const introText = diffRows.length > 0
+    ? `${summary.displayName} updated ${diffRows.length} field(s) in their EaseLand profile. Updated values and complete member details are below:`
+    : `${summary.displayName} saved updates in their EaseLand profile. Their complete current member details are summarized below:`;
+
+  const plainTextBody = [
+    'Hello Admin,',
+    '',
+    introText,
+    '',
+    ...(diffRows.length > 0 ? ['Updated Fields:', ...diffRows.map((r) => `- ${r.label}: ${r.value}`), ''] : []),
+    'Complete Current Member Profile:',
+    ...currentRows.map((r) => `${r.label}: ${r.value}`),
+    '',
+    `Open Admin Console: ${adminUsersUrl}`,
+    '',
+    'EaseLand Account Governance'
+  ].join('\n');
+
+  const diffBlockHtml = diffRows.length > 0
+    ? `<div style="margin:0 0 14px 0;">
+          <p style="margin:0 0 8px 0;font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:0.8px;color:#b45309;">Changed Fields</p>
+          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#fffbeb;border:1px solid #fde68a;border-radius:10px;overflow:hidden;">
+            ${renderSummaryRowsHtml(diffRows)}
+          </table>
+        </div>`
+    : '';
+
+  const primaryBlockHtml = `<div style="margin:0 0 16px 0;">
+          <span style="display:inline-block;padding:6px 12px;border-radius:999px;background-color:#eff6ff;border:1px solid #3b82f6;color:#1e40af;font-size:11px;font-weight:800;letter-spacing:0.8px;text-transform:uppercase;">MEMBER PROFILE UPDATED</span>
+        </div>
+        ${diffBlockHtml}
+        <p style="margin:0 0 8px 0;font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:0.8px;color:#475569;">Complete Updated Profile Details</p>
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:0 0 18px 0;background-color:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;overflow:hidden;">
+          ${renderSummaryRowsHtml(currentRows)}
+        </table>
+        <table role="presentation" cellspacing="0" cellpadding="0" style="margin:0 0 16px 0;">
+          <tr>
+            <td align="center" style="border-radius:10px;background-color:#071026;border:2px solid #f59e0b;">
+              <a href="${escapeHtml(adminUsersUrl)}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:13px 26px;font-size:14px;font-weight:700;color:#f59e0b;text-decoration:none;">Open Admin User Directory</a>
+            </td>
+          </tr>
+        </table>`;
+
+  const htmlBody = renderEaseLandEmailHtml({
+    eyebrow: 'Profile Update Alert',
+    heading: `${summary.displayName} updated their profile`,
+    intro: introText,
+    primaryBlockHtml,
+    securityNote: 'This alert is dispatched automatically whenever a registered user saves updated profile details.',
+    secondaryNoteHtml: `Questions or need to reach this member? Reply inbox: <a href="mailto:${escapeHtml(safeReplyTo)}" style="color:#0b2545;font-weight:600;text-decoration:underline;">${escapeHtml(safeReplyTo)}</a>.`,
+    replyTo: safeReplyTo
+  });
+
+  const identifier = summary.email || summary.phone || summary.uid;
+  const subject = `EaseLand profile updated: ${summary.displayName} (${identifier})`;
+
+  return buildJmapEmailPayload({
+    accountId,
+    draftsMailboxId,
+    identityId,
+    fromEmail,
+    fromName,
+    replyTo: safeReplyTo,
+    toEmail: toEmails,
+    subject,
+    plainTextBody,
+    htmlBody
+  });
+}
+
+/**
+ * Dispatches Admin email alert whenever an existing EaseLand user updates their profile.
+ */
+export async function sendStalwartAdminUserProfileUpdatedNotification({
+  user = {},
+  changedFields = [],
+  env = process.env,
+  fetchImpl = fetch
+}) {
+  const adminEmails = resolveAdminNotificationEmails(env);
+  const appUrl = resolveAppBaseUrl(env);
+
+  return dispatchStalwartJmap({
+    env,
+    fetchImpl,
+    buildPayload: (ctx, config) =>
+      buildAdminUserProfileUpdatedEmailPayload({
+        accountId: ctx.accountId,
+        draftsMailboxId: ctx.draftsMailboxId,
+        identityId: ctx.identityId,
+        fromEmail: config.fromEmail,
+        fromName: config.fromName,
+        replyTo: config.replyTo,
+        toEmails: adminEmails,
+        user,
+        changedFields,
+        appUrl
+      })
+  });
+}
