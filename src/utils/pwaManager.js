@@ -22,6 +22,34 @@ export function isPwaInstalled() {
 }
 
 /**
+ * Subscribe to runtime PWA display-mode / install transitions.
+ */
+export function subscribeToPwaStateChange(callback) {
+  if (typeof window === 'undefined' || typeof callback !== 'function') {
+    return () => {};
+  }
+  const sync = () => callback(isPwaInstalled());
+  sync();
+
+  const mediaQueries = [];
+  if (typeof window.matchMedia === 'function') {
+    ['(display-mode: standalone)', '(display-mode: fullscreen)'].forEach((query) => {
+      const mql = window.matchMedia(query);
+      if (mql?.addEventListener) {
+        mql.addEventListener('change', sync);
+        mediaQueries.push(mql);
+      }
+    });
+  }
+
+  window.addEventListener('easeland-pwa-installed', sync);
+  return () => {
+    mediaQueries.forEach((mql) => mql.removeEventListener('change', sync));
+    window.removeEventListener('easeland-pwa-installed', sync);
+  };
+}
+
+/**
  * Check if the user is browsing on an Apple iOS device (iPhone / iPad / iPod)
  */
 export function isIOSDevice() {

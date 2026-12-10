@@ -1044,6 +1044,8 @@ export default function App() {
         onLogoutClick={handleLogout}
         onPostPropertyClick={handlePostPropertyClick}
         onOpenProfileSettings={openProfileSettings}
+        onPwaSearch={handleHeroSearch}
+        initialSearchState={filters}
       />
 
       {/* ADMIN LIVE SITE INSPECTION MODE BAR */}

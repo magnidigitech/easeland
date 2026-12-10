@@ -185,11 +185,22 @@ describe('EaseLand Navbar Hamburger Menu Auto-Close on Scroll Suite', () => {
     const webBranch = mobileBarSlice.slice(mobileBarSlice.indexOf(') : ('));
 
     assert.ok(pwaBranch.includes('<Search'), 'PWA branch must render Search icon button');
-    assert.ok(pwaBranch.includes("setActivePage('properties')"), 'PWA Search icon must navigate to properties search');
+    assert.ok(pwaBranch.includes('setPwaSearchOpen'), 'PWA Search icon must toggle on-demand PWA search drawer');
     assert.ok(!pwaBranch.includes('<Settings'), 'PWA branch must not render Settings gear icon');
     assert.ok(!pwaBranch.includes('<span>Post</span>'), 'PWA branch must not render Post button');
 
+    assert.ok(content.includes('{isPwaRunning && pwaSearchOpen && ('), 'Navbar must render expandable HeroSearch panel only in PWA when opened');
+    assert.ok(content.includes('onPwaSearch(payload)'), 'PWA Navbar search drawer must submit to App handleHeroSearch');
+
     assert.ok(webBranch.includes('<Settings'), 'Non-PWA mobile/web branch must keep Settings gear icon');
     assert.ok(webBranch.includes('<span>Post</span>'), 'Non-PWA mobile/web branch must keep Post button');
+  });
+
+  it('8. Verifies PropertiesSearchPage hides permanent search bar & All Categories dropdown only in PWA mode', () => {
+    const searchPagePath = path.join(rootDir, 'src', 'pages', 'PropertiesSearchPage.jsx');
+    const content = fs.readFileSync(searchPagePath, 'utf8');
+
+    assert.ok(content.includes('subscribeToPwaStateChange'), 'PropertiesSearchPage must track runtime PWA mode cleanly');
+    assert.ok(content.includes('{!isPwaRunning && ('), 'PropertiesSearchPage must hide compact HeroSearch container only when isPwaRunning is true');
   });
 });

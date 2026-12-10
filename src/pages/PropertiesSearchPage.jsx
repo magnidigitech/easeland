@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 
 import { matchesSearchFilters, isPropertyPubliclyVisible, isPropertyDeleted } from '../utils/filterMatchingUtils.js';
+import { isPwaInstalled, subscribeToPwaStateChange } from '../utils/pwaManager.js';
 export { matchesSearchFilters, isPropertyPubliclyVisible, isPropertyDeleted };
 
 export default function PropertiesSearchPage({
@@ -66,6 +67,9 @@ export default function PropertiesSearchPage({
   const [filterPanelOpen, setFilterPanelOpen] = useState(false);
   const [focusedProperty, setFocusedProperty] = useState(null);
   const [isSidePanelOpen, setIsSidePanelOpen] = useState(true);
+  const [isPwaRunning, setIsPwaRunning] = useState(() => isPwaInstalled());
+
+  useEffect(() => subscribeToPwaStateChange(setIsPwaRunning), []);
 
   // Keep searchState synchronized whenever initialFilters updates
   useEffect(() => {
@@ -392,14 +396,16 @@ export default function PropertiesSearchPage({
           {/* Right Section: Aligned with the Map Canvas (starts at right edge of side panel) */}
           <div className="flex-1 flex flex-col md:flex-row items-center justify-between gap-2.5 sm:gap-3 px-2.5 sm:px-4 py-2 sm:py-2.5 min-w-0 w-full max-w-full">
 
-            {/* Quick Search Controls (Search input, All Categories, Search button - aligned with right of side panel) */}
-            <div className="w-full md:w-auto flex items-center gap-2 flex-1 max-w-3xl min-w-0">
-              <HeroSearch
-                initialState={searchState}
-                onSearch={handleQuickSearch}
-                isCompact={true}
-              />
-            </div>
+            {/* Quick Search Controls — hidden in PWA since Navbar exposes the dedicated Search icon */}
+            {!isPwaRunning && (
+              <div className="w-full md:w-auto flex items-center gap-2 flex-1 max-w-3xl min-w-0">
+                <HeroSearch
+                  initialState={searchState}
+                  onSearch={handleQuickSearch}
+                  isCompact={true}
+                />
+              </div>
+            )}
 
             {/* Filter & View Mode Controls */}
             <div className="flex items-center gap-1.5 sm:gap-2 w-full md:w-auto justify-between md:justify-end shrink-0">
