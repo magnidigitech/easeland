@@ -204,6 +204,7 @@ describe('EaseLand Map Property Single-Selection & Highlighting Suite', () => {
     assert.ok(
       searchPageContent.includes('grid grid-cols-3 gap-1.5 sm:gap-2 w-full') &&
       searchPageContent.includes('h-9 sm:h-10 w-full') &&
+      searchPageContent.includes('SORT_OPTION_LABELS') &&
       searchPageContent.includes('text-[11px] sm:text-xs font-bold leading-none'),
       'Filters, Newest First dropdown, and View Toggle must share equal height/width sizing and font size on mobile'
     );

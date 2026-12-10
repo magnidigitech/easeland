@@ -21,6 +21,14 @@ import { matchesSearchFilters, isPropertyPubliclyVisible, isPropertyDeleted } fr
 import { isPwaInstalled, subscribeToPwaStateChange } from '../utils/pwaManager.js';
 export { matchesSearchFilters, isPropertyPubliclyVisible, isPropertyDeleted };
 
+const SORT_OPTION_LABELS = {
+  newest: 'Newest First',
+  price_asc: 'Price: Low to High',
+  price_desc: 'Price: High to Low',
+  area_asc: 'Area: Small to Large',
+  area_desc: 'Area: Large to Small'
+};
+
 export default function PropertiesSearchPage({
   initialFilters = null,
   onNavigateToProperty = () => { },
@@ -446,12 +454,19 @@ export default function PropertiesSearchPage({
                 )}
               </button>
 
-              {/* Sort Dropdown (Matches Filters height & font size) */}
-              <div className="relative h-9 sm:h-10 w-full md:w-auto md:min-w-[165px] flex items-center min-w-0">
+              {/* Sort Dropdown (Renders visible label at exact Filters font size while keeping transparent select for native mobile picker without iOS 16px zoom) */}
+              <div className="relative h-9 sm:h-10 w-full md:w-auto md:min-w-[165px] flex items-center justify-center bg-slate-900 text-white rounded-xl border border-slate-700 hover:bg-slate-800 focus-within:border-amber-400 transition-all px-2 sm:px-3 min-w-0">
+                <div className="flex items-center justify-center gap-1.5 min-w-0 w-full pointer-events-none">
+                  <span className="text-[11px] sm:text-xs font-bold leading-none truncate">
+                    {SORT_OPTION_LABELS[searchState.sortBy || 'newest'] || 'Newest First'}
+                  </span>
+                  <ArrowUpDown className="w-3.5 h-3.5 text-gray-400 shrink-0" />
+                </div>
                 <select
+                  aria-label="Sort properties"
                   value={searchState.sortBy || 'newest'}
                   onChange={(e) => handleSortChange(e.target.value)}
-                  className="w-full h-full appearance-none bg-slate-900 text-white text-[11px] sm:text-xs font-bold leading-none pl-2.5 sm:pl-3 pr-6 sm:pr-8 rounded-xl border border-slate-700 focus:outline-none focus:border-amber-400 cursor-pointer"
+                  className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
                 >
                   <option value="newest" className="bg-slate-900 text-white font-bold">Newest First</option>
                   <option value="price_asc" className="bg-slate-900 text-white font-bold">Price: Low to High</option>
@@ -459,7 +474,6 @@ export default function PropertiesSearchPage({
                   <option value="area_asc" className="bg-slate-900 text-white font-bold">Area: Small to Large</option>
                   <option value="area_desc" className="bg-slate-900 text-white font-bold">Area: Large to Small</option>
                 </select>
-                <ArrowUpDown className="w-3.5 h-3.5 text-gray-400 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" />
               </div>
 
               {/* Mobile View Switcher (List vs Map, Equal Size with Filters & Sort) */}
