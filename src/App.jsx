@@ -46,6 +46,7 @@ export default function App() {
   const { user: authUser, profile: authProfile, loading: authLoading, logoutUser, pending2FASession, complete2FASession, cancel2FASession, isProfileIncomplete } = useAuth();
   const [initialPageState] = useState(getInitialPageState);
   const [activePage, setActivePage] = useState(initialPageState.page);
+  const [isMapPropertyPopupOpen, setIsMapPropertyPopupOpen] = useState(false);
 
   const isAdminSession = Boolean(
     authUser?.email === 'admin@easeland.in' ||
@@ -457,6 +458,7 @@ export default function App() {
     }
 
     setActivePage(resolvedPage);
+    setIsMapPropertyPopupOpen(false);
     if (resolvedPropId) {
       setActivePropertyId(resolvedPropId);
     }
@@ -609,6 +611,12 @@ export default function App() {
     setDashboardTabKey(Date.now());
     openProfileSettings('security');
   }, [pendingSecuritySettingsOpen, authLoading, currentUser, isProfileIncomplete]);
+
+  useEffect(() => {
+    if (activePage !== 'map' && activePage !== 'properties') {
+      setIsMapPropertyPopupOpen(false);
+    }
+  }, [activePage]);
 
   useEffect(() => {
     if (typeof window !== 'undefined') {
@@ -1032,21 +1040,23 @@ export default function App() {
       )}
 
       {/* NAVBAR */}
-      <Navbar
-        activePage={activePage}
-        setActivePage={changeActivePage}
-        wishlistCount={wishlistCount}
-        user={currentUser}
-        onLoginClick={() => {
-          setAuthIntent(null);
-          setIsAuthModalOpen(true);
-        }}
-        onLogoutClick={handleLogout}
-        onPostPropertyClick={handlePostPropertyClick}
-        onOpenProfileSettings={openProfileSettings}
-        onPwaSearch={handleHeroSearch}
-        initialSearchState={filters}
-      />
+      {!((activePage === 'map' || activePage === 'properties') && isMapPropertyPopupOpen) && (
+        <Navbar
+          activePage={activePage}
+          setActivePage={changeActivePage}
+          wishlistCount={wishlistCount}
+          user={currentUser}
+          onLoginClick={() => {
+            setAuthIntent(null);
+            setIsAuthModalOpen(true);
+          }}
+          onLogoutClick={handleLogout}
+          onPostPropertyClick={handlePostPropertyClick}
+          onOpenProfileSettings={openProfileSettings}
+          onPwaSearch={handleHeroSearch}
+          initialSearchState={filters}
+        />
+      )}
 
       {/* ADMIN LIVE SITE INSPECTION MODE BAR */}
       {currentUser && currentUser.role === 'ADMIN' && activePage !== 'admin' && (
@@ -1663,6 +1673,7 @@ export default function App() {
               setAuthIntent('login');
               setIsAuthModalOpen(true);
             }}
+            onPropertyPreviewChange={setIsMapPropertyPopupOpen}
           />
         )}
 
@@ -2107,8 +2118,8 @@ export default function App() {
         </button>
       )}
 
-      {/* MOBILE PWA BOTTOM APP BAR (Hidden on desktop md:flex, and hidden in wizard/property-detail/admin/crm) */}
-      {activePage !== 'post-property' && activePage !== 'property-detail' && activePage !== 'admin' && activePage !== 'crm' && (
+      {/* MOBILE PWA BOTTOM APP BAR (Hidden on desktop md:flex, and hidden in wizard/property-detail/admin/crm or full-screen map property preview) */}
+      {activePage !== 'post-property' && activePage !== 'property-detail' && activePage !== 'admin' && activePage !== 'crm' && !((activePage === 'map' || activePage === 'properties') && isMapPropertyPopupOpen) && (
         <nav
           aria-label="Mobile Bottom App Bar"
           className={`md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-xl border-t border-slate-200/90 shadow-[0_-4px_20px_rgba(0,0,0,0.06)] px-2 transition-all flex items-center justify-around mobile-bottom-nav-edge ${

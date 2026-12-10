@@ -24,10 +24,28 @@ export { matchesSearchFilters, isPropertyPubliclyVisible, isPropertyDeleted };
 export default function PropertiesSearchPage({
   initialFilters = null,
   onNavigateToProperty = () => { },
-  onOpenAuthModal = () => { }
+  onOpenAuthModal = () => { },
+  onPropertyPreviewChange = null
 }) {
   const { user: authUser } = useAuth();
   const uid = authUser?.uid || null;
+  const [isPropertyPreviewOpen, setIsPropertyPreviewOpen] = useState(false);
+
+  const handlePropertyPreviewChange = useCallback((isOpen) => {
+    const nextOpen = Boolean(isOpen);
+    setIsPropertyPreviewOpen(nextOpen);
+    if (typeof onPropertyPreviewChange === 'function') {
+      onPropertyPreviewChange(nextOpen);
+    }
+  }, [onPropertyPreviewChange]);
+
+  useEffect(() => {
+    return () => {
+      if (typeof onPropertyPreviewChange === 'function') {
+        onPropertyPreviewChange(false);
+      }
+    };
+  }, [onPropertyPreviewChange]);
 
   // 1. Initialize search state from URL query parameters or initialFilters
   const [searchState, setSearchState] = useState(() => {
@@ -384,7 +402,8 @@ export default function PropertiesSearchPage({
   return (
     <div className="w-full flex-1 min-h-0 flex flex-col overflow-hidden max-w-full font-sans text-brand-charcoal bg-brand-offwhite">
 
-      {/* SEARCH HEADER & NAVIGATION BAR */}
+      {/* SEARCH HEADER & NAVIGATION BAR (hidden while full-screen property preview popup is open) */}
+      {!isPropertyPreviewOpen && (
       <div className="bg-brand-charcoal text-white border-b border-gray-800 shrink-0 shadow-md z-40 w-full max-w-full">
         <div className="w-full flex flex-col md:flex-row items-center justify-between">
 
@@ -478,6 +497,7 @@ export default function PropertiesSearchPage({
 
         </div>
       </div>
+      )}
 
       {/* NOTIFICATION TOAST BANNER */}
       {wishlistNotice && (
@@ -511,6 +531,7 @@ export default function PropertiesSearchPage({
           onWishlistToggle={handleWishlistToggle}
           isWishlisted={(pId) => wishlistSet.has(pId)}
           focusedProperty={focusedProperty}
+          onPropertyPreviewChange={handlePropertyPreviewChange}
         />
 
         {/* FILTER SLIDE-OVER PANEL (Contained within map viewport, strictly below Navbar & Search bar) */}

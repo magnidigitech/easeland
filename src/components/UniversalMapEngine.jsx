@@ -19,7 +19,6 @@ import {
 } from '../utils/categoryUtils';
 import { matchesSearchFilters, isPropertyDeleted, isPropertyPubliclyVisible } from '../utils/filterMatchingUtils.js';
 import { CANONICAL_AMENITIES } from '../firebase/specificationsConfig.js';
-import { isPwaInstalled } from '../utils/pwaManager.js';
 
 // Helper: Create custom EaseLand circular cluster badge with property count
 function createEaseLandClusterIcon(cluster) {
@@ -94,7 +93,8 @@ export default function UniversalMapEngine({
   hideSidePanel = false,
   onApplyFilters = null,
   isSidePanelOpen: controlledSidePanelOpen,
-  setIsSidePanelOpen: setControlledSidePanelOpen
+  setIsSidePanelOpen: setControlledSidePanelOpen,
+  onPropertyPreviewChange = null
 }) {
   const mapContainerRef = useRef(null);
   const mapInstanceRef = useRef(null);
@@ -133,6 +133,32 @@ export default function UniversalMapEngine({
   const [previewMediaIndex, setPreviewMediaIndex] = useState(0);
   const [isLegendOpen, setIsLegendOpen] = useState(false);
 
+  // Sync full-screen popup state with parent layout so top & bottom navbars hide while open
+  useEffect(() => {
+    if (typeof onPropertyPreviewChange === 'function') {
+      onPropertyPreviewChange(Boolean(selectedPropertyPreview));
+    }
+  }, [selectedPropertyPreview, onPropertyPreviewChange]);
+
+  useEffect(() => {
+    return () => {
+      if (typeof onPropertyPreviewChange === 'function') {
+        onPropertyPreviewChange(false);
+      }
+    };
+  }, [onPropertyPreviewChange]);
+
+  useEffect(() => {
+    if (!selectedPropertyPreview || typeof window === 'undefined') return undefined;
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        setSelectedPropertyPreview(null);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [selectedPropertyPreview]);
+
   // Helper to center the map directly on a property with accurate viewport measurement
   const centerMapOnTarget = (targetProp, zoom = 17) => {
     if (!targetProp || !mapInstanceRef.current) return [];
@@ -160,21 +186,13 @@ export default function UniversalMapEngine({
     return timers;
   };
 
-  // Smooth pan to property with standard zoom (level 17), highlight on map, and open preview popup on desktop web only (leaving PWA/mobile undisturbed)
+  // View on Map: smoothly pan to property at zoom 17, highlight it, keep preview popup closed, and collapse side panel on mobile (< 768px) to reveal Map View
   const handlePanToProperty = (prop) => {
     if (!prop) return;
     const propId = prop.id || prop.propertyId || prop.referenceId;
     setSelectedPropertyId(propId);
+    setSelectedPropertyPreview(null);
 
-    const isDesktopWeb = typeof window !== 'undefined' && window.innerWidth >= 768 && !isPwaInstalled();
-    if (isDesktopWeb) {
-      setSelectedPropertyPreview(prop);
-      setPreviewMediaIndex(0);
-    } else {
-      setSelectedPropertyPreview(null);
-    }
-
-    // On mobile screens (< 768px), collapse side panel drawer so the user immediately sees the map
     if (typeof window !== 'undefined' && window.innerWidth < 768) {
       setIsSidePanelOpen(false);
     }
@@ -182,19 +200,13 @@ export default function UniversalMapEngine({
     centerMapOnTarget(prop, 17);
   };
 
-  // Smooth pan to property with standard zoom (level 17), highlight on map, and open preview card
+  // Clicking on the property card (or map pin/polygon) opens the full-screen preview popup with "View Dedicated Property Page" across all viewports
   const handleSelectPropertyForPreview = (prop) => {
     if (!prop) return;
     const propId = prop.id || prop.propertyId || prop.referenceId;
     setSelectedPropertyId(propId);
     setSelectedPropertyPreview(prop);
     setPreviewMediaIndex(0);
-
-    // On mobile screens (< 768px), collapse side panel drawer so the user immediately sees the map and details pop up card
-    if (typeof window !== 'undefined' && window.innerWidth < 768) {
-      setIsSidePanelOpen(false);
-    }
-
     centerMapOnTarget(prop, 17);
   };
 
@@ -1312,7 +1324,7 @@ export default function UniversalMapEngine({
                 return (
                   <div
                     key={prop.id}
-                    onClick={() => handlePanToProperty(prop)}
+                    onClick={() => handleSelectPropertyForPreview(prop)}
                     className={'group bg-white rounded-2xl border transition-all cursor-pointer overflow-hidden flex flex-col mx-0.5 sm:mx-0 shadow-sm hover:shadow-md ' + (
                       isPropSelected
                         ? 'border-amber-400 ring-2 ring-amber-400/50 shadow-xl bg-amber-50/20'
@@ -1679,9 +1691,19 @@ export default function UniversalMapEngine({
           )}
         </div>
 
-        {/* PROPERTY PREVIEW DETAILS CARD OVERLAY ON MAP */}
+        {/* FULL-SCREEN PROPERTY PREVIEW DETAILS POPUP (hides top & bottom navbars while open) */}
         {selectedPropertyPreview && (
-          <div className="absolute bottom-2 right-2 left-2 sm:left-auto sm:bottom-6 sm:right-6 z-30 w-auto sm:w-[420px] max-w-[460px] max-h-[calc(100%-24px)] sm:max-h-[calc(100%-48px)] flex flex-col bg-white rounded-2xl sm:rounded-3xl shadow-2xl border border-gray-200 overflow-hidden animate-in fade-in slide-in-from-bottom-4 duration-300">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Property Preview Details"
+            onClick={() => setSelectedPropertyPreview(null)}
+            className="fixed inset-0 z-[80] w-full h-[100dvh] flex flex-col md:items-center md:justify-center md:bg-slate-950/65 md:backdrop-blur-sm"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full h-full md:max-w-[680px] md:h-[100dvh] flex flex-col bg-white rounded-none shadow-2xl md:border-x md:border-slate-200 overflow-hidden animate-in fade-in slide-in-from-bottom-4 duration-300"
+            >
             
             {/* CARD HEADER (STICKY TOP) */}
             <div className="p-3.5 bg-slate-900 text-white flex items-center justify-between shrink-0 border-b border-slate-800">
@@ -1962,7 +1984,11 @@ export default function UniversalMapEngine({
             {/* CARD FOOTER (STICKY BOTTOM ACTION BUTTON) */}
             <div className="p-3.5 bg-white border-t border-slate-100 shrink-0 shadow-[0_-4px_12px_rgba(0,0,0,0.05)]">
               <button
-                onClick={() => onSelectProperty(selectedPropertyPreview)}
+                onClick={() => {
+                  const targetProp = selectedPropertyPreview;
+                  setSelectedPropertyPreview(null);
+                  onSelectProperty(targetProp);
+                }}
                 className="w-full bg-brand-yellow hover:bg-brand-yellowHover text-slate-900 font-black text-xs py-3 px-4 rounded-xl shadow-md transition-all flex items-center justify-center gap-2 group cursor-pointer"
               >
                 <span>View Dedicated Property Page</span>
@@ -1970,6 +1996,7 @@ export default function UniversalMapEngine({
               </button>
             </div>
 
+            </div>
           </div>
         )}
 

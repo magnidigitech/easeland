@@ -146,11 +146,46 @@ describe('EaseLand Map Property Single-Selection & Highlighting Suite', () => {
     assert.ok(content.includes('[selectedPropertyId, isSidePanelOpen, displayProperties]'), 'useEffect must sync centering with isSidePanelOpen');
   });
 
-  it('6. Opens preview popup on desktop web when selecting a side-panel property card without altering PWA/mobile behavior', () => {
+  it('6. Separates card click (full-screen dedicated property popup) from View on Map button (map view)', () => {
     const mapEnginePath = path.join(rootDir, 'src', 'components', 'UniversalMapEngine.jsx');
     const content = fs.readFileSync(mapEnginePath, 'utf8');
 
-    assert.ok(content.includes('isPwaInstalled'), 'UniversalMapEngine must check isPwaInstalled so PWA behavior stays undisturbed');
-    assert.ok(content.includes('window.innerWidth >= 768 && !isPwaInstalled()'), 'Side panel click preview popup must be gated to desktop web only');
+    assert.ok(
+      content.includes('onClick={() => handleSelectPropertyForPreview(prop)}'),
+      'Clicking the property card must open the preview popup across all viewports'
+    );
+    assert.ok(
+      content.includes('setSelectedPropertyPreview(null);') && content.includes('handlePanToProperty(prop)'),
+      'Clicking View on Map must pan map without opening the preview popup'
+    );
+    assert.ok(
+      content.includes('fixed inset-0 z-[80] w-full h-[100dvh]'),
+      'Property preview popup must expand to full screen length (100dvh)'
+    );
+    assert.ok(
+      content.includes('View Dedicated Property Page'),
+      'Full-screen preview popup must show View Dedicated Property Page action'
+    );
+  });
+
+  it('7. Hides top navbar, search header, and bottom mobile app bar when full-screen property preview popup is open', () => {
+    const appPath = path.join(rootDir, 'src', 'App.jsx');
+    const searchPagePath = path.join(rootDir, 'src', 'pages', 'PropertiesSearchPage.jsx');
+    const appContent = fs.readFileSync(appPath, 'utf8');
+    const searchPageContent = fs.readFileSync(searchPagePath, 'utf8');
+
+    assert.ok(
+      appContent.includes('isMapPropertyPopupOpen') &&
+      appContent.includes('{!((activePage === \'map\' || activePage === \'properties\') && isMapPropertyPopupOpen) && ('),
+      'App.jsx must hide Navbar when full-screen map property preview popup is open'
+    );
+    assert.ok(
+      appContent.includes('!((activePage === \'map\' || activePage === \'properties\') && isMapPropertyPopupOpen) && ('),
+      'App.jsx must hide Mobile Bottom App Bar when full-screen map property preview popup is open'
+    );
+    assert.ok(
+      searchPageContent.includes('{!isPropertyPreviewOpen && ('),
+      'PropertiesSearchPage.jsx must hide its top search header when full-screen preview popup is open'
+    );
   });
 });
