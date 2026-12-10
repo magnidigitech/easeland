@@ -53,6 +53,13 @@ describe('Property Detail Page "View on Maps" & Distance Suite', () => {
     assert.ok(content.includes('handleCenterPropertyOnMap'), 'Must provide handleCenterPropertyOnMap');
     assert.ok(content.includes('Property View'), 'Must render Property View button');
     assert.ok(!content.includes('Fit Route View'), 'Must not render Fit Route View button on map overlay');
+    assert.ok(!content.includes('QUICK MAP VIEW CONTROLS OVERLAY'), 'Property View button must live in section header rather than overlapping Google Map controls');
+
+    const stickyIdx = content.indexOf('{/* MOBILE STICKY ENQUIRY BAR */}');
+    assert.ok(stickyIdx !== -1, 'Mobile sticky enquiry bar must exist');
+    const stickyBlock = content.slice(stickyIdx);
+    assert.ok(!stickyBlock.includes('Listed Price'), 'Mobile sticky enquiry bar must not show Listed Price');
+    assert.ok(stickyBlock.includes('grid grid-cols-3 gap-2 w-full'), 'Mobile sticky enquiry bar must lay out Map, WhatsApp, and Call cleanly');
   });
 
   it('4. Verifies App.jsx forwards navFilters and targetProperty in onNavigateMap callback', () => {

@@ -1291,6 +1291,15 @@ export default function PropertyDetailPage({ propertyId: propIdFromProps, onNavi
                       Approved Property Boundary
                     </span>
                   )}
+                  <button
+                    type="button"
+                    onClick={handleCenterPropertyOnMap}
+                    className="bg-slate-50 hover:bg-slate-100 text-slate-800 text-[11px] font-extrabold px-2.5 py-1 rounded-lg border border-slate-200 flex items-center gap-1.5 transition-all cursor-pointer"
+                    title="Center on Property"
+                  >
+                    <MapPin className="w-3.5 h-3.5 text-emerald-600" />
+                    <span>Property View</span>
+                  </button>
                 </div>
               </div>
 
@@ -1301,19 +1310,6 @@ export default function PropertyDetailPage({ propertyId: propIdFromProps, onNavi
                   className="w-full h-80 sm:h-96 rounded-xl bg-gray-100 border border-gray-200 overflow-hidden zoomable-map"
                   data-allow-zoom="true"
                 ></div>
-
-                {/* QUICK MAP VIEW CONTROLS OVERLAY */}
-                <div className="absolute top-3 right-3 z-10 flex flex-col gap-1.5">
-                  <button
-                    type="button"
-                    onClick={handleCenterPropertyOnMap}
-                    className="bg-white/95 hover:bg-white text-slate-800 text-[11px] font-extrabold px-3 py-1.5 rounded-lg shadow-md border border-slate-200 flex items-center gap-1.5 transition-all cursor-pointer backdrop-blur-xs"
-                    title="Center on Property"
-                  >
-                    <MapPin className="w-3.5 h-3.5 text-emerald-600" />
-                    <span>Property View</span>
-                  </button>
-                </div>
               </div>
 
               <div className="text-[11px] text-gray-500 font-semibold">
@@ -1438,15 +1434,8 @@ export default function PropertyDetailPage({ propertyId: propIdFromProps, onNavi
       </div>
 
       {/* MOBILE STICKY ENQUIRY BAR */}
-      <div className="sm:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 px-4 py-2.5 pb-[calc(0.6rem+env(safe-area-inset-bottom))] shadow-2xl flex items-center justify-between gap-3">
-        <div className="min-w-0">
-          <span className="text-[10px] text-gray-400 font-bold block uppercase tracking-wider">Listed Price</span>
-          <span className="text-base font-extrabold text-emerald-700 truncate block">
-            {property.priceDisplay}
-          </span>
-        </div>
-
-        <div className="flex items-center gap-2 shrink-0">
+      <div className="sm:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 px-4 py-2.5 pb-[calc(0.6rem+env(safe-area-inset-bottom))] shadow-2xl">
+        <div className="grid grid-cols-3 gap-2 w-full">
           <button
             type="button"
             onClick={() => {
@@ -1454,10 +1443,10 @@ export default function PropertyDetailPage({ propertyId: propIdFromProps, onNavi
               if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
               else handleOpenEaselandMap();
             }}
-            className="bg-amber-100 hover:bg-amber-200 text-amber-900 font-extrabold text-xs px-2.5 py-2.5 rounded-xl border border-amber-300 shadow-2xs flex items-center gap-1 transition-all cursor-pointer"
+            className="w-full bg-amber-100 hover:bg-amber-200 text-amber-900 font-extrabold text-xs px-3 py-2.5 rounded-xl border border-amber-300 shadow-2xs flex items-center justify-center gap-1.5 transition-all cursor-pointer"
             title="View on Map"
           >
-            <Compass className="w-4 h-4 text-amber-700 stroke-[2.5]" />
+            <Compass className="w-4 h-4 text-amber-700 stroke-[2.5] shrink-0" />
             <span>Map</span>
           </button>
 
@@ -1466,19 +1455,19 @@ export default function PropertyDetailPage({ propertyId: propIdFromProps, onNavi
             target="_blank"
             rel="noopener noreferrer"
             onClick={() => handleContactAction('WhatsApp')}
-            className="bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs px-3.5 py-2.5 rounded-xl shadow flex items-center gap-1.5 transition-all"
+            className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs px-3 py-2.5 rounded-xl shadow flex items-center justify-center gap-1.5 transition-all"
           >
-            <MessageCircle className="w-4 h-4 fill-current" />
+            <MessageCircle className="w-4 h-4 fill-current shrink-0" />
             <span>WhatsApp</span>
           </a>
 
           <a
             href={getEaselandTelHref()}
             onClick={() => handleContactAction('Phone')}
-            className="bg-brand-charcoal hover:bg-black text-white font-extrabold text-xs px-3 py-2.5 rounded-xl shadow flex items-center gap-1.5 transition-all"
+            className="w-full bg-brand-charcoal hover:bg-black text-white font-extrabold text-xs px-3 py-2.5 rounded-xl shadow flex items-center justify-center gap-1.5 transition-all"
             title="Call EaseLand"
           >
-            <Phone className="w-4 h-4 text-brand-yellow" />
+            <Phone className="w-4 h-4 text-brand-yellow shrink-0" />
             <span>Call</span>
           </a>
         </div>

@@ -455,12 +455,12 @@ export default function PropertiesSearchPage({
               </button>
 
               {/* Sort Dropdown (Renders visible label at exact Filters font size while keeping transparent select for native mobile picker without iOS 16px zoom) */}
-              <div className="relative h-9 sm:h-10 w-full md:w-auto md:min-w-[165px] flex items-center justify-center bg-slate-900 text-white rounded-xl border border-slate-700 hover:bg-slate-800 focus-within:border-amber-400 transition-all px-2 sm:px-3 min-w-0">
-                <div className="flex items-center justify-center gap-1.5 min-w-0 w-full pointer-events-none">
+              <div className="relative h-9 sm:h-10 w-full md:w-auto md:min-w-[165px] flex items-center justify-center bg-slate-900 text-white rounded-xl border border-slate-700 hover:bg-slate-800 focus-within:border-amber-400 transition-all px-1.5 sm:px-3 min-w-0">
+                <div className="flex items-center justify-center gap-1 sm:gap-1.5 min-w-0 w-full pointer-events-none">
                   <span className="text-[11px] sm:text-xs font-bold leading-none truncate">
                     {SORT_OPTION_LABELS[searchState.sortBy || 'newest'] || 'Newest First'}
                   </span>
-                  <ArrowUpDown className="w-3.5 h-3.5 text-gray-400 shrink-0" />
+                  <ArrowUpDown className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-gray-400 shrink-0" />
                 </div>
                 <select
                   aria-label="Sort properties"
