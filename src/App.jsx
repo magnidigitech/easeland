@@ -472,6 +472,11 @@ export default function App() {
     try {
       let targetPath = '/';
       if (resolvedPage === 'property-detail' && resolvedPropId) {
+        const currentBasePath = (window.location.pathname || '').toLowerCase();
+        if (!currentBasePath.startsWith('/properties') && !currentBasePath.startsWith('/map')) {
+          const fallbackPropsPath = searchStateToUrlParams(activeFilterState) || '/properties';
+          window.history.pushState(null, '', fallbackPropsPath);
+        }
         targetPath = `/property/${resolvedPropId}`;
       } else if (resolvedPage === 'map' || resolvedPage === 'properties') {
         const targetSearch = searchStateToUrlParams(activeFilterState);
@@ -532,6 +537,7 @@ export default function App() {
 
   const syncStateFromUrl = () => {
     const route = getInitialPageState();
+    setIsMapPropertyPopupOpen(false);
     setActivePage(route.page);
     if (route.propId) {
       setActivePropertyId(route.propId);

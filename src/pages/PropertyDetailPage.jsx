@@ -877,12 +877,12 @@ export default function PropertyDetailPage({ propertyId: propIdFromProps, onNavi
           <button
             onClick={() => {
               if (onNavigateMap) onNavigateMap();
-              else window.history.back();
+              else window.location.href = '/properties';
             }}
-            className="inline-flex items-center gap-2 text-xs font-bold text-gray-300 hover:text-brand-yellow transition-colors"
+            className="inline-flex items-center gap-2 text-xs font-bold text-gray-300 hover:text-brand-yellow transition-colors cursor-pointer"
           >
             <ChevronLeft className="w-4 h-4" />
-            <span>Back to Marketplace Search</span>
+            <span>Back to Properties</span>
           </button>
 
           {/* VERIFIED BY EASELAND BADGE */}

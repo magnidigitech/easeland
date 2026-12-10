@@ -33,6 +33,10 @@ test('getInitialPageState parses properties search page URL with filters when pa
   assert.strictEqual(res.filters?.city, 'Hyderabad');
   assert.strictEqual(res.filters?.purpose, 'SALE');
   assert.strictEqual(res.filters?.propertyType, 'APARTMENT');
+
+  const pwaShortcutLoc = { pathname: '/', search: '?page=properties&source=pwa_shortcut', hash: '' };
+  const pwaShortcutRes = getInitialPageState(pwaShortcutLoc);
+  assert.strictEqual(pwaShortcutRes.page, 'map');
 });
 
 test('getInitialPageState parses informational and transactional pages when pasted into new tab', () => {

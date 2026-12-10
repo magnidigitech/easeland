@@ -426,32 +426,32 @@ export default function PropertiesSearchPage({
               </div>
             )}
 
-            {/* Filter & View Mode Controls */}
-            <div className="flex items-center gap-1.5 sm:gap-2 w-full md:w-auto justify-between md:justify-end shrink-0">
+            {/* Filter & View Mode Controls (Equal width & height on mobile, matching font size) */}
+            <div className="grid grid-cols-3 gap-1.5 sm:gap-2 w-full md:flex md:items-center md:w-auto md:justify-end shrink-0">
               <button
                 onClick={() => setFilterPanelOpen(prev => !prev)}
-                className={'flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-xl text-xs font-bold border transition-all shrink-0 ' + (
+                className={'h-9 sm:h-10 w-full md:w-auto flex items-center justify-center gap-1.5 px-2 sm:px-3.5 rounded-xl text-[11px] sm:text-xs font-bold leading-none border transition-all whitespace-nowrap ' + (
                   filterPanelOpen
                     ? 'bg-brand-yellow text-brand-charcoal border-brand-yellow shadow-md ring-2 ring-brand-yellow/30'
                     : 'bg-gray-800 hover:bg-gray-700 text-white border-gray-700'
                 )}
                 title={filterPanelOpen ? 'Close filters' : 'Open filters'}
               >
-                <SlidersHorizontal className={'w-3.5 h-3.5 sm:w-4 sm:h-4 ' + (filterPanelOpen ? 'text-brand-charcoal' : 'text-brand-yellow')} />
+                <SlidersHorizontal className={'w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 ' + (filterPanelOpen ? 'text-brand-charcoal' : 'text-brand-yellow')} />
                 <span>Filters</span>
                 {activeFilterCount > 0 && (
-                  <span className="w-4 h-4 sm:w-5 sm:h-5 bg-white text-slate-900 rounded-full text-[10px] font-black flex items-center justify-center shadow-sm">
+                  <span className="w-4 h-4 bg-white text-slate-900 rounded-full text-[10px] font-black flex items-center justify-center shadow-sm shrink-0">
                     {activeFilterCount}
                   </span>
                 )}
               </button>
 
-              {/* Sort Dropdown */}
-              <div className="relative shrink-0 min-w-0 max-w-[130px] sm:max-w-none">
+              {/* Sort Dropdown (Matches Filters height & font size) */}
+              <div className="relative h-9 sm:h-10 w-full md:w-auto md:min-w-[165px] flex items-center min-w-0">
                 <select
                   value={searchState.sortBy || 'newest'}
                   onChange={(e) => handleSortChange(e.target.value)}
-                  className="w-full appearance-none bg-slate-900 text-white text-xs font-bold py-1.5 sm:py-2 pl-2.5 sm:pl-3 pr-7 sm:pr-8 rounded-xl border border-slate-700 focus:outline-none focus:border-amber-400 cursor-pointer truncate"
+                  className="w-full h-full appearance-none bg-slate-900 text-white text-[11px] sm:text-xs font-bold leading-none pl-2.5 sm:pl-3 pr-6 sm:pr-8 rounded-xl border border-slate-700 focus:outline-none focus:border-amber-400 cursor-pointer"
                 >
                   <option value="newest" className="bg-slate-900 text-white font-bold">Newest First</option>
                   <option value="price_asc" className="bg-slate-900 text-white font-bold">Price: Low to High</option>
@@ -459,17 +459,17 @@ export default function PropertiesSearchPage({
                   <option value="area_asc" className="bg-slate-900 text-white font-bold">Area: Small to Large</option>
                   <option value="area_desc" className="bg-slate-900 text-white font-bold">Area: Large to Small</option>
                 </select>
-                <ArrowUpDown className="w-3.5 h-3.5 text-gray-400 absolute right-2 top-2 sm:top-2.5 pointer-events-none" />
+                <ArrowUpDown className="w-3.5 h-3.5 text-gray-400 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" />
               </div>
 
-              {/* Mobile View Switcher (List vs Map) */}
-              <div className="flex md:hidden items-center bg-gray-800 p-0.5 rounded-xl border border-gray-700 shrink-0">
+              {/* Mobile View Switcher (List vs Map, Equal Size with Filters & Sort) */}
+              <div className="grid grid-cols-2 md:hidden h-9 sm:h-10 w-full items-stretch bg-gray-800 p-0.5 rounded-xl border border-gray-700">
                 <button
                   onClick={() => {
                     setViewMode('list');
                     setIsSidePanelOpen(true);
                   }}
-                  className={'p-1.5 rounded-lg text-xs font-bold flex items-center gap-1 transition-colors ' + (
+                  className={'h-full w-full rounded-[10px] text-[11px] sm:text-xs font-bold flex items-center justify-center transition-colors ' + (
                     isSidePanelOpen ? 'bg-brand-yellow text-brand-charcoal shadow-sm' : 'text-gray-400 hover:text-white'
                   )}
                   title="View Property List"
@@ -482,7 +482,7 @@ export default function PropertiesSearchPage({
                     setViewMode('map');
                     setIsSidePanelOpen(false);
                   }}
-                  className={'p-1.5 rounded-lg text-xs font-bold flex items-center gap-1 transition-colors ' + (
+                  className={'h-full w-full rounded-[10px] text-[11px] sm:text-xs font-bold flex items-center justify-center transition-colors ' + (
                     !isSidePanelOpen ? 'bg-brand-yellow text-brand-charcoal shadow-sm' : 'text-gray-400 hover:text-white'
                   )}
                   title="View Map"

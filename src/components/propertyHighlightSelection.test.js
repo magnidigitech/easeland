@@ -188,4 +188,29 @@ describe('EaseLand Map Property Single-Selection & Highlighting Suite', () => {
       'PropertiesSearchPage.jsx must hide its top search header when full-screen preview popup is open'
     );
   });
+
+  it('8. Uses equal sizing & font for Filters/Sort/Toggle, removes Universal Map Discovery, matches Properties Found size to Show Property List, and backs to Properties from detail page', () => {
+    const mapEngineContent = fs.readFileSync(path.join(rootDir, 'src', 'components', 'UniversalMapEngine.jsx'), 'utf8');
+    const searchPageContent = fs.readFileSync(path.join(rootDir, 'src', 'pages', 'PropertiesSearchPage.jsx'), 'utf8');
+    const detailPageContent = fs.readFileSync(path.join(rootDir, 'src', 'pages', 'PropertyDetailPage.jsx'), 'utf8');
+    const appContent = fs.readFileSync(path.join(rootDir, 'src', 'App.jsx'), 'utf8');
+
+    assert.ok(!mapEngineContent.includes('Universal Map Discovery'), 'Universal Map Discovery heading must be removed');
+    assert.ok(
+      mapEngineContent.includes('<h2 className="text-xs font-extrabold text-white">') &&
+      mapEngineContent.includes('font-extrabold text-xs px-4 py-2.5'),
+      'Properties Found heading must match Show Property List font size (text-xs font-extrabold)'
+    );
+    assert.ok(
+      searchPageContent.includes('grid grid-cols-3 gap-1.5 sm:gap-2 w-full') &&
+      searchPageContent.includes('h-9 sm:h-10 w-full') &&
+      searchPageContent.includes('text-[11px] sm:text-xs font-bold leading-none'),
+      'Filters, Newest First dropdown, and View Toggle must share equal height/width sizing and font size on mobile'
+    );
+    assert.ok(
+      detailPageContent.includes('Back to Properties') &&
+      appContent.includes('if (!currentBasePath.startsWith(\'/properties\') && !currentBasePath.startsWith(\'/map\'))'),
+      'Navigating back from Dedicated Property Page must return to Properties instead of Home'
+    );
+  });
 });

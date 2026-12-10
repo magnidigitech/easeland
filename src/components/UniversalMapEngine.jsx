@@ -1274,16 +1274,10 @@ export default function UniversalMapEngine({
         )}>
           
           {/* LIST HEADER WITH CLOSE TOGGLE BUTTON */}
-          <div className="p-4 border-b border-gray-100 bg-brand-charcoal text-white flex items-center justify-between">
-            <div>
-              <div className="flex items-center gap-1.5 text-xs text-brand-yellow font-extrabold uppercase tracking-wider">
-                <ShieldCheck className="w-4 h-4" />
-                <span>Universal Map Discovery</span>
-              </div>
-              <h2 className="text-lg font-extrabold text-white">
-                {filters?.cleared ? '0 Properties (Filters Cleared)' : (displayProperties.length + ' Properties Found')}
-              </h2>
-            </div>
+          <div className="px-4 py-3 border-b border-gray-100 bg-brand-charcoal text-white flex items-center justify-between">
+            <h2 className="text-xs font-extrabold text-white">
+              {filters?.cleared ? '0 Properties (Filters Cleared)' : (displayProperties.length + ' Properties Found')}
+            </h2>
 
             <button
               onClick={() => setIsSidePanelOpen(false)}

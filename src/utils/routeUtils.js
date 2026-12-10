@@ -45,7 +45,7 @@ export function parseRouteFromUrl(customLocation = null) {
     return { page: 'property-detail', propId: propertyMatch[1], filters: null, tab: 'overview' };
   }
 
-  if (cleanPath.startsWith('/properties') || cleanPath.startsWith('/map')) {
+  if (cleanPath.startsWith('/properties') || cleanPath.startsWith('/map') || pageParam === 'properties' || pageParam === 'map') {
     const parsedFilters = urlParamsToSearchState(search);
     return { page: 'map', propId: null, filters: parsedFilters, tab: 'overview' };
   }
