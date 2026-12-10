@@ -8,7 +8,7 @@ export default function Navbar({ activePage, setActivePage, wishlistCount, user,
   const [siteConfig, setSiteConfig] = useState(mockApi.getSiteConfig());
   const [hoveredNav, setHoveredNav] = useState(null);
   const [canInstallPwa, setCanInstallPwa] = useState(false);
-  const [isPwaRunning, setIsPwaRunning] = useState(false);
+  const [isPwaRunning, setIsPwaRunning] = useState(() => isPwaInstalled());
   const drawerRef = useRef(null);
 
   // Auto-close mobile menu when scrolling past down it
@@ -63,11 +63,16 @@ export default function Navbar({ activePage, setActivePage, wishlistCount, user,
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const installed = isPwaInstalled();
-    setIsPwaRunning(installed);
-    if (!installed && (hasDeferredPrompt() || isIOSDevice())) {
-      setCanInstallPwa(true);
-    }
+    const syncPwaState = () => {
+      const installed = isPwaInstalled();
+      setIsPwaRunning(installed);
+      if (!installed && (hasDeferredPrompt() || isIOSDevice())) {
+        setCanInstallPwa(true);
+      } else if (installed) {
+        setCanInstallPwa(false);
+      }
+    };
+    syncPwaState();
     const handleInstallable = () => {
       if (!isPwaInstalled()) setCanInstallPwa(true);
     };
@@ -75,9 +80,18 @@ export default function Navbar({ activePage, setActivePage, wishlistCount, user,
       setIsPwaRunning(true);
       setCanInstallPwa(false);
     };
+    const standaloneMedia = typeof window.matchMedia === 'function'
+      ? window.matchMedia('(display-mode: standalone)')
+      : null;
+    if (standaloneMedia?.addEventListener) {
+      standaloneMedia.addEventListener('change', syncPwaState);
+    }
     window.addEventListener('easeland-pwa-installable', handleInstallable);
     window.addEventListener('easeland-pwa-installed', handleInstalled);
     return () => {
+      if (standaloneMedia?.removeEventListener) {
+        standaloneMedia.removeEventListener('change', syncPwaState);
+      }
       window.removeEventListener('easeland-pwa-installable', handleInstallable);
       window.removeEventListener('easeland-pwa-installed', handleInstalled);
     };
@@ -390,24 +404,41 @@ export default function Navbar({ activePage, setActivePage, wishlistCount, user,
 
           {/* MOBILE & TABLET PWA MENU TOGGLE */}
           <div className="flex lg:hidden items-center gap-1.5 sm:gap-2">
-            {user && (
+            {isPwaRunning ? (
               <button
                 type="button"
-                onClick={() => onOpenProfileSettings && onOpenProfileSettings('security')}
-                className="p-2 text-slate-700 hover:text-amber-600 hover:bg-slate-100 rounded-xl transition-colors cursor-pointer"
-                aria-label="Security & Password Settings"
-                title="Security & Password Settings"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  setActivePage('properties');
+                }}
+                className="p-2 text-brand-charcoal hover:text-amber-600 hover:bg-slate-100 rounded-xl transition-colors cursor-pointer"
+                aria-label="Search properties"
+                title="Search Properties"
               >
-                <Settings className="w-5 h-5" />
+                <Search className="w-5 h-5 stroke-[2.25]" />
               </button>
+            ) : (
+              <>
+                {user && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenProfileSettings && onOpenProfileSettings('security')}
+                    className="p-2 text-slate-700 hover:text-amber-600 hover:bg-slate-100 rounded-xl transition-colors cursor-pointer"
+                    aria-label="Security & Password Settings"
+                    title="Security & Password Settings"
+                  >
+                    <Settings className="w-5 h-5" />
+                  </button>
+                )}
+                <button
+                  onClick={onPostPropertyClick}
+                  className="bg-brand-yellow hover:bg-brand-yellowHover text-brand-charcoal font-black text-xs px-3.5 py-2 rounded-xl shadow-sm border border-amber-300/80 shrink-0 whitespace-nowrap flex items-center gap-1.5 transition-all transform active:scale-95 cursor-pointer"
+                >
+                  <PlusCircle className="w-3.5 h-3.5 stroke-[2.5]" />
+                  <span>Post</span>
+                </button>
+              </>
             )}
-            <button
-              onClick={onPostPropertyClick}
-              className="bg-brand-yellow hover:bg-brand-yellowHover text-brand-charcoal font-black text-xs px-3.5 py-2 rounded-xl shadow-sm border border-amber-300/80 shrink-0 whitespace-nowrap flex items-center gap-1.5 transition-all transform active:scale-95 cursor-pointer"
-            >
-              <PlusCircle className="w-3.5 h-3.5 stroke-[2.5]" />
-              <span>Post</span>
-            </button>
             <button
               onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
               className="p-2 text-brand-charcoal hover:text-slate-950 rounded-xl hover:bg-slate-100 transition-colors cursor-pointer"

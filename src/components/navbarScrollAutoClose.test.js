@@ -169,4 +169,27 @@ describe('EaseLand Navbar Hamburger Menu Auto-Close on Scroll Suite', () => {
     handleScroll(666, 1500);
     assert.strictEqual(mobileMenuOpen, false, 'Menu must auto-close when user actively scrolls down past threshold after opening');
   });
+
+  it('7. Verifies PWA-only header replaces Gear Icon & Post button with Search Icon while keeping web browser header untouched', () => {
+    const navbarPath = path.join(rootDir, 'src', 'components', 'Navbar.jsx');
+    const content = fs.readFileSync(navbarPath, 'utf8');
+
+    assert.ok(content.includes('useState(() => isPwaInstalled())'), 'Navbar.jsx must initialize isPwaRunning synchronously from isPwaInstalled()');
+
+    const mobileBarStart = content.indexOf('<div className="flex lg:hidden items-center gap-1.5 sm:gap-2">');
+    assert.ok(mobileBarStart !== -1, 'Mobile & tablet top action bar must exist');
+    const mobileBarSlice = content.slice(mobileBarStart, content.indexOf('aria-label="Toggle navigation menu"', mobileBarStart));
+
+    assert.ok(mobileBarSlice.includes('{isPwaRunning ? ('), 'Mobile bar must branch strictly on isPwaRunning');
+    const pwaBranch = mobileBarSlice.slice(mobileBarSlice.indexOf('{isPwaRunning ? ('), mobileBarSlice.indexOf(') : ('));
+    const webBranch = mobileBarSlice.slice(mobileBarSlice.indexOf(') : ('));
+
+    assert.ok(pwaBranch.includes('<Search'), 'PWA branch must render Search icon button');
+    assert.ok(pwaBranch.includes("setActivePage('properties')"), 'PWA Search icon must navigate to properties search');
+    assert.ok(!pwaBranch.includes('<Settings'), 'PWA branch must not render Settings gear icon');
+    assert.ok(!pwaBranch.includes('<span>Post</span>'), 'PWA branch must not render Post button');
+
+    assert.ok(webBranch.includes('<Settings'), 'Non-PWA mobile/web branch must keep Settings gear icon');
+    assert.ok(webBranch.includes('<span>Post</span>'), 'Non-PWA mobile/web branch must keep Post button');
+  });
 });
