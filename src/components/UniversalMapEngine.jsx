@@ -17,7 +17,7 @@ import {
   getPropertyPhotosList,
   getPropertyVideosList
 } from '../utils/categoryUtils';
-import { matchesSearchFilters, isPropertyDeleted, isPropertyPubliclyVisible } from '../utils/filterMatchingUtils.js';
+import { matchesSearchFilters, isPropertyDeleted, isPropertyPubliclyVisible, sortProperties } from '../utils/filterMatchingUtils.js';
 import { CANONICAL_AMENITIES } from '../firebase/specificationsConfig.js';
 
 // Helper: Create custom EaseLand circular cluster badge with property count
@@ -107,22 +107,11 @@ export default function UniversalMapEngine({
   const searchRadiusCircleRef = useRef(null);
   const distanceRouteLineRef = useRef(null);
 
-  // Guarantee ZERO duplicate listings in sidebar drawer or on map canvas, filtered by active search filters
+  // Guarantee ZERO duplicate listings in sidebar drawer or on map canvas, filtered & sorted by active search state
   const displayProperties = useMemo(() => {
     const raw = deduplicateProperties(properties);
     const filtered = raw.filter(p => !isPropertyDeleted(p) && !isFakeProperty(p) && isPropertyPubliclyVisible(p) && matchesSearchFilters(p, filters));
-    const hasDistanceSearch = filters?.radiusKm != null || filters?.referenceLat != null || filters?.nearbyPlace;
-    if (hasDistanceSearch) {
-      filtered.sort((a, b) => {
-        if (a.distKm != null && b.distKm != null) {
-          return a.distKm - b.distKm;
-        }
-        if (a.distKm != null) return -1;
-        if (b.distKm != null) return 1;
-        return 0;
-      });
-    }
-    return filtered;
+    return sortProperties(filtered, filters);
   }, [properties, filters]);
 
   const [internalSidePanelOpen, setInternalSidePanelOpen] = useState(!hideSidePanel);

@@ -6,7 +6,7 @@ import DynamicFilterPanel from '../components/DynamicFilterPanel';
 import HeroSearch from '../components/HeroSearch';
 import { mockApi, deduplicateProperties, isFakeProperty } from '../services/mockApi';
 import { useAuth } from '../context/AuthContext';
-import { searchPublicProperties, validateSortCompatibility } from '../firebase/searchService.js';
+import { searchPublicProperties } from '../firebase/searchService.js';
 import { searchStateToUrlParams, urlParamsToSearchState, createDefaultFilterState } from '../firebase/searchUrl.js';
 import { getUserWishlist, addWishlistProperty, removeWishlistProperty } from '../firebase/wishlistService.js';
 import { searchLocationQuery, extractCoordinates, resolvePlaceCoordinates, calculateDistanceKm } from '../services/locationProvider.js';
@@ -17,7 +17,7 @@ import {
   MapPin, Map as MapIcon, List, RotateCcw, AlertCircle, Sparkles, Building, Loader2
 } from 'lucide-react';
 
-import { matchesSearchFilters, isPropertyPubliclyVisible, isPropertyDeleted } from '../utils/filterMatchingUtils.js';
+import { matchesSearchFilters, isPropertyPubliclyVisible, isPropertyDeleted, sortProperties } from '../utils/filterMatchingUtils.js';
 import { isPwaInstalled, subscribeToPwaStateChange } from '../utils/pwaManager.js';
 export { matchesSearchFilters, isPropertyPubliclyVisible, isPropertyDeleted };
 
@@ -227,34 +227,7 @@ export default function PropertiesSearchPage({
         return isPropertyPubliclyVisible(p) && matchesSearchFilters(p, stateToUse);
       });
 
-      const combined = deduplicateProperties(liveProperties);
-
-      // Sort properties based on sortBy selection
-      const sortBy = stateToUse.sortBy || 'newest';
-      const hasValidRadius = stateToUse.radiusKm != null && stateToUse.radiusKm !== '' && stateToUse.radiusKm !== 'any' && !isNaN(Number(stateToUse.radiusKm)) && Number(stateToUse.radiusKm) > 0;
-      const hasDistanceSearch = hasValidRadius || Boolean(stateToUse.referencePlace);
-      combined.sort((a, b) => {
-        const priceA = Number(a.price) || 0;
-        const priceB = Number(b.price) || 0;
-        const areaA = Number(a.area || a.areaSqFt) || 0;
-        const areaB = Number(b.area || b.areaSqFt) || 0;
-
-        if (sortBy === 'price_asc') return priceA - priceB;
-        if (sortBy === 'price_desc') return priceB - priceA;
-        if (sortBy === 'area_asc') return areaA - areaB;
-        if (sortBy === 'area_desc') return areaB - areaA;
-
-        // If distance/radius search is active, sort closest properties first
-        if (hasDistanceSearch) {
-          if (a.distKm != null && b.distKm != null) {
-            return a.distKm - b.distKm;
-          }
-          if (a.distKm != null) return -1;
-          if (b.distKm != null) return 1;
-        }
-
-        return 0; // Default: preserve search order
-      });
+      const combined = sortProperties(deduplicateProperties(liveProperties), stateToUse);
 
       setProperties(combined);
       setHasMore(false);
@@ -337,22 +310,11 @@ export default function PropertiesSearchPage({
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  // Handle Sort Change
+  // Handle Sort Change (all 5 sort modes work in-memory across merged PostgreSQL/Firestore/Local listings)
   const handleSortChange = (newSort) => {
-    const hasPriceRange = searchState.minPrice != null || searchState.maxPrice != null;
-    const hasAreaRange = searchState.minAreaSqFt != null || searchState.maxAreaSqFt != null || searchState.minArea != null || searchState.maxArea != null;
-
-    const check = validateSortCompatibility(newSort, hasPriceRange, hasAreaRange);
-
-    if (!check.compatible) {
-      setWishlistNotice(check.reason || "This sorting option isn't available with your current filters.");
-      setTimeout(() => setWishlistNotice(null), 4000);
-      return;
-    }
-
     setSearchState(prev => ({
       ...prev,
-      sortBy: newSort
+      sortBy: newSort || 'newest'
     }));
   };
 

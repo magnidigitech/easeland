@@ -3,6 +3,7 @@ import assert from 'node:assert';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { sortProperties } from '../utils/filterMatchingUtils.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -240,6 +241,36 @@ describe('EaseLand Map Property Single-Selection & Highlighting Suite', () => {
       mapEngineContent.includes("subView !== 'preview'") &&
       mapEngineContent.includes("easelandSubView: 'list'"),
       'UniversalMapEngine must push easelandSubView=preview, close on Back, and replace with list before opening Dedicated Property Page'
+    );
+  });
+
+  it('11. Sorts properties accurately by newest, price (asc/desc), and unit-normalized area (asc/desc) with zero/missing values last', () => {
+    const sample = [
+      { id: 'acre-plot', price: 9000000, area: 2, areaUnit: 'acres', createdAt: '2026-12-01T10:00:00Z' },
+      { id: 'small-flat', price: 3500000, area: 1200, areaUnit: 'sq ft', createdAt: '2026-12-05T10:00:00Z' },
+      { id: 'mid-sqyd', pricing: { totalPrice: 6000000 }, area: 200, areaUnit: 'sq yd', createdAt: '2026-12-10T10:00:00Z' },
+      { id: 'venture-no-price', price: 0, area: 0, createdAt: '2026-12-08T10:00:00Z' }
+    ];
+
+    assert.deepEqual(
+      sortProperties(sample, { sortBy: 'newest' }).map(p => p.id),
+      ['mid-sqyd', 'venture-no-price', 'small-flat', 'acre-plot']
+    );
+    assert.deepEqual(
+      sortProperties(sample, { sortBy: 'price_asc' }).map(p => p.id),
+      ['small-flat', 'mid-sqyd', 'acre-plot', 'venture-no-price']
+    );
+    assert.deepEqual(
+      sortProperties(sample, { sortBy: 'price_desc' }).map(p => p.id),
+      ['acre-plot', 'mid-sqyd', 'small-flat', 'venture-no-price']
+    );
+    assert.deepEqual(
+      sortProperties(sample, { sortBy: 'area_asc' }).map(p => p.id),
+      ['small-flat', 'mid-sqyd', 'acre-plot', 'venture-no-price']
+    );
+    assert.deepEqual(
+      sortProperties(sample, { sortBy: 'area_desc' }).map(p => p.id),
+      ['acre-plot', 'mid-sqyd', 'small-flat', 'venture-no-price']
     );
   });
 });

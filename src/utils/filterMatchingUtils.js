@@ -762,3 +762,117 @@ export function matchesSearchFilters(p, searchState = {}) {
   return true;
 }
 
+function parseNumericValue(val) {
+  if (val == null || val === '') return 0;
+  if (typeof val === 'number') return Number.isFinite(val) ? val : 0;
+  const cleaned = String(val).replace(/,/g, '').trim();
+  const num = Number(cleaned);
+  return Number.isFinite(num) ? num : 0;
+}
+
+/**
+ * Extracts normalized numeric property price (INR), returning 0 if unavailable/variable.
+ */
+export function extractPropertyPrice(p) {
+  if (!p) return 0;
+  return (
+    parseNumericValue(p.price) ||
+    parseNumericValue(p.pricing?.totalPrice) ||
+    parseNumericValue(p.pricing?.expectedPrice) ||
+    parseNumericValue(p.pricing?.price) ||
+    parseNumericValue(p.expectedPrice) ||
+    0
+  );
+}
+
+/**
+ * Extracts normalized property area in Sq Ft across units (sq ft, sq yd, acres, cents, etc.).
+ */
+export function extractPropertyAreaSqFt(p) {
+  if (!p) return 0;
+  const directSqFt =
+    parseNumericValue(p.areaSqFt) ||
+    parseNumericValue(p.dimensions?.areaSqFt) ||
+    parseNumericValue(p.dimensions?.totalAreaSqFt) ||
+    parseNumericValue(p.specs?.areaSqFt);
+  if (directSqFt > 0) return directSqFt;
+
+  const rawArea =
+    parseNumericValue(p.area) ||
+    parseNumericValue(p.specs?.area) ||
+    parseNumericValue(p.dimensions?.area);
+  if (rawArea <= 0) return 0;
+
+  const unit = p.areaUnit || p.specs?.areaUnit || p.dimensions?.areaUnit || 'sq ft';
+  return convertAreaToSqFt(rawArea, unit) || rawArea;
+}
+
+/**
+ * Extracts best available creation/publish timestamp in epoch ms for Newest First sorting.
+ */
+export function extractPropertyTimestampMs(p) {
+  if (!p) return 0;
+  const candidates = [p.createdAt, p.submittedAt, p.publishedAt, p.approvedAt, p.updatedAt];
+  for (const raw of candidates) {
+    if (!raw) continue;
+    if (typeof raw === 'number' && Number.isFinite(raw)) return raw;
+    if (typeof raw?.toMillis === 'function') return raw.toMillis();
+    if (typeof raw?.seconds === 'number') return raw.seconds * 1000;
+    if (typeof raw?._seconds === 'number') return raw._seconds * 1000;
+    const parsed = Date.parse(String(raw));
+    if (!Number.isNaN(parsed)) return parsed;
+  }
+  return 0;
+}
+
+/**
+ * Deterministically sorts properties by sortBy (newest, price_asc, price_desc, area_asc, area_desc)
+ * while placing missing/zero price or area listings after priced/sized listings.
+ */
+export function sortProperties(list = [], searchState = {}) {
+  const items = Array.isArray(list) ? [...list] : [];
+  const sortBy = searchState?.sortBy || 'newest';
+  const rawRadius = searchState?.radiusKm;
+  const hasValidRadius =
+    rawRadius != null &&
+    rawRadius !== '' &&
+    rawRadius !== 'any' &&
+    !Number.isNaN(Number(rawRadius)) &&
+    Number(rawRadius) > 0;
+  const hasDistanceSearch =
+    hasValidRadius ||
+    Boolean(searchState?.referencePlace || searchState?.nearbyPlace || searchState?.referenceLat != null);
+
+  items.sort((a, b) => {
+    if (sortBy === 'price_asc' || sortBy === 'price_desc') {
+      const priceA = extractPropertyPrice(a);
+      const priceB = extractPropertyPrice(b);
+      if (priceA <= 0 && priceB <= 0) return extractPropertyTimestampMs(b) - extractPropertyTimestampMs(a);
+      if (priceA <= 0) return 1;
+      if (priceB <= 0) return -1;
+      return sortBy === 'price_asc' ? priceA - priceB : priceB - priceA;
+    }
+
+    if (sortBy === 'area_asc' || sortBy === 'area_desc') {
+      const areaA = extractPropertyAreaSqFt(a);
+      const areaB = extractPropertyAreaSqFt(b);
+      if (areaA <= 0 && areaB <= 0) return extractPropertyTimestampMs(b) - extractPropertyTimestampMs(a);
+      if (areaA <= 0) return 1;
+      if (areaB <= 0) return -1;
+      return sortBy === 'area_asc' ? areaA - areaB : areaB - areaA;
+    }
+
+    if (hasDistanceSearch) {
+      if (a.distKm != null && b.distKm != null && a.distKm !== b.distKm) {
+        return a.distKm - b.distKm;
+      }
+      if (a.distKm != null && b.distKm == null) return -1;
+      if (b.distKm != null && a.distKm == null) return 1;
+    }
+
+    return extractPropertyTimestampMs(b) - extractPropertyTimestampMs(a);
+  });
+
+  return items;
+}
+
