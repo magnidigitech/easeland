@@ -214,4 +214,13 @@ describe('EaseLand Map Property Single-Selection & Highlighting Suite', () => {
       'Navigating back from Dedicated Property Page must return to Properties instead of Home'
     );
   });
+
+  it('9. Places card header verification and category badges in a gapped flex row so they never overlap', () => {
+    const mapEngineContent = fs.readFileSync(path.join(rootDir, 'src', 'components', 'UniversalMapEngine.jsx'), 'utf8');
+
+    assert.ok(
+      mapEngineContent.includes('absolute top-2.5 left-2.5 right-2.5 z-10 flex items-center justify-between gap-2 flex-wrap'),
+      'Card verification and category badges must use a gapped flex-wrap header row instead of colliding absolute badges'
+    );
+  });
 });

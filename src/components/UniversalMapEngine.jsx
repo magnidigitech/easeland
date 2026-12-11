@@ -1344,30 +1344,32 @@ export default function UniversalMapEngine({
                         className="relative z-1 w-full h-full object-contain p-2 group-hover:scale-105 transition-transform duration-300"
                       />
                       
-                      <div className="absolute top-3 left-3 bg-slate-950 text-[10px] font-black uppercase tracking-widest px-2.5 py-1 rounded-lg flex items-center gap-1 shadow-md border border-amber-400/40">
-                        <ShieldCheck className="w-3.5 h-3.5 text-amber-400" />
-                        <span className="text-metallic-gold font-black">
-                          {prop.verificationStatus || 'PLATFORM VERIFIED'}
-                        </span>
-                      </div>
+                      <div className="absolute top-2.5 left-2.5 right-2.5 z-10 flex items-center justify-between gap-2 flex-wrap pointer-events-none">
+                        <div className="pointer-events-auto bg-slate-950 text-[9px] sm:text-[10px] font-black uppercase tracking-wide px-2 sm:px-2.5 py-1 rounded-lg flex items-center gap-1 shadow-md border border-amber-400/40 shrink-0">
+                          <ShieldCheck className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-amber-400 shrink-0" />
+                          <span className="text-metallic-gold font-black whitespace-nowrap">
+                            {prop.verificationStatus || 'PLATFORM VERIFIED'}
+                          </span>
+                        </div>
 
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          if (typeof setFilters === 'function') {
-                            const cat = getCategoryBadgeLabel(prop);
-                            setFilters(prev => ({
-                              ...prev,
-                              category: (prev.category === cat ? 'All' : cat)
-                            }));
-                          }
-                        }}
-                        className="absolute top-3 right-3 bg-slate-900/90 hover:bg-slate-800 text-amber-300 text-[10px] font-black uppercase tracking-wider px-2.5 py-1 rounded-lg border border-amber-400/30 shadow-md backdrop-blur-sm cursor-pointer transition-colors"
-                        title={'Filter by ' + getCategoryBadgeLabel(prop)}
-                      >
-                        {getCategoryBadgeLabel(prop)}
-                      </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (typeof setFilters === 'function') {
+                              const cat = getCategoryBadgeLabel(prop);
+                              setFilters(prev => ({
+                                ...prev,
+                                category: (prev.category === cat ? 'All' : cat)
+                              }));
+                            }
+                          }}
+                          className="pointer-events-auto bg-slate-900/90 hover:bg-slate-800 text-amber-300 text-[9px] sm:text-[10px] font-black uppercase tracking-wide px-2 sm:px-2.5 py-1 rounded-lg border border-amber-400/30 shadow-md backdrop-blur-sm cursor-pointer transition-colors max-w-full truncate"
+                          title={'Filter by ' + getCategoryBadgeLabel(prop)}
+                        >
+                          {getCategoryBadgeLabel(prop)}
+                        </button>
+                      </div>
 
                       <button
                         onClick={(e) => {
