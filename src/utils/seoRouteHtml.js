@@ -139,7 +139,7 @@ export function resolveRouteSeoDescriptor({
       indexable: true,
       robotsContent: 'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1',
       canonicalUrl: `${cleanOrigin}/`,
-      title: 'EaseLand (easeland.in) — Satellite-Verified Plots, Homes & Land in India',
+      title: 'EaseLand | Verified Plots, Homes & Land',
       description: 'Buy land and homes in India without guesswork. Inspect surveyed GPS plot borders, legal document audits & owner-direct deals on EaseLand.',
       h1: 'Find, Explore & Verify Properties Directly from Owners',
       lead: 'Inspect surveyed satellite plot polygons, audited title status, and real owner-listed plots, villas, flats, and farmlands across Guntur, Amaravati, Vijayawada, Hyderabad, and India.',
@@ -165,7 +165,7 @@ export function resolveRouteSeoDescriptor({
     if (category) scopeParts.push(category);
     const areaText = city || state || searchQ || 'India';
     const headlinePrefix = scopeParts.length > 0 ? scopeParts.join(' ') : 'Verified Properties';
-    const title = `${headlinePrefix} in ${areaText} | EaseLand Real Estate`;
+    const title = `${headlinePrefix} in ${areaText} | EaseLand`;
     const description = `Compare pricing, exact satellite plot borders, and legal check status for ${headlinePrefix.toLowerCase()} in ${areaText}. Connect directly with verified sellers on EaseLand.`;
     const canonicalPath = cleanPath === '/index.html' ? '/' : cleanPath;
     const canonicalQuery = buildFilterSearchQuery(params);
@@ -189,7 +189,7 @@ export function resolveRouteSeoDescriptor({
       indexable: true,
       robotsContent: 'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1',
       canonicalUrl: `${cleanOrigin}/buy`,
-      title: 'Buy Audited Plots, Villas, Flats & Land in India | EaseLand',
+      title: 'Buy Verified Properties | EaseLand',
       description: 'Step past unverified listings. Compare physically inspected plots, CRDA Amaravathi LPS layouts, villas & flats backed by satellite boundary maps.',
       h1: 'Buy Land, Plots & Homes Backed by On-Ground Verification',
       lead: 'Evaluate every property with surveyed GPS boundaries, title verification, and direct deal facilitation across Andhra Pradesh, Telangana & India.',
@@ -203,7 +203,7 @@ export function resolveRouteSeoDescriptor({
       indexable: true,
       robotsContent: 'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1',
       canonicalUrl: `${cleanOrigin}/rent`,
-      title: 'Rent Homes, Apartments & Commercial Spaces | EaseLand India',
+      title: 'Rent Verified Properties | EaseLand',
       description: 'Find move-in ready rental houses, flats, retail shops, and land leases verified directly with property owners in Guntur, Hyderabad & India.',
       h1: 'Rent Owner-Verified Homes & Commercial Properties',
       lead: 'Explore transparent residential and commercial rentals with verified property coordinates and direct owner scheduling.',
@@ -217,7 +217,7 @@ export function resolveRouteSeoDescriptor({
       indexable: true,
       robotsContent: 'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1',
       canonicalUrl: `${cleanOrigin}/sell`,
-      title: 'List & Verify Your Land or Home for Sale | EaseLand India',
+      title: 'Sell Your Property | EaseLand',
       description: 'Turn your plot, venture, or house into a trusted buyer-ready listing with satellite boundary delineation and audited records on EaseLand.',
       h1: 'Sell Your Property Faster with Verified Documentation',
       lead: 'Submit ownership papers for admin audit, map exact plot boundaries, and attract high-intent buyers directly on easeland.in.',
