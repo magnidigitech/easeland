@@ -223,4 +223,23 @@ describe('EaseLand Map Property Single-Selection & Highlighting Suite', () => {
       'Card verification and category badges must use a gapped flex-wrap header row instead of colliding absolute badges'
     );
   });
+
+  it('10. Pushes and pops history sub-views so Back from Map View or Property Preview Popup returns to Properties List', () => {
+    const mapEngineContent = fs.readFileSync(path.join(rootDir, 'src', 'components', 'UniversalMapEngine.jsx'), 'utf8');
+    const searchPageContent = fs.readFileSync(path.join(rootDir, 'src', 'pages', 'PropertiesSearchPage.jsx'), 'utf8');
+
+    assert.ok(
+      searchPageContent.includes("easelandSubView: 'map'") &&
+      searchPageContent.includes("subView === 'map'") &&
+      searchPageContent.includes('setIsSidePanelOpen(true)'),
+      'PropertiesSearchPage must push easelandSubView=map and restore Properties List on browser Back'
+    );
+    assert.ok(
+      mapEngineContent.includes("easelandSubView: 'preview'") &&
+      mapEngineContent.includes('closePropertyPreview') &&
+      mapEngineContent.includes("subView !== 'preview'") &&
+      mapEngineContent.includes("easelandSubView: 'list'"),
+      'UniversalMapEngine must push easelandSubView=preview, close on Back, and replace with list before opening Dedicated Property Page'
+    );
+  });
 });

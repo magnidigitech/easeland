@@ -106,6 +106,13 @@ export default function PropertiesSearchPage({
       }
       if (initialFilters.viewMode === 'map') {
         setIsSidePanelOpen(false);
+        if (typeof window !== 'undefined' && window.history.state?.easelandSubView !== 'map') {
+          window.history.pushState(
+            { ...(window.history.state || {}), easelandSubView: 'map' },
+            '',
+            window.location.pathname + window.location.search
+          );
+        }
       }
     }
   }, [initialFilters]);
@@ -279,6 +286,14 @@ export default function PropertiesSearchPage({
     const handlePopState = () => {
       const parsedState = urlParamsToSearchState(window.location.search);
       setSearchState(parsedState);
+      const subView = window.history.state?.easelandSubView;
+      if (subView === 'map') {
+        setIsSidePanelOpen(false);
+        setViewMode('map');
+      } else if (subView !== 'preview') {
+        setIsSidePanelOpen(true);
+        setViewMode('list');
+      }
     };
 
     const handlePropertyApproved = () => {
@@ -480,6 +495,10 @@ export default function PropertiesSearchPage({
               <div className="grid grid-cols-2 md:hidden h-9 sm:h-10 w-full items-stretch bg-gray-800 p-0.5 rounded-xl border border-gray-700">
                 <button
                   onClick={() => {
+                    if (typeof window !== 'undefined' && window.history.state?.easelandSubView === 'map') {
+                      window.history.back();
+                      return;
+                    }
                     setViewMode('list');
                     setIsSidePanelOpen(true);
                   }}
@@ -493,6 +512,13 @@ export default function PropertiesSearchPage({
                 </button>
                 <button
                   onClick={() => {
+                    if (typeof window !== 'undefined' && window.history.state?.easelandSubView !== 'map') {
+                      window.history.pushState(
+                        { ...(window.history.state || {}), easelandSubView: 'map' },
+                        '',
+                        window.location.pathname + window.location.search
+                      );
+                    }
                     setViewMode('map');
                     setIsSidePanelOpen(false);
                   }}

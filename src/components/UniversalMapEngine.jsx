@@ -148,16 +148,36 @@ export default function UniversalMapEngine({
     };
   }, [onPropertyPreviewChange]);
 
+  const closePropertyPreview = () => {
+    setSelectedPropertyPreview(null);
+    if (typeof window !== 'undefined' && window.history.state?.easelandSubView === 'preview') {
+      window.history.back();
+    }
+  };
+
   useEffect(() => {
     if (!selectedPropertyPreview || typeof window === 'undefined') return undefined;
     const handleKeyDown = (e) => {
       if (e.key === 'Escape') {
-        setSelectedPropertyPreview(null);
+        closePropertyPreview();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [selectedPropertyPreview]);
+
+  // Close preview popup on browser Back/Forward navigation so Back returns to properties list
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const handlePopState = () => {
+      const subView = window.history.state?.easelandSubView;
+      if (subView !== 'preview') {
+        setSelectedPropertyPreview(null);
+      }
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
 
   // Helper to center the map directly on a property with accurate viewport measurement
   const centerMapOnTarget = (targetProp, zoom = 17) => {
@@ -194,6 +214,13 @@ export default function UniversalMapEngine({
     setSelectedPropertyPreview(null);
 
     if (typeof window !== 'undefined' && window.innerWidth < 768) {
+      if (window.history.state?.easelandSubView !== 'map') {
+        window.history.pushState(
+          { ...(window.history.state || {}), easelandSubView: 'map' },
+          '',
+          window.location.pathname + window.location.search
+        );
+      }
       setIsSidePanelOpen(false);
     }
 
@@ -207,6 +234,13 @@ export default function UniversalMapEngine({
     setSelectedPropertyId(propId);
     setSelectedPropertyPreview(prop);
     setPreviewMediaIndex(0);
+    if (typeof window !== 'undefined' && window.history.state?.easelandSubView !== 'preview') {
+      window.history.pushState(
+        { ...(window.history.state || {}), easelandSubView: 'preview' },
+        '',
+        window.location.pathname + window.location.search
+      );
+    }
     centerMapOnTarget(prop, 17);
   };
 
@@ -1693,7 +1727,7 @@ export default function UniversalMapEngine({
             role="dialog"
             aria-modal="true"
             aria-label="Property Preview Details"
-            onClick={() => setSelectedPropertyPreview(null)}
+            onClick={closePropertyPreview}
             className="fixed inset-0 z-[80] w-full h-[100dvh] flex flex-col md:items-center md:justify-center md:bg-slate-950/65 md:backdrop-blur-sm"
           >
             <div
@@ -1714,7 +1748,7 @@ export default function UniversalMapEngine({
               </div>
 
               <button
-                onClick={() => setSelectedPropertyPreview(null)}
+                onClick={closePropertyPreview}
                 className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors shrink-0 cursor-pointer"
                 title="Close Details Card"
               >
@@ -1983,6 +2017,13 @@ export default function UniversalMapEngine({
                 onClick={() => {
                   const targetProp = selectedPropertyPreview;
                   setSelectedPropertyPreview(null);
+                  if (typeof window !== 'undefined' && window.history.state?.easelandSubView === 'preview') {
+                    window.history.replaceState(
+                      { ...(window.history.state || {}), easelandSubView: 'list' },
+                      '',
+                      window.location.pathname + window.location.search
+                    );
+                  }
                   onSelectProperty(targetProp);
                 }}
                 className="w-full bg-brand-yellow hover:bg-brand-yellowHover text-slate-900 font-black text-xs py-3 px-4 rounded-xl shadow-md transition-all flex items-center justify-center gap-2 group cursor-pointer"
