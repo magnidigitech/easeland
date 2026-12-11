@@ -184,8 +184,12 @@ describe('EaseLand GEO, SEO & Psychological Copywriting Compliance Suite', () =>
 
     const hubsSrc = fs.readFileSync(path.join(rootDir, 'src', 'components', 'RegionalHubsSection.jsx'), 'utf8');
     const catsSrc = fs.readFileSync(path.join(rootDir, 'src', 'components', 'PropertyCategoryCards.jsx'), 'utf8');
+    const navSrc = fs.readFileSync(path.join(rootDir, 'src', 'components', 'Navbar.jsx'), 'utf8');
+    const appSrc = fs.readFileSync(path.join(rootDir, 'src', 'App.jsx'), 'utf8');
     assert.ok(hubsSrc.includes('href={`/?city='), 'RegionalHubsSection must use crawlable <a href> links');
     assert.ok(catsSrc.includes('href={`/?category='), 'PropertyCategoryCards must use crawlable <a href> links');
+    assert.ok(navSrc.includes('href="/buy"') && navSrc.includes('href="/rent"') && navSrc.includes('href="/sell"'), 'Navbar must expose crawlable /buy, /rent, and /sell links');
+    assert.ok(appSrc.includes('href="/sell"') && appSrc.includes('href="/properties"') && appSrc.includes('href="/privacy-policy"'), 'App.jsx footer must expose crawlable semantic links');
 
     const gunturHydrated = hydrateRouteSeoHtml(baseHtml, { pathname: '/', search: '?city=Guntur' });
     assert.strictEqual(gunturHydrated.status, 200);

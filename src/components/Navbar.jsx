@@ -134,16 +134,22 @@ export default function Navbar({ activePage, setActivePage, wishlistCount, user,
               {/* Continuous 360-degree Rotating Neon Amber Conic Glow Beam */}
               <div className="absolute -inset-[150%] animate-rotate-glow bg-[conic-gradient(from_0deg,transparent_0_200deg,#f59e0b_280deg,#fef08a_360deg)] opacity-100 blur-[1px]" />
 
-              <button
-                onClick={() => setActivePage('buy')}
-                className={`relative z-10 px-4 sm:px-5 py-2 sm:py-2.5 rounded-[10px] text-xs font-black tracking-widest transition-all duration-200 transform select-none flex items-center gap-1.5 ${activePage === 'buy'
+              <a
+                href="/buy"
+                onClick={(e) => {
+                  if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                    e.preventDefault();
+                    setActivePage('buy');
+                  }
+                }}
+                className={`relative z-10 px-4 sm:px-5 py-2 sm:py-2.5 rounded-[10px] text-xs font-black tracking-widest transition-all duration-200 transform select-none flex items-center gap-1.5 no-underline ${activePage === 'buy'
                     ? 'bg-gradient-to-b from-teal-800 to-slate-950 text-amber-300 shadow-lg shadow-amber-500/40 scale-105 ring-1 ring-amber-400/60'
                     : 'bg-gradient-to-b from-teal-900 to-slate-950 text-white shadow-md hover:brightness-125 hover:scale-105 active:scale-95'
                   }`}
               >
                 <Search className="w-3.5 h-3.5 stroke-[2.5] text-amber-400" />
                 <span>{siteConfig?.navbar?.buyLabel || 'BUY'}</span>
-              </button>
+              </a>
 
               {/* POP-UP CARD FOR BUY */}
               {hoveredNav === 'buy' && (
@@ -182,16 +188,22 @@ export default function Navbar({ activePage, setActivePage, wishlistCount, user,
               {/* Continuous 360-degree Rotating Neon Cyan Conic Glow Beam */}
               <div className="absolute -inset-[150%] animate-rotate-glow bg-[conic-gradient(from_0deg,transparent_0_200deg,#06b6d4_280deg,#67e8f9_360deg)] opacity-100 blur-[1px]" />
 
-              <button
-                onClick={() => setActivePage('rent')}
-                className={`relative z-10 px-4 sm:px-5 py-2 sm:py-2.5 rounded-[10px] text-xs font-black tracking-widest transition-all duration-200 transform select-none flex items-center gap-1.5 ${activePage === 'rent'
+              <a
+                href="/rent"
+                onClick={(e) => {
+                  if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                    e.preventDefault();
+                    setActivePage('rent');
+                  }
+                }}
+                className={`relative z-10 px-4 sm:px-5 py-2 sm:py-2.5 rounded-[10px] text-xs font-black tracking-widest transition-all duration-200 transform select-none flex items-center gap-1.5 no-underline ${activePage === 'rent'
                     ? 'bg-gradient-to-b from-indigo-900 to-purple-950 text-cyan-300 shadow-lg shadow-cyan-500/40 scale-105 ring-1 ring-cyan-400/60'
                     : 'bg-gradient-to-b from-indigo-950 to-purple-950 text-white shadow-md hover:brightness-125 hover:scale-105 active:scale-95'
                   }`}
               >
                 <Key className="w-3.5 h-3.5 stroke-[2.5] text-cyan-400" />
                 <span>{siteConfig?.navbar?.rentLabel || 'RENT'}</span>
-              </button>
+              </a>
 
               {/* POP-UP CARD FOR RENT */}
               {hoveredNav === 'rent' && (
@@ -230,16 +242,22 @@ export default function Navbar({ activePage, setActivePage, wishlistCount, user,
               {/* Continuous 360-degree Rotating Neon Rose/Magenta Conic Glow Beam */}
               <div className="absolute -inset-[150%] animate-rotate-glow bg-[conic-gradient(from_0deg,transparent_0_200deg,#e11d48_280deg,#f472b6_360deg)] opacity-100 blur-[1px]" />
 
-              <button
-                onClick={() => setActivePage('sell')}
-                className={`relative z-10 px-4 sm:px-5 py-2 sm:py-2.5 rounded-[10px] text-xs font-black tracking-widest transition-all duration-200 transform select-none flex items-center gap-1.5 ${activePage === 'sell'
+              <a
+                href="/sell"
+                onClick={(e) => {
+                  if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                    e.preventDefault();
+                    setActivePage('sell');
+                  }
+                }}
+                className={`relative z-10 px-4 sm:px-5 py-2 sm:py-2.5 rounded-[10px] text-xs font-black tracking-widest transition-all duration-200 transform select-none flex items-center gap-1.5 no-underline ${activePage === 'sell'
                     ? 'bg-gradient-to-b from-amber-400 to-amber-500 text-slate-950 shadow-lg shadow-rose-500/40 scale-105 ring-1 ring-rose-400/60'
                     : 'bg-gradient-to-b from-amber-400 to-amber-500 text-slate-950 shadow-md hover:brightness-110 hover:scale-105 active:scale-95'
                   }`}
               >
                 <Tag className="w-3.5 h-3.5 stroke-[2.5] text-rose-950" />
                 <span>{siteConfig?.navbar?.sellLabel || 'SELL'}</span>
-              </button>
+              </a>
 
               {/* POP-UP CARD FOR SELL */}
               {hoveredNav === 'sell' && (
@@ -518,48 +536,76 @@ export default function Navbar({ activePage, setActivePage, wishlistCount, user,
             <PlusCircle className="w-4 h-4 stroke-[2.5]" />
             <span>POST PROPERTY LISTING</span>
           </button>
-          <button
-            onClick={() => { setActivePage('home'); setMobileMenuOpen(false); }}
-            className="block w-full text-left py-2 text-slate-800 font-semibold"
+          <a
+            href="/"
+            onClick={(e) => {
+              if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                e.preventDefault();
+                setActivePage('home');
+                setMobileMenuOpen(false);
+              }
+            }}
+            className="block w-full text-left py-2 text-slate-800 font-semibold no-underline"
           >
             Home
-          </button>
+          </a>
 
           {/* BUY (EMERALD GLOW MOBILE) */}
-          <button
-            onClick={() => { setActivePage('buy'); setMobileMenuOpen(false); }}
-            className="w-full text-left py-2.5 px-3 rounded-xl bg-emerald-50 text-emerald-900 border border-emerald-300 font-bold text-xs flex items-center justify-between shadow-[0_0_12px_rgba(16,185,129,0.2)]"
+          <a
+            href="/buy"
+            onClick={(e) => {
+              if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                e.preventDefault();
+                setActivePage('buy');
+                setMobileMenuOpen(false);
+              }
+            }}
+            className="w-full text-left py-2.5 px-3 rounded-xl bg-emerald-50 text-emerald-900 border border-emerald-300 font-bold text-xs flex items-center justify-between shadow-[0_0_12px_rgba(16,185,129,0.2)] no-underline"
           >
             <div className="flex items-center gap-2">
               <Search className="w-4 h-4 text-emerald-600 stroke-[2.5]" />
               <span>BUY PROPERTIES</span>
             </div>
             <span className="text-[10px] bg-emerald-200 text-emerald-800 px-2 py-0.5 rounded-full font-extrabold">100% Verified</span>
-          </button>
+          </a>
 
           {/* RENT (ROYAL PURPLE GLOW MOBILE) */}
-          <button
-            onClick={() => { setActivePage('rent'); setMobileMenuOpen(false); }}
-            className="w-full text-left py-2.5 px-3 rounded-xl bg-purple-50 text-purple-900 border border-purple-300 font-bold text-xs flex items-center justify-between shadow-[0_0_12px_rgba(168,85,247,0.2)]"
+          <a
+            href="/rent"
+            onClick={(e) => {
+              if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                e.preventDefault();
+                setActivePage('rent');
+                setMobileMenuOpen(false);
+              }
+            }}
+            className="w-full text-left py-2.5 px-3 rounded-xl bg-purple-50 text-purple-900 border border-purple-300 font-bold text-xs flex items-center justify-between shadow-[0_0_12px_rgba(168,85,247,0.2)] no-underline"
           >
             <div className="flex items-center gap-2">
               <Key className="w-4 h-4 text-purple-600 stroke-[2.5]" />
-              <span>RENT HOMES & LAND</span>
+              <span>RENT HOMES &amp; LAND</span>
             </div>
             <span className="text-[10px] bg-purple-200 text-purple-800 px-2 py-0.5 rounded-full font-extrabold">Direct Owners</span>
-          </button>
+          </a>
 
           {/* SELL (AMBER GOLD GLOW MOBILE) */}
-          <button
-            onClick={() => { setActivePage('sell'); setMobileMenuOpen(false); }}
-            className="w-full text-left py-2.5 px-3 rounded-xl bg-amber-50 text-amber-950 border border-amber-300 font-bold text-xs flex items-center justify-between shadow-[0_0_12px_rgba(245,158,11,0.25)]"
+          <a
+            href="/sell"
+            onClick={(e) => {
+              if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                e.preventDefault();
+                setActivePage('sell');
+                setMobileMenuOpen(false);
+              }
+            }}
+            className="w-full text-left py-2.5 px-3 rounded-xl bg-amber-50 text-amber-950 border border-amber-300 font-bold text-xs flex items-center justify-between shadow-[0_0_12px_rgba(245,158,11,0.25)] no-underline"
           >
             <div className="flex items-center gap-2">
               <Tag className="w-4 h-4 text-amber-600 stroke-[2.5]" />
               <span>SELL / POST LISTING</span>
             </div>
             <span className="text-[10px] bg-amber-300 text-slate-950 px-2 py-0.5 rounded-full font-black">Free Listing</span>
-          </button>
+          </a>
 
           {user && (
             <button

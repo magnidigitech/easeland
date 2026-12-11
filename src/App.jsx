@@ -1920,10 +1920,10 @@ export default function App() {
             <div>
               <h4 className="font-extrabold text-brand-yellow uppercase tracking-wider mb-3">Explore</h4>
               <ul className="space-y-2 text-gray-300 font-semibold">
-                <li><button onClick={() => changeActivePage('buy')} className="hover:text-white">Buy Property Info</button></li>
-                <li><button onClick={() => changeActivePage('rent')} className="hover:text-white">Rent Property Info</button></li>
-                <li><button onClick={() => changeActivePage('sell')} className="hover:text-white">Sell Property Info</button></li>
-                <li><button onClick={() => changeActivePage('map', { clean: true })} className="hover:text-white">Explore Universal Map</button></li>
+                <li><a href="/buy" onClick={(e) => { if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) { e.preventDefault(); changeActivePage('buy'); } }} className="hover:text-white">Buy Property Info</a></li>
+                <li><a href="/rent" onClick={(e) => { if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) { e.preventDefault(); changeActivePage('rent'); } }} className="hover:text-white">Rent Property Info</a></li>
+                <li><a href="/sell" onClick={(e) => { if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) { e.preventDefault(); changeActivePage('sell'); } }} className="hover:text-white">Sell Property Info</a></li>
+                <li><a href="/properties" onClick={(e) => { if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) { e.preventDefault(); changeActivePage('map', { clean: true }); } }} className="hover:text-white">Explore Universal Map</a></li>
               </ul>
             </div>
 
@@ -1931,7 +1931,7 @@ export default function App() {
               <h4 className="font-extrabold text-brand-yellow uppercase tracking-wider mb-3">For Owners</h4>
               <ul className="space-y-2 text-gray-300 font-semibold">
                 <li><button onClick={handlePostPropertyClick} className="hover:text-white">Post Free Listing</button></li>
-                <li><button onClick={() => changeActivePage('sell')} className="hover:text-white">Verification Process</button></li>
+                <li><a href="/sell" onClick={(e) => { if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) { e.preventDefault(); changeActivePage('sell'); } }} className="hover:text-white">Verification Process</a></li>
               </ul>
             </div>
 
@@ -1939,13 +1939,14 @@ export default function App() {
               <h4 className="font-extrabold text-brand-yellow uppercase tracking-wider mb-3">Legal & Support</h4>
               <ul className="space-y-2.5 text-gray-300 text-xs">
                 <li>
-                  <button
-                    onClick={() => changeActivePage('privacy-policy')}
+                  <a
+                    href="/privacy-policy"
+                    onClick={(e) => { if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) { e.preventDefault(); changeActivePage('privacy-policy'); } }}
                     className="inline-flex items-center gap-1.5 hover:text-white font-bold text-brand-yellow underline cursor-pointer"
                   >
                     <ShieldCheck className="w-3.5 h-3.5 text-brand-yellow shrink-0" />
                     <span>Privacy Policy</span>
-                  </button>
+                  </a>
                 </li>
                 <li className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
                   <a
