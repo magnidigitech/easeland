@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { GEOGRAPHIC_HUBS, REGIONAL_STATES, getGeoSeoMetadata } from './geoMapping.js';
+import { hydratePropertyPageSsrHtml, hydrateRouteSeoHtml } from '../utils/seoRouteHtml.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -163,5 +164,40 @@ describe('EaseLand GEO, SEO & Psychological Copywriting Compliance Suite', () =>
     const serverSrc = fs.readFileSync(path.join(rootDir, 'server.js'), 'utf8');
     assert.match(serverSrc, /app\.get\('\/llms\.txt'/);
     assert.match(serverSrc, /https:\/\/easeland\.in\/property\//);
+  });
+
+  it('8. Soft-404 protection & canonical SEO: index.html has visible #root SSR content, unknown routes return HTTP 404, and city/info routes receive unique canonicals', () => {
+    const baseHtml = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf8');
+    assert.ok(!baseHtml.includes('<div id="root"></div>'), 'index.html must pre-populate #root with visible SSR content for search crawlers');
+    assert.ok(baseHtml.includes('Find, Explore &amp; Verify Properties Directly from Owners'), 'index.html #root SSR fallback must include primary H1 copy');
+    assert.ok(baseHtml.includes('meta name="robots" content="index, follow'), 'index.html must include index, follow robots directive');
+
+    const homeHydrated = hydrateRouteSeoHtml(baseHtml, { pathname: '/', search: '' });
+    assert.strictEqual(homeHydrated.status, 200);
+    assert.ok(homeHydrated.html.includes('<link rel="canonical" href="https://easeland.in/" />'));
+
+    const gunturHydrated = hydrateRouteSeoHtml(baseHtml, { pathname: '/', search: '?city=Guntur' });
+    assert.strictEqual(gunturHydrated.status, 200);
+    assert.ok(gunturHydrated.html.includes('<link rel="canonical" href="https://easeland.in/?city=Guntur" />'));
+    assert.ok(gunturHydrated.html.includes('Guntur'));
+
+    const buyHydrated = hydrateRouteSeoHtml(baseHtml, { pathname: '/buy', search: '' });
+    assert.strictEqual(buyHydrated.status, 200);
+    assert.ok(buyHydrated.html.includes('<link rel="canonical" href="https://easeland.in/buy" />'));
+
+    const adminHydrated = hydrateRouteSeoHtml(baseHtml, { pathname: '/admin', search: '' });
+    assert.strictEqual(adminHydrated.status, 200);
+    assert.ok(adminHydrated.html.includes('noindex, nofollow'));
+
+    const unknownHydrated = hydrateRouteSeoHtml(baseHtml, { pathname: '/nonexistent-random-page', search: '' });
+    assert.strictEqual(unknownHydrated.status, 404);
+    assert.ok(unknownHydrated.html.includes('noindex, follow'));
+
+    const propHtml = hydratePropertyPageSsrHtml(
+      baseHtml,
+      { ogTitle: 'Prime Plot | EaseLand', ogDescription: 'Verified plot in Guntur' },
+      { propertyId: 'prop-123', title: 'Prime Plot in Guntur', priceDisplay: 'Rs. 1.2 Cr', location: { city: 'Guntur', state: 'Andhra Pradesh' } }
+    );
+    assert.ok(propHtml.includes('Prime Plot in Guntur'), 'Property SSR HTML must inject property title into #root');
   });
 });

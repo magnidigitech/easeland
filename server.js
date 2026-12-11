@@ -55,6 +55,10 @@ import {
   injectPropertyOpenGraphHtml
 } from './src/utils/propertyShare.js';
 import {
+  hydratePropertyPageSsrHtml,
+  hydrateRouteSeoHtml
+} from './src/utils/seoRouteHtml.js';
+import {
   applyDirectPhotoPresentationToProperty,
   applyDirectPhotoRotationToProperty,
   findMatchingExistingPhoto
@@ -452,25 +456,37 @@ app.use('/assets', express.static(path.join(__dirname, 'dist', 'assets'), {
   immutable: true
 }));
 
-// Cache Buster: Guarantee index.html is never cached so client devices instantly pick up new builds
+// Cache Buster: Hydrate SEO canonical/title/#root HTML for root and re-validate cleanly without no-store
 app.get(['/', '/index.html'], (req, res, next) => {
   const indexPath = path.join(__dirname, 'dist', 'index.html');
   if (fs.existsSync(indexPath)) {
-    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0');
-    res.setHeader('Pragma', 'no-cache');
-    res.setHeader('Expires', '0');
-    return res.sendFile(indexPath);
+    try {
+      const baseHtml = fs.readFileSync(indexPath, 'utf8');
+      const appOrigin = String(process.env.PUBLIC_APP_URL || 'https://easeland.in').trim().replace(/\/+$/, '');
+      const rawSearch = req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : '';
+      const { html, status } = hydrateRouteSeoHtml(baseHtml, {
+        pathname: req.path,
+        search: rawSearch,
+        origin: appOrigin
+      });
+      res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+      res.setHeader('Pragma', 'no-cache');
+      return res.status(status).type('html').send(html);
+    } catch {
+      res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+      return res.sendFile(indexPath);
+    }
   }
   next();
 });
 
-// Serve static Vite frontend bundle with strict no-cache on HTML
+// Serve static Vite frontend bundle with index:false so / uses SEO SSR hydration
 app.use(express.static(path.join(__dirname, 'dist'), {
+  index: false,
   setHeaders: (res, filePath) => {
     if (filePath.endsWith('.html') || filePath.endsWith('sw.js')) {
-      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0');
+      res.setHeader('Cache-Control', 'no-cache, must-revalidate');
       res.setHeader('Pragma', 'no-cache');
-      res.setHeader('Expires', '0');
     }
   }
 }));
@@ -7492,17 +7508,19 @@ app.get(['/property/:id', '/property-detail/:id'], async (req, res, next) => {
   }
 
   try {
-    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0');
+    res.setHeader('Cache-Control', 'no-cache, must-revalidate');
     res.setHeader('Pragma', 'no-cache');
-    res.setHeader('Expires', '0');
 
+    const appOrigin = String(process.env.PUBLIC_APP_URL || 'https://easeland.in').trim().replace(/\/+$/, '');
     const baseHtml = fs.readFileSync(indexPath, 'utf8');
     const targetId = String(req.params.id || '').trim();
     if (!targetId) {
-      return res.type('html').send(baseHtml);
+      const { html, status } = hydrateRouteSeoHtml(baseHtml, { pathname: req.path, origin: appOrigin });
+      return res.status(status).type('html').send(html);
     }
 
     let matchedProperty = null;
+    let isExplicitlyDeleted = false;
     const tLower = targetId.toLowerCase();
     const cleanNum = tLower.replace(/^(el-prop-|prop-)/i, '').trim();
     const refWithPrefix = cleanNum ? ('el-prop-' + cleanNum) : '';
@@ -7532,6 +7550,9 @@ app.get(['/property/:id', '/property-detail/:id'], async (req, res, next) => {
           const raw = row.raw_data || {};
           const listingStatusUpper = String(row.listing_status || raw.listing_status || raw.listingStatus || '').toUpperCase();
           const isAdminDeleted = listingStatusUpper === 'DELETED_BY_ADMIN' || String(raw.status || '').toUpperCase() === 'DELETED_BY_ADMIN' || raw.deletedByAdmin === true || raw.isDeleted === true;
+          if (isAdminDeleted) {
+            isExplicitlyDeleted = true;
+          }
           const isPublic = !isAdminDeleted && (listingStatusUpper === 'LIVE' || listingStatusUpper === 'APPROVED' || listingStatusUpper === 'APPROVED_LIVE' || listingStatusUpper === 'PUBLISHED');
           if (isPublic) {
             matchedProperty = {
@@ -7563,31 +7584,48 @@ app.get(['/property/:id', '/property-detail/:id'], async (req, res, next) => {
       }
     }
 
-    if (!matchedProperty) {
-      return res.type('html').send(baseHtml);
+    if (isExplicitlyDeleted) {
+      const { html } = hydrateRouteSeoHtml(baseHtml, { pathname: '/__deleted-property-404__', origin: appOrigin });
+      return res.status(404).type('html').send(html);
     }
 
-    const appOrigin = String(process.env.PUBLIC_APP_URL || 'https://easeland.in').trim().replace(/\/+$/, '');
+    if (!matchedProperty) {
+      const { html } = hydrateRouteSeoHtml(baseHtml, { pathname: req.path, origin: appOrigin });
+      return res.type('html').send(html);
+    }
+
     const sharePayload = buildPropertySharePayload({
       property: matchedProperty,
       propertyId: targetId,
       origin: appOrigin
     });
-    const hydratedHtml = injectPropertyOpenGraphHtml(baseHtml, sharePayload);
-    return res.type('html').send(hydratedHtml);
+    const hydratedOgHtml = injectPropertyOpenGraphHtml(baseHtml, sharePayload);
+    const fullPropertyHtml = hydratePropertyPageSsrHtml(hydratedOgHtml, sharePayload, matchedProperty);
+    return res.type('html').send(fullPropertyHtml);
   } catch (err) {
     console.warn('[Property OG Preview] Fallback to default index.html:', err?.message || err);
     return res.sendFile(indexPath);
   }
 });
 
-// SPA Routing Fallback (for React Router / single page app) with Cache Buster
-
+// SPA Routing Fallback with Route-Specific SEO Hydration & True HTTP 404 for Unknown URLs
 app.use((req, res) => {
-  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0');
+  const indexPath = path.join(__dirname, 'dist', 'index.html');
+  res.setHeader('Cache-Control', 'no-cache, must-revalidate');
   res.setHeader('Pragma', 'no-cache');
-  res.setHeader('Expires', '0');
-  res.sendFile(path.join(__dirname, 'dist', 'index.html'));
+  try {
+    const baseHtml = fs.readFileSync(indexPath, 'utf8');
+    const appOrigin = String(process.env.PUBLIC_APP_URL || 'https://easeland.in').trim().replace(/\/+$/, '');
+    const rawSearch = req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : '';
+    const { html, status } = hydrateRouteSeoHtml(baseHtml, {
+      pathname: req.path,
+      search: rawSearch,
+      origin: appOrigin
+    });
+    return res.status(status).type('html').send(html);
+  } catch {
+    return res.sendFile(indexPath);
+  }
 });
 
 // Listen on configured PORT (3000)

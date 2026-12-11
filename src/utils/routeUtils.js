@@ -50,6 +50,17 @@ export function parseRouteFromUrl(customLocation = null) {
     return { page: 'map', propId: null, filters: parsedFilters, tab: 'overview' };
   }
 
+  // Support SEO geographic/category landing URLs on root (e.g. /?city=Guntur, /?category=open-plot-ventures, /?search=...)
+  if (cleanPath === '/' && (
+    urlParams.has('city') || urlParams.has('state') || urlParams.has('district') ||
+    urlParams.has('locality') || urlParams.has('mandal') || urlParams.has('category') ||
+    urlParams.has('purpose') || urlParams.has('type') || urlParams.has('q') ||
+    urlParams.has('search') || urlParams.has('near')
+  )) {
+    const parsedFilters = urlParamsToSearchState(search);
+    return { page: 'map', propId: null, filters: parsedFilters, tab: 'overview' };
+  }
+
   if (cleanPath === '/crm' || modeParam === 'crm' || viewParam === 'crm' || pageParam === 'crm') {
     return { page: 'crm', propId: null, filters: null, tab: 'overview' };
   }

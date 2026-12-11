@@ -5,7 +5,7 @@
   <!-- PRIMARY CANONICAL LANDING -->
   <url>
     <loc>https://easeland.in/</loc>
-    <lastmod>2026-10-28</lastmod>
+    <lastmod>2026-12-11</lastmod>
     <changefreq>daily</changefreq>
     <priority>1.0</priority>
     <image:image>
@@ -17,25 +17,25 @@
   <!-- SEARCH & DIRECTORY WORKSPACES -->
   <url>
     <loc>https://easeland.in/properties</loc>
-    <lastmod>2026-10-28</lastmod>
+    <lastmod>2026-12-11</lastmod>
     <changefreq>daily</changefreq>
     <priority>0.95</priority>
   </url>
   <url>
     <loc>https://easeland.in/buy</loc>
-    <lastmod>2026-10-28</lastmod>
+    <lastmod>2026-12-11</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.85</priority>
   </url>
   <url>
     <loc>https://easeland.in/rent</loc>
-    <lastmod>2026-10-28</lastmod>
+    <lastmod>2026-12-11</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.85</priority>
   </url>
   <url>
     <loc>https://easeland.in/sell</loc>
-    <lastmod>2026-10-28</lastmod>
+    <lastmod>2026-12-11</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.85</priority>
   </url>
@@ -43,43 +43,43 @@
   <!-- HIGH-VELOCITY GEOGRAPHIC HUBS (GUNTUR, AP, TELANGANA, PAN-INDIA) -->
   <url>
     <loc>https://easeland.in/?city=Guntur</loc>
-    <lastmod>2026-10-28</lastmod>
+    <lastmod>2026-12-11</lastmod>
     <changefreq>daily</changefreq>
     <priority>0.95</priority>
   </url>
   <url>
     <loc>https://easeland.in/?city=Amaravati</loc>
-    <lastmod>2026-10-28</lastmod>
+    <lastmod>2026-12-11</lastmod>
     <changefreq>daily</changefreq>
     <priority>0.95</priority>
   </url>
   <url>
     <loc>https://easeland.in/?city=Vijayawada</loc>
-    <lastmod>2026-10-28</lastmod>
+    <lastmod>2026-12-11</lastmod>
     <changefreq>daily</changefreq>
     <priority>0.90</priority>
   </url>
   <url>
     <loc>https://easeland.in/?city=Hyderabad</loc>
-    <lastmod>2026-10-28</lastmod>
+    <lastmod>2026-12-11</lastmod>
     <changefreq>daily</changefreq>
     <priority>0.90</priority>
   </url>
   <url>
     <loc>https://easeland.in/?city=Visakhapatnam</loc>
-    <lastmod>2026-10-28</lastmod>
+    <lastmod>2026-12-11</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.85</priority>
   </url>
   <url>
     <loc>https://easeland.in/?state=Andhra+Pradesh</loc>
-    <lastmod>2026-10-28</lastmod>
+    <lastmod>2026-12-11</lastmod>
     <changefreq>daily</changefreq>
     <priority>0.90</priority>
   </url>
   <url>
     <loc>https://easeland.in/?state=Telangana</loc>
-    <lastmod>2026-10-28</lastmod>
+    <lastmod>2026-12-11</lastmod>
     <changefreq>daily</changefreq>
     <priority>0.90</priority>
   </url>
@@ -87,49 +87,49 @@
   <!-- VERIFIED PROPERTY CATEGORIES -->
   <url>
     <loc>https://easeland.in/?category=open-plot-ventures</loc>
-    <lastmod>2026-10-28</lastmod>
+    <lastmod>2026-12-11</lastmod>
     <changefreq>daily</changefreq>
     <priority>0.90</priority>
   </url>
   <url>
     <loc>https://easeland.in/?category=open-plot-city</loc>
-    <lastmod>2026-10-28</lastmod>
+    <lastmod>2026-12-11</lastmod>
     <changefreq>daily</changefreq>
     <priority>0.90</priority>
   </url>
   <url>
     <loc>https://easeland.in/?category=amaravathi-lps</loc>
-    <lastmod>2026-10-28</lastmod>
+    <lastmod>2026-12-11</lastmod>
     <changefreq>daily</changefreq>
     <priority>0.90</priority>
   </url>
   <url>
     <loc>https://easeland.in/?category=apartments-flat</loc>
-    <lastmod>2026-10-28</lastmod>
+    <lastmod>2026-12-11</lastmod>
     <changefreq>daily</changefreq>
     <priority>0.85</priority>
   </url>
   <url>
     <loc>https://easeland.in/?category=independent-house-villa</loc>
-    <lastmod>2026-10-28</lastmod>
+    <lastmod>2026-12-11</lastmod>
     <changefreq>daily</changefreq>
     <priority>0.85</priority>
   </url>
   <url>
     <loc>https://easeland.in/?category=commerical-property</loc>
-    <lastmod>2026-10-28</lastmod>
+    <lastmod>2026-12-11</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.85</priority>
   </url>
   <url>
     <loc>https://easeland.in/?category=agricultural-lands</loc>
-    <lastmod>2026-10-28</lastmod>
+    <lastmod>2026-12-11</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.85</priority>
   </url>
   <url>
     <loc>https://easeland.in/?category=others</loc>
-    <lastmod>2026-10-28</lastmod>
+    <lastmod>2026-12-11</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.70</priority>
   </url>

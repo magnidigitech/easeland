@@ -37,6 +37,15 @@ test('getInitialPageState parses properties search page URL with filters when pa
   const pwaShortcutLoc = { pathname: '/', search: '?page=properties&source=pwa_shortcut', hash: '' };
   const pwaShortcutRes = getInitialPageState(pwaShortcutLoc);
   assert.strictEqual(pwaShortcutRes.page, 'map');
+
+  const gunturHubLoc = { pathname: '/', search: '?city=Guntur', hash: '' };
+  const gunturHubRes = getInitialPageState(gunturHubLoc);
+  assert.strictEqual(gunturHubRes.page, 'map');
+  assert.strictEqual(gunturHubRes.filters?.city, 'Guntur');
+
+  const categoryHubLoc = { pathname: '/', search: '?category=open-plot-ventures', hash: '' };
+  const categoryHubRes = getInitialPageState(categoryHubLoc);
+  assert.strictEqual(categoryHubRes.page, 'map');
 });
 
 test('getInitialPageState parses informational and transactional pages when pasted into new tab', () => {

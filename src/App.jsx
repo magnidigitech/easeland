@@ -1,28 +1,29 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, Suspense, lazy } from 'react';
 import Navbar from './components/Navbar';
 import HeroSearch from './components/HeroSearch';
 import PropertyCategoryCards from './components/PropertyCategoryCards';
-import UniversalMapEngine from './components/UniversalMapEngine';
-import PropertyDetailsView from './components/PropertyDetailsView';
-import PropertyDetailPage from './pages/PropertyDetailPage';
 import AuthModal from './components/AuthModal';
 import MandatoryProfileModal from './components/MandatoryProfileModal';
 import ProfileSettingsModal from './components/ProfileSettingsModal';
 import TwoFactorModal from './components/TwoFactorModal';
 import AuthActionModal from './components/AuthActionModal';
 import VisitorLeadModal from './components/VisitorLeadModal';
-import BuyInfoPage from './pages/BuyInfoPage';
-import RentInfoPage from './pages/RentInfoPage';
-import SellInfoPage from './pages/SellInfoPage';
-import PostPropertyWizard from './pages/PostPropertyWizard';
-import AdminPortal from './pages/AdminPortal';
-import EaseLandCRM from './pages/EaseLandCRM';
-import UserDashboard from './components/UserDashboard';
-import PropertiesSearchPage, { matchesSearchFilters, isPropertyPubliclyVisible, isPropertyDeleted } from './pages/PropertiesSearchPage';
-import PrivacyPolicyPage from './pages/PrivacyPolicyPage';
 import PwaInstallBanner from './components/PwaInstallBanner';
 import OfflineIndicator from './components/OfflineIndicator';
 import PwaUpdatePrompt from './components/PwaUpdatePrompt';
+import { matchesSearchFilters, isPropertyPubliclyVisible, isPropertyDeleted } from './utils/filterMatchingUtils.js';
+import { resolveRouteSeoDescriptor } from './utils/seoRouteHtml.js';
+
+const PropertyDetailPage = lazy(() => import('./pages/PropertyDetailPage'));
+const BuyInfoPage = lazy(() => import('./pages/BuyInfoPage'));
+const RentInfoPage = lazy(() => import('./pages/RentInfoPage'));
+const SellInfoPage = lazy(() => import('./pages/SellInfoPage'));
+const PostPropertyWizard = lazy(() => import('./pages/PostPropertyWizard'));
+const AdminPortal = lazy(() => import('./pages/AdminPortal'));
+const EaseLandCRM = lazy(() => import('./pages/EaseLandCRM'));
+const UserDashboard = lazy(() => import('./components/UserDashboard'));
+const PropertiesSearchPage = lazy(() => import('./pages/PropertiesSearchPage'));
+const PrivacyPolicyPage = lazy(() => import('./pages/PrivacyPolicyPage'));
 import { mockApi, applySiteTheme, safeArray, deduplicateProperties, isFakeProperty } from './services/mockApi';
 import { useAuth } from './context/AuthContext';
 import { urlParamsToSearchState, searchStateToUrlParams, createDefaultFilterState } from './firebase/searchUrl.js';
@@ -630,8 +631,23 @@ export default function App() {
       document.documentElement.scrollTop = 0;
       document.body.scrollTop = 0;
       trackPageView();
+
+      if (activePage !== 'property-detail') {
+        const descriptor = resolveRouteSeoDescriptor({
+          pathname: window.location.pathname || '/',
+          search: window.location.search || '',
+          origin: window.location.origin || 'https://easeland.in'
+        });
+        if (descriptor?.title) document.title = descriptor.title;
+        const descEl = document.querySelector('meta[name="description"]');
+        if (descEl && descriptor?.description) descEl.setAttribute('content', descriptor.description);
+        const canonicalEl = document.querySelector('link[rel="canonical"]');
+        if (canonicalEl && descriptor?.canonicalUrl) canonicalEl.setAttribute('href', descriptor.canonicalUrl);
+        const robotsEl = document.querySelector('meta[name="robots"]');
+        if (robotsEl && descriptor?.robotsContent) robotsEl.setAttribute('content', descriptor.robotsContent);
+      }
     }
-  }, [activePage, activePropertyId]);
+  }, [activePage, activePropertyId, filters]);
 
   // Scroll To Top (Arrow Head Button) state & listeners
   const [showScrollTop, setShowScrollTop] = useState(false);
@@ -1670,6 +1686,7 @@ export default function App() {
           </div>
         )}
 
+        <Suspense fallback={<div className="min-h-[60vh] flex items-center justify-center p-8 text-xs font-bold text-slate-500">Loading EaseLand view...</div>}>
         {/* PAGE 2: PRIMARY MARKETPLACE SEARCH & MAP DISCOVERY (BLOCK 17) */}
         {(activePage === 'map' || activePage === 'properties') && (
           <PropertiesSearchPage
@@ -1761,6 +1778,7 @@ export default function App() {
             onOpenSecuritySettings={() => openProfileSettings('security')}
           />
         )}
+        </Suspense>
 
         {/* WISHLIST VIEW */}
         {activePage === 'wishlist' && (
