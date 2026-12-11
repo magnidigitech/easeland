@@ -166,21 +166,18 @@ describe('EaseLand GEO, SEO & Psychological Copywriting Compliance Suite', () =>
     assert.match(serverSrc, /https:\/\/easeland\.in\/property\//);
   });
 
-  it('8. Soft-404 protection & canonical SEO: index.html has visible #root SSR content, unknown routes return HTTP 404, and city/info routes receive unique canonicals', () => {
+  it('8. Soft-404 protection & canonical SEO: index.html keeps clean #root without flash UI, unknown routes return HTTP 404, and city/info routes receive unique canonicals', () => {
     const baseHtml = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf8');
-    assert.ok(!baseHtml.includes('<div id="root"></div>'), 'index.html must pre-populate #root with visible SSR content for search crawlers');
-    assert.ok(baseHtml.includes('Find, Explore &amp; Verify Properties Directly from Owners'), 'index.html #root SSR fallback must include primary H1 copy');
+    assert.ok(baseHtml.includes('<div id="root"></div>'), 'index.html must keep empty #root so users never see a pre-React flash');
     assert.ok(baseHtml.includes('meta name="robots" content="index, follow'), 'index.html must include index, follow robots directive');
-    assert.strictEqual((baseHtml.match(/<h1[\s>]/gi) || []).length, 1, 'index.html must render strictly one primary <h1> tag');
 
     const homeHydrated = hydrateRouteSeoHtml(baseHtml, {
       pathname: '/',
-      search: '',
-      liveProperties: [{ propertyId: 'prop_demo_1', title: 'Verified Amaravati Plot', priceDisplay: 'Rs. 45 Lakhs', location: { city: 'Amaravati', state: 'Andhra Pradesh' } }]
+      search: ''
     });
     assert.strictEqual(homeHydrated.status, 200);
     assert.ok(homeHydrated.html.includes('<link rel="canonical" href="https://easeland.in/" />'));
-    assert.ok(homeHydrated.html.includes('/property/prop_demo_1'), 'SSR HTML must include live crawlable property anchor links');
+    assert.ok(homeHydrated.html.includes('<div id="root"></div>'), 'SSR hydration must preserve clean #root without flash UI');
 
     const hubsSrc = fs.readFileSync(path.join(rootDir, 'src', 'components', 'RegionalHubsSection.jsx'), 'utf8');
     const catsSrc = fs.readFileSync(path.join(rootDir, 'src', 'components', 'PropertyCategoryCards.jsx'), 'utf8');
@@ -231,6 +228,6 @@ describe('EaseLand GEO, SEO & Psychological Copywriting Compliance Suite', () =>
       { ogTitle: 'Prime Plot | EaseLand', ogDescription: 'Verified plot in Guntur' },
       { propertyId: 'prop-123', title: 'Prime Plot in Guntur', priceDisplay: 'Rs. 1.2 Cr', location: { city: 'Guntur', state: 'Andhra Pradesh' } }
     );
-    assert.ok(propHtml.includes('Prime Plot in Guntur'), 'Property SSR HTML must inject property title into #root');
+    assert.ok(propHtml.includes('index, follow'), 'Valid live property page must emit index, follow robots meta');
   });
 });

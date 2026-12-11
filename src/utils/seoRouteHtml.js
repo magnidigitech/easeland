@@ -268,124 +268,6 @@ export function resolveRouteSeoDescriptor({
   };
 }
 
-function buildLivePropertiesSsrHtml(liveProperties = []) {
-  if (!Array.isArray(liveProperties) || liveProperties.length === 0) return '';
-  const items = liveProperties
-    .filter((prop) => !isDemoPropertyExcludedFromSeo(prop))
-    .slice(0, 8)
-    .map((prop) => {
-    const id = String(prop.propertyId || prop.id || prop.referenceId || '').trim();
-    if (!id) return '';
-    const href = `/property/${encodeURIComponent(id)}`;
-    const title = escapeHtmlText(prop.title || 'Verified Real Estate Listing');
-    const loc = prop.location || {};
-    const locText = escapeHtmlText([loc.locality, loc.city || loc.district, loc.state].filter(Boolean).join(', ') || 'India');
-    const price = escapeHtmlText(prop.priceDisplay || (prop.price ? `Rs. ${Number(prop.price).toLocaleString('en-IN')}` : 'Price on Request'));
-    const area = escapeHtmlText(prop.areaDisplay || (prop.area ? `${prop.area} ${prop.areaUnit || 'sq ft'}` : ''));
-
-    return (
-      '<li style="background:#ffffff;border:1px solid #e2e8f0;border-radius:12px;padding:14px;">' +
-        `<a href="${escapeHtmlAttr(href)}" style="font-size:15px;font-weight:800;color:#0b2545;text-decoration:none;display:block;margin-bottom:4px;">${title}</a>` +
-        `<p style="font-size:12px;color:#475569;margin:0 0 6px 0;">${locText}</p>` +
-        `<p style="font-size:13px;font-weight:800;color:#047857;margin:0;">${price}${area ? ` &middot; ${area}` : ''}</p>` +
-      '</li>'
-    );
-  }).filter(Boolean);
-
-  if (items.length === 0) return '';
-
-  return (
-    '<section style="margin-bottom:24px;">' +
-      '<h2 style="font-size:20px;font-weight:800;margin:0 0 12px 0;">Live Platform-Verified Properties</h2>' +
-      '<ul style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;list-style:none;padding:0;margin:0;">' +
-        items.join('') +
-      '</ul>' +
-    '</section>'
-  );
-}
-
-/**
- * Generates clean, visible semantic HTML inside <div id="root">...</div> so browsers and
- * search crawlers receive real content, property links, and regional anchors before React mounts.
- */
-export function buildSsrRootFallbackHtml(descriptor, propertySummary = null, liveProperties = []) {
-  const h1 = escapeHtmlText(propertySummary?.title || descriptor.h1 || 'EaseLand — Verified Property Discovery');
-  const lead = escapeHtmlText(propertySummary?.lead || descriptor.lead || '');
-  const badgeText = propertySummary
-    ? escapeHtmlText(propertySummary.metaLine || 'Platform Verified Listing')
-    : 'India Real Estate Geospatial Intelligence — EaseLand (easeland.in)';
-  const listingsSection = propertySummary ? '' : buildLivePropertiesSsrHtml(liveProperties);
-
-  return (
-    '<div style="font-family:\'Plus Jakarta Sans\',system-ui,-apple-system,sans-serif;background:#f8fafc;color:#0f172a;min-height:100vh;">' +
-      '<header style="background:#ffffff;border-bottom:1px solid #e2e8f0;padding:14px 20px;">' +
-        '<div style="max-width:1200px;margin:0 auto;display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;">' +
-          '<a href="/" style="font-size:22px;font-weight:900;color:#0f172a;text-decoration:none;">Ease<span style="color:#f59e0b;">Land</span></a>' +
-          '<nav aria-label="Primary Navigation" style="display:flex;gap:16px;font-size:13px;font-weight:700;">' +
-            '<a href="/properties" style="color:#0b2545;text-decoration:none;">Properties</a>' +
-            '<a href="/buy" style="color:#0b2545;text-decoration:none;">Buy</a>' +
-            '<a href="/rent" style="color:#0b2545;text-decoration:none;">Rent</a>' +
-            '<a href="/sell" style="color:#0b2545;text-decoration:none;">Sell</a>' +
-          '</nav>' +
-        '</div>' +
-      '</header>' +
-      '<section style="background:#0b2545;color:#ffffff;padding:40px 20px;">' +
-        '<div style="max-width:1000px;margin:0 auto;">' +
-          '<p style="font-size:12px;font-weight:800;letter-spacing:0.06em;text-transform:uppercase;color:#fbbf24;margin:0 0 10px 0;">' + badgeText + '</p>' +
-          '<h1 style="font-size:32px;line-height:1.2;font-weight:800;margin:0 0 12px 0;">' + h1 + '</h1>' +
-          '<p style="font-size:15px;line-height:1.6;color:#e2e8f0;max-width:760px;margin:0 0 20px 0;">' + lead + '</p>' +
-          '<div style="display:flex;gap:12px;flex-wrap:wrap;">' +
-            '<a href="/properties" style="background:#eab308;color:#0b2545;padding:10px 18px;border-radius:10px;font-size:13px;font-weight:800;text-decoration:none;">Explore All Properties</a>' +
-            '<a href="/?city=Guntur" style="background:rgba(255,255,255,0.12);color:#ffffff;padding:10px 16px;border-radius:10px;font-size:13px;font-weight:700;text-decoration:none;">Guntur Properties</a>' +
-            '<a href="/?city=Amaravati" style="background:rgba(255,255,255,0.12);color:#ffffff;padding:10px 16px;border-radius:10px;font-size:13px;font-weight:700;text-decoration:none;">Amaravati LPS</a>' +
-            '<a href="/?city=Hyderabad" style="background:rgba(255,255,255,0.12);color:#ffffff;padding:10px 16px;border-radius:10px;font-size:13px;font-weight:700;text-decoration:none;">Hyderabad</a>' +
-          '</div>' +
-        '</div>' +
-      '</section>' +
-      '<main style="max-width:1000px;margin:0 auto;padding:28px 20px;">' +
-        listingsSection +
-        '<h2 style="font-size:20px;font-weight:800;margin:0 0 10px 0;">Verified Indian Real Estate Categories &amp; Regional Corridors</h2>' +
-        '<p style="font-size:14px;line-height:1.6;color:#475569;margin:0 0 16px 0;">EaseLand (easeland.in) connects property buyers and owners across Guntur, Amaravati (CRDA LPS layouts), Vijayawada, Visakhapatnam, Hyderabad, and Pan-India corridors with audited land documentation and interactive satellite polygons.</p>' +
-        '<ul style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px;list-style:none;padding:0;margin:0 0 24px 0;font-size:13px;font-weight:700;">' +
-          '<li><a href="/?category=open-plot-ventures" style="color:#0b2545;">Open Plot Ventures (DTCP &amp; RERA)</a></li>' +
-          '<li><a href="/?category=amaravathi-lps" style="color:#0b2545;">CRDA Amaravathi LPS Plots</a></li>' +
-          '<li><a href="/?category=open-plot-city" style="color:#0b2545;">In-City Residential Plots</a></li>' +
-          '<li><a href="/?category=apartments-flat" style="color:#0b2545;">Apartments &amp; Luxury Flats</a></li>' +
-          '<li><a href="/?category=independent-house-villa" style="color:#0b2545;">Independent Houses &amp; Villas</a></li>' +
-          '<li><a href="/?category=commerical-property" style="color:#0b2545;">Commercial Plots &amp; Offices</a></li>' +
-          '<li><a href="/?category=agricultural-lands" style="color:#0b2545;">Agricultural Lands &amp; Farmlands</a></li>' +
-        '</ul>' +
-      '</main>' +
-      '<footer style="background:#0b2545;color:#cbd5e1;padding:20px;font-size:12px;">' +
-        '<div style="max-width:1000px;margin:0 auto;display:flex;justify-content:space-between;flex-wrap:wrap;gap:12px;">' +
-          '<span>EaseLand Platform India Private Limited — Guntur, Andhra Pradesh</span>' +
-          '<span><a href="/privacy-policy" style="color:#fbbf24;">Privacy Policy</a> &middot; <a href="/sitemap.xml" style="color:#fbbf24;">Sitemap</a></span>' +
-        '</div>' +
-      '</footer>' +
-    '</div>'
-  );
-}
-
-/**
- * Replaces the #root container content in an HTML string safely (handles pre-populated #root or empty #root).
- */
-export function replaceSsrRootContent(html = '', innerRootHtml = '') {
-  const str = String(html || '');
-  const rootOpen = '<div id="root">';
-  const startIdx = str.indexOf(rootOpen);
-  if (startIdx === -1) return str;
-
-  const afterScript = str.indexOf('<script type="module"', startIdx);
-  const bodyClose = str.indexOf('</body>', startIdx);
-  const searchEnd = afterScript !== -1 ? afterScript : bodyClose;
-  if (searchEnd === -1) return str;
-
-  const closeDivIdx = str.lastIndexOf('</div>', searchEnd);
-  if (closeDivIdx === -1 || closeDivIdx < startIdx) return str;
-
-  return str.slice(0, startIdx + rootOpen.length) + innerRootHtml + str.slice(closeDivIdx);
-}
-
 function upsertRobotsMeta(html = '', robotsContent = 'index, follow') {
   const escRobots = escapeHtmlAttr(robotsContent);
   const tag = `<meta name="robots" content="${escRobots}" />`;
@@ -420,39 +302,19 @@ export function hydrateRouteSeoHtml(baseHtml = '', routeOptions = {}) {
     .replace(/<meta\s+name="twitter:description"\s+content="[^"]*"\s*\/?>/i, () => `<meta name="twitter:description" content="${escDesc}" />`);
 
   html = upsertRobotsMeta(html, descriptor.robotsContent);
-  html = replaceSsrRootContent(html, buildSsrRootFallbackHtml(descriptor, null, routeOptions.liveProperties || []));
-
   return { html, status: descriptor.status, descriptor };
 }
 
 /**
- * Injects verified property SSR #root content and robots directives onto an OpenGraph-hydrated property HTML string.
+ * Sets robots directives onto an OpenGraph-hydrated property HTML string without injecting flashing #root HTML.
  */
 export function hydratePropertyPageSsrHtml(baseHtml = '', sharePayload = null, propertyObj = null) {
   if (!baseHtml || !sharePayload) return baseHtml;
-  const descriptor = resolveRouteSeoDescriptor({
-    pathname: `/property/${encodeURIComponent(propertyObj?.propertyId || propertyObj?.id || '')}`,
-    origin: DEFAULT_ORIGIN
-  });
-
-  const loc = propertyObj?.location || {};
-  const locText = [loc.locality, loc.city || loc.district, loc.state].filter(Boolean).join(', ');
-  const priceText = propertyObj?.priceDisplay || (propertyObj?.price ? `Rs. ${Number(propertyObj.price).toLocaleString('en-IN')}` : '');
-  const areaText = propertyObj?.areaDisplay || (propertyObj?.area ? `${propertyObj.area} ${propertyObj.areaUnit || 'sq ft'}` : '');
-  const metaParts = [priceText, areaText, locText].filter(Boolean);
-
-  const rootHtml = buildSsrRootFallbackHtml(descriptor, {
-    title: propertyObj?.title || sharePayload.ogTitle,
-    lead: sharePayload.ogDescription,
-    metaLine: metaParts.length > 0 ? metaParts.join(' • ') : 'Platform Verified Property Listing'
-  });
 
   const isExcludedDemo = isDemoPropertyExcludedFromSeo(propertyObj);
   const robotsValue = isExcludedDemo
     ? 'noindex, nofollow'
     : 'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1';
 
-  let html = upsertRobotsMeta(String(baseHtml), robotsValue);
-  html = replaceSsrRootContent(html, rootHtml);
-  return html;
+  return upsertRobotsMeta(String(baseHtml), robotsValue);
 }

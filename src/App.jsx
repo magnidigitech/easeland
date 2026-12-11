@@ -14,16 +14,17 @@ import PwaUpdatePrompt from './components/PwaUpdatePrompt';
 import { matchesSearchFilters, isPropertyPubliclyVisible, isPropertyDeleted } from './utils/filterMatchingUtils.js';
 import { resolveRouteSeoDescriptor } from './utils/seoRouteHtml.js';
 
+import BuyInfoPage from './pages/BuyInfoPage';
+import RentInfoPage from './pages/RentInfoPage';
+import SellInfoPage from './pages/SellInfoPage';
+import PrivacyPolicyPage from './pages/PrivacyPolicyPage';
+
 const PropertyDetailPage = lazy(() => import('./pages/PropertyDetailPage'));
-const BuyInfoPage = lazy(() => import('./pages/BuyInfoPage'));
-const RentInfoPage = lazy(() => import('./pages/RentInfoPage'));
-const SellInfoPage = lazy(() => import('./pages/SellInfoPage'));
 const PostPropertyWizard = lazy(() => import('./pages/PostPropertyWizard'));
 const AdminPortal = lazy(() => import('./pages/AdminPortal'));
 const EaseLandCRM = lazy(() => import('./pages/EaseLandCRM'));
 const UserDashboard = lazy(() => import('./components/UserDashboard'));
 const PropertiesSearchPage = lazy(() => import('./pages/PropertiesSearchPage'));
-const PrivacyPolicyPage = lazy(() => import('./pages/PrivacyPolicyPage'));
 import { mockApi, applySiteTheme, safeArray, deduplicateProperties, isFakeProperty } from './services/mockApi';
 import { useAuth } from './context/AuthContext';
 import { urlParamsToSearchState, searchStateToUrlParams, createDefaultFilterState } from './firebase/searchUrl.js';
@@ -624,6 +625,16 @@ export default function App() {
       setIsMapPropertyPopupOpen(false);
     }
   }, [activePage]);
+
+  // Silently preload heavy public route chunks shortly after mount so page switching has zero flash
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const timer = setTimeout(() => {
+      import('./pages/PropertiesSearchPage').catch(() => {});
+      import('./pages/PropertyDetailPage').catch(() => {});
+    }, 600);
+    return () => clearTimeout(timer);
+  }, []);
 
   useEffect(() => {
     if (typeof window !== 'undefined') {
@@ -1698,7 +1709,7 @@ export default function App() {
           </div>
         )}
 
-        <Suspense fallback={<div className="min-h-[60vh] flex items-center justify-center p-8 text-xs font-bold text-slate-500">Loading EaseLand view...</div>}>
+        <Suspense fallback={null}>
         {/* PAGE 2: PRIMARY MARKETPLACE SEARCH & MAP DISCOVERY (BLOCK 17) */}
         {(activePage === 'map' || activePage === 'properties') && (
           <PropertiesSearchPage
