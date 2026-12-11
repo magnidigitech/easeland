@@ -456,18 +456,81 @@ app.use('/assets', express.static(path.join(__dirname, 'dist', 'assets'), {
   immutable: true
 }));
 
+async function getLivePublicPropertiesForSsr({ rawSearch = '', limit = 8 } = {}) {
+  const candidates = [];
+  const seenIds = new Set();
+  const pushValid = (row) => {
+    if (!row) return;
+    const raw = row.raw_data || row;
+    const st = String(row.listing_status || raw.listing_status || raw.listingStatus || raw.status || '').toUpperCase();
+    const isDeleted = st === 'DELETED_BY_ADMIN' || raw.deletedByAdmin === true || raw.isDeleted === true;
+    if (isDeleted || !['LIVE', 'APPROVED', 'APPROVED_LIVE', 'PUBLISHED'].includes(st)) return;
+    const pid = String(row.property_id || raw.propertyId || raw.id || row.referenceId || '').trim();
+    if (!pid || seenIds.has(pid.toLowerCase())) return;
+    seenIds.add(pid.toLowerCase());
+    candidates.push({
+      propertyId: pid,
+      id: pid,
+      title: row.title || raw.title || 'Verified Property Listing',
+      purpose: row.purpose || raw.purpose || 'SALE',
+      propertyType: row.property_type || raw.propertyType || '',
+      category: raw.category || '',
+      price: row.price ?? raw.price,
+      priceDisplay: raw.priceDisplay || '',
+      area: row.area ?? raw.area,
+      areaUnit: raw.areaUnit || raw.specs?.areaUnit || 'sq ft',
+      areaDisplay: raw.areaDisplay || '',
+      location: row.location || raw.location || {}
+    });
+  };
+
+  if (pgPool && pgDbState?.connected) {
+    try {
+      const res = await pgPool.query(
+        'SELECT property_id, title, property_type, purpose, price, area, location, listing_status, raw_data FROM properties ORDER BY updated_at DESC LIMIT 30;'
+      );
+      (res.rows || []).forEach(pushValid);
+    } catch { }
+  }
+
+  if (candidates.length === 0 && typeof localPropsMap !== 'undefined') {
+    for (const p of localPropsMap.values()) pushValid(p);
+  }
+
+  const params = new URLSearchParams(String(rawSearch || '').replace(/^\?/, ''));
+  const cityF = String(params.get('city') || '').trim().toLowerCase();
+  const stateF = String(params.get('state') || '').trim().toLowerCase();
+  const purposeF = String(params.get('purpose') || '').trim().toUpperCase();
+
+  let filtered = candidates;
+  if (cityF || stateF || purposeF) {
+    const matched = candidates.filter((p) => {
+      const loc = p.location || {};
+      const cityOk = !cityF || String(loc.city || loc.district || '').toLowerCase().includes(cityF);
+      const stateOk = !stateF || String(loc.state || '').toLowerCase().includes(stateF);
+      const purpOk = !purposeF || purposeF === 'ALL' || String(p.purpose || '').toUpperCase() === purposeF;
+      return cityOk && stateOk && purpOk;
+    });
+    if (matched.length > 0) filtered = matched;
+  }
+
+  return filtered.slice(0, limit);
+}
+
 // Cache Buster: Hydrate SEO canonical/title/#root HTML for root and re-validate cleanly without no-store
-app.get(['/', '/index.html'], (req, res, next) => {
+app.get(['/', '/index.html'], async (req, res, next) => {
   const indexPath = path.join(__dirname, 'dist', 'index.html');
   if (fs.existsSync(indexPath)) {
     try {
       const baseHtml = fs.readFileSync(indexPath, 'utf8');
       const appOrigin = String(process.env.PUBLIC_APP_URL || 'https://easeland.in').trim().replace(/\/+$/, '');
       const rawSearch = req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : '';
+      const liveProperties = await getLivePublicPropertiesForSsr({ rawSearch, limit: 8 });
       const { html, status } = hydrateRouteSeoHtml(baseHtml, {
         pathname: req.path,
         search: rawSearch,
-        origin: appOrigin
+        origin: appOrigin,
+        liveProperties
       });
       res.setHeader('Cache-Control', 'no-cache, must-revalidate');
       res.setHeader('Pragma', 'no-cache');
@@ -7608,8 +7671,8 @@ app.get(['/property/:id', '/property-detail/:id'], async (req, res, next) => {
   }
 });
 
-// SPA Routing Fallback with Route-Specific SEO Hydration & True HTTP 404 for Unknown URLs
-app.use((req, res) => {
+// SPA Routing Fallback with Route-Specific SEO Hydration, Live Listings Injection & True HTTP 404 for Unknown URLs
+app.use(async (req, res) => {
   const indexPath = path.join(__dirname, 'dist', 'index.html');
   res.setHeader('Cache-Control', 'no-cache, must-revalidate');
   res.setHeader('Pragma', 'no-cache');
@@ -7617,10 +7680,16 @@ app.use((req, res) => {
     const baseHtml = fs.readFileSync(indexPath, 'utf8');
     const appOrigin = String(process.env.PUBLIC_APP_URL || 'https://easeland.in').trim().replace(/\/+$/, '');
     const rawSearch = req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : '';
+    const cleanP = String(req.path || '/').toLowerCase().replace(/\/+$/, '') || '/';
+    const shouldIncludeListings = ['/properties', '/map', '/buy', '/rent'].includes(cleanP);
+    const liveProperties = shouldIncludeListings
+      ? await getLivePublicPropertiesForSsr({ rawSearch: cleanP === '/rent' ? '?purpose=RENT' : rawSearch, limit: 8 })
+      : [];
     const { html, status } = hydrateRouteSeoHtml(baseHtml, {
       pathname: req.path,
       search: rawSearch,
-      origin: appOrigin
+      origin: appOrigin,
+      liveProperties
     });
     return res.status(status).type('html').send(html);
   } catch {

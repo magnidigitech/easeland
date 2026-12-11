@@ -739,7 +739,7 @@ export default function App() {
     if (siteConfig && siteConfig.theme) {
       applySiteTheme(siteConfig.theme);
     }
-    if (typeof document !== 'undefined') {
+    if (typeof document !== 'undefined' && activePage === 'home' && !window.location.search) {
       if (siteConfig?.seo?.metaTitle) {
         document.title = siteConfig.seo.metaTitle;
       }
@@ -771,7 +771,7 @@ export default function App() {
       if (themeToApply) {
         applySiteTheme(themeToApply);
       }
-      if (typeof document !== 'undefined') {
+      if (typeof document !== 'undefined' && activePage === 'home' && !window.location.search) {
         const seoData = detail?.seo || detail;
         if (seoData?.metaTitle) document.title = seoData.metaTitle;
         if (seoData?.metaDescription) {
@@ -1284,9 +1284,15 @@ export default function App() {
                   </div>
 
                   {count === 1 ? (
-                    <div
-                      onClick={() => handleSelectProperty(homepageProperties[0])}
-                      className="group bg-white rounded-3xl border border-amber-300 ring-2 ring-amber-400/30 shadow-md hover:shadow-2xl transition-all duration-300 cursor-pointer overflow-hidden flex flex-col md:flex-row transform hover:-translate-y-1"
+                    <a
+                      href={`/property/${encodeURIComponent(String(homepageProperties[0].propertyId || homepageProperties[0].id || ''))}`}
+                      onClick={(e) => {
+                        if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                          e.preventDefault();
+                          handleSelectProperty(homepageProperties[0]);
+                        }
+                      }}
+                      className="group bg-white rounded-3xl border border-amber-300 ring-2 ring-amber-400/30 shadow-md hover:shadow-2xl transition-all duration-300 cursor-pointer overflow-hidden flex flex-col md:flex-row transform hover:-translate-y-1 no-underline"
                     >
                       <div className="relative md:w-1/2 h-64 md:h-auto min-h-[260px] bg-slate-900 overflow-hidden shrink-0">
                         <img
@@ -1361,7 +1367,7 @@ export default function App() {
                           </button>
                         </div>
                       </div>
-                    </div>
+                    </a>
                   ) : (
                     <div className={'grid ' + gridLayoutClass + ' gap-6 transition-all duration-500'}>
                       {homepageProperties.map((prop) => {
@@ -1369,10 +1375,16 @@ export default function App() {
                         const isFeatured = featuredIds.includes(propId);
 
                         return (
-                          <div
+                          <a
                             key={prop.id || prop.propertyId}
-                            onClick={() => handleSelectProperty(prop)}
-                            className={'group bg-white rounded-2xl border shadow-sm hover:shadow-xl transition-all cursor-pointer overflow-hidden flex flex-col transform hover:-translate-y-1 ' + (
+                            href={`/property/${encodeURIComponent(propId)}`}
+                            onClick={(e) => {
+                              if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                                e.preventDefault();
+                                handleSelectProperty(prop);
+                              }
+                            }}
+                            className={'group bg-white rounded-2xl border shadow-sm hover:shadow-xl transition-all cursor-pointer overflow-hidden flex flex-col transform hover:-translate-y-1 no-underline ' + (
                               isFeatured ? 'border-amber-300 ring-2 ring-amber-400/30' : 'border-brand-bordergray'
                             )}
                           >
@@ -1425,7 +1437,7 @@ export default function App() {
                                 <span className="text-xs font-bold text-brand-charcoal">{prop.areaDisplay || prop.area}</span>
                               </div>
                             </div>
-                          </div>
+                          </a>
                         );
                       })}
                     </div>

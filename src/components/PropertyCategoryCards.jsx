@@ -133,10 +133,16 @@ export default function PropertyCategoryCards({ onSelectCategory }) {
         {categories.map((cat) => {
           const IconComponent = cat.icon;
           return (
-            <div
+            <a
               key={cat.id}
-              onClick={() => onSelectCategory(cat.category)}
-              className="w-[260px] shrink-0 snap-start bg-white rounded-2xl p-5 border border-slate-200 shadow-md flex flex-col justify-between cursor-pointer active:scale-98 transition-transform"
+              href={`/?category=${encodeURIComponent(cat.id)}`}
+              onClick={(e) => {
+                if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                  e.preventDefault();
+                  onSelectCategory(cat.category);
+                }
+              }}
+              className="w-[260px] shrink-0 snap-start bg-white rounded-2xl p-5 border border-slate-200 shadow-md flex flex-col justify-between cursor-pointer active:scale-98 transition-transform no-underline"
             >
               <div>
                 <div className="flex items-center justify-between mb-3.5">
@@ -161,7 +167,7 @@ export default function PropertyCategoryCards({ onSelectCategory }) {
                 <span>Explore Map</span>
                 <ArrowRight className="w-3.5 h-3.5" />
               </div>
-            </div>
+            </a>
           );
         })}
       </div>
@@ -171,10 +177,16 @@ export default function PropertyCategoryCards({ onSelectCategory }) {
         {categories.map((cat) => {
           const IconComponent = cat.icon;
           return (
-            <div
+            <a
               key={cat.id}
-              onClick={() => onSelectCategory(cat.category)}
-              className="group bg-white rounded-2xl p-6 border border-slate-200 shadow-lg hover:shadow-2xl hover:border-amber-400 transition-all cursor-pointer flex flex-col justify-between transform hover:-translate-y-1"
+              href={`/?category=${encodeURIComponent(cat.id)}`}
+              onClick={(e) => {
+                if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                  e.preventDefault();
+                  onSelectCategory(cat.category);
+                }
+              }}
+              className="group bg-white rounded-2xl p-6 border border-slate-200 shadow-lg hover:shadow-2xl hover:border-amber-400 transition-all cursor-pointer flex flex-col justify-between transform hover:-translate-y-1 no-underline"
             >
               <div>
                 <div className="flex items-center justify-between mb-5">
@@ -199,7 +211,7 @@ export default function PropertyCategoryCards({ onSelectCategory }) {
                 <span>Explore Map</span>
                 <ArrowRight className="w-4 h-4 transform group-hover:translate-x-1 transition-transform" />
               </div>
-            </div>
+            </a>
           );
         })}
       </div>

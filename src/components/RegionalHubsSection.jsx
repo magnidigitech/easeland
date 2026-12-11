@@ -28,10 +28,16 @@ export default function RegionalHubsSection({ onSelectCity, onSelectCategory }) 
         {/* REGIONAL HUB TILES */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 mb-8">
           {GEOGRAPHIC_HUBS.map((hub) => (
-            <div
+            <a
               key={hub.id}
-              onClick={() => onSelectCity && onSelectCity(hub.shortName)}
-              className="bg-white/[0.08] hover:bg-white/[0.16] border border-white/15 hover:border-amber-400/80 rounded-2xl p-5 transition-all duration-300 cursor-pointer group flex flex-col justify-between shadow-lg"
+              href={`/?city=${encodeURIComponent(hub.shortName)}`}
+              onClick={(e) => {
+                if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                  e.preventDefault();
+                  onSelectCity && onSelectCity(hub.shortName);
+                }
+              }}
+              className="bg-white/[0.08] hover:bg-white/[0.16] border border-white/15 hover:border-amber-400/80 rounded-2xl p-5 transition-all duration-300 cursor-pointer group flex flex-col justify-between shadow-lg no-underline"
             >
               <div>
                 <div className="flex items-center justify-between gap-2 mb-2">
@@ -53,13 +59,19 @@ export default function RegionalHubsSection({ onSelectCity, onSelectCategory }) 
                 <span>Explore {hub.shortName} Listings</span>
                 <Navigation className="w-3.5 h-3.5 transform group-hover:translate-x-1 transition-transform" />
               </div>
-            </div>
+            </a>
           ))}
 
           {/* PAN-INDIA SCOPE TILE */}
-          <div
-            onClick={() => onSelectCity && onSelectCity('')}
-            className="bg-white/[0.08] hover:bg-white/[0.16] border border-white/15 hover:border-emerald-400/80 rounded-2xl p-5 transition-all duration-300 cursor-pointer group flex flex-col justify-between shadow-lg"
+          <a
+            href="/properties"
+            onClick={(e) => {
+              if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                e.preventDefault();
+                onSelectCity && onSelectCity('');
+              }
+            }}
+            className="bg-white/[0.08] hover:bg-white/[0.16] border border-white/15 hover:border-emerald-400/80 rounded-2xl p-5 transition-all duration-300 cursor-pointer group flex flex-col justify-between shadow-lg no-underline"
           >
             <div>
               <div className="flex items-center justify-between gap-2 mb-2">
@@ -81,7 +93,7 @@ export default function RegionalHubsSection({ onSelectCity, onSelectCategory }) 
               <span>View All India Properties</span>
               <Navigation className="w-3.5 h-3.5 transform group-hover:translate-x-1 transition-transform" />
             </div>
-          </div>
+          </a>
         </div>
 
         {/* STATE FOOTPRINT & INTERNAL SEO LINKS */}

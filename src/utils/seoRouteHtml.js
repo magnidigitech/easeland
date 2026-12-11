@@ -1,7 +1,7 @@
 /**
  * Route-aware SEO metadata, canonical URLs, HTTP status classification (200 vs 404),
- * and visible initial SSR HTML inside #root so Googlebot Smartphone never treats
- * EaseLand SPA pages as empty/thin Soft 404 responses.
+ * and visible initial SSR HTML inside #root so Googlebot Smartphone receives unique,
+ * non-boilerplate real estate content and live property links immediately on fetch.
  */
 
 const DEFAULT_ORIGIN = 'https://easeland.in';
@@ -58,7 +58,7 @@ function formatCategoryTitle(rawCategory = '') {
 
 /**
  * Resolves route SEO descriptor, HTTP status code, canonical URL, indexability,
- * and pre-rendered #root copy for Express SSR and fallback checks.
+ * and unique search-intent meta copy per route.
  */
 export function resolveRouteSeoDescriptor({
   pathname = '/',
@@ -91,9 +91,9 @@ export function resolveRouteSeoDescriptor({
       robotsContent: 'noindex, nofollow',
       canonicalUrl: `${cleanOrigin}${privatePath || '/'}`,
       title: 'EaseLand Workspace — Direct Property Platform',
-      description: 'EaseLand platform account, listing submission, and verification workspace.',
+      description: 'Account settings, verification queue, and listing workspace inside EaseLand.',
       h1: 'EaseLand Account & Management Workspace',
-      lead: 'Manage your verified listings, wishlist, and platform verification workflows on EaseLand.',
+      lead: 'Manage submitted property audits, saved shortlists, and security preferences on EaseLand.',
       isError404: false
     };
   }
@@ -105,10 +105,10 @@ export function resolveRouteSeoDescriptor({
       indexable: true,
       robotsContent: 'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1',
       canonicalUrl: `${cleanOrigin}/`,
-      title: 'EaseLand — Verified Property Discovery & Direct Deal Facilitation',
-      description: 'India\'s premier verified property discovery and direct deal facilitation platform. Explore residential plots, villas, flats, and farmlands across Guntur, Andhra Pradesh, Telangana, and Pan-India with certified satellite boundaries and complete legal peace of mind.',
+      title: 'EaseLand (easeland.in) — Satellite-Verified Plots, Homes & Land in India',
+      description: 'Buy land and homes in India without guesswork. Inspect surveyed GPS plot borders, legal document audits & owner-direct deals on EaseLand.',
       h1: 'Find, Explore & Verify Properties Directly from Owners',
-      lead: '100% verified listings across Guntur, Amaravati, Vijayawada, Hyderabad, Visakhapatnam, and Pan-India with certified satellite boundaries and transparent title audits.',
+      lead: 'Inspect surveyed satellite plot polygons, audited title status, and real owner-listed plots, villas, flats, and farmlands across Guntur, Amaravati, Vijayawada, Hyderabad, and India.',
       isError404: false
     };
   }
@@ -132,7 +132,7 @@ export function resolveRouteSeoDescriptor({
     const areaText = city || state || searchQ || 'India';
     const headlinePrefix = scopeParts.length > 0 ? scopeParts.join(' ') : 'Verified Properties';
     const title = `${headlinePrefix} in ${areaText} | EaseLand Real Estate`;
-    const description = `Browse ${headlinePrefix.toLowerCase()} in ${areaText} on EaseLand. Explore satellite-boundary mapped listings, verified layouts, and direct owner connections across India.`;
+    const description = `Compare pricing, exact satellite plot borders, and legal check status for ${headlinePrefix.toLowerCase()} in ${areaText}. Connect directly with verified sellers on EaseLand.`;
     const canonicalPath = cleanPath === '/index.html' ? '/' : cleanPath;
     const canonicalQuery = buildFilterSearchQuery(params);
 
@@ -155,10 +155,10 @@ export function resolveRouteSeoDescriptor({
       indexable: true,
       robotsContent: 'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1',
       canonicalUrl: `${cleanOrigin}/buy`,
-      title: 'Buy Verified Plots, Villas, Flats & Farmlands | EaseLand India',
-      description: 'Buy DTCP/RERA open plot ventures, CRDA Amaravathi LPS plots, residential plots, apartments, villas, and agricultural lands across Guntur, Andhra Pradesh, Telangana & India.',
-      h1: 'Buy 100% Verified Land, Plots & Homes on EaseLand',
-      lead: 'Explore physically verified residential plots, open plot ventures, apartments, independent houses, and farmlands with interactive satellite boundary maps.',
+      title: 'Buy Audited Plots, Villas, Flats & Land in India | EaseLand',
+      description: 'Step past unverified listings. Compare physically inspected plots, CRDA Amaravathi LPS layouts, villas & flats backed by satellite boundary maps.',
+      h1: 'Buy Land, Plots & Homes Backed by On-Ground Verification',
+      lead: 'Evaluate every property with surveyed GPS boundaries, title verification, and direct deal facilitation across Andhra Pradesh, Telangana & India.',
       isError404: false
     };
   }
@@ -169,10 +169,10 @@ export function resolveRouteSeoDescriptor({
       indexable: true,
       robotsContent: 'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1',
       canonicalUrl: `${cleanOrigin}/rent`,
-      title: 'Rent Verified Homes, Flats & Commercial Spaces | EaseLand India',
-      description: 'Discover verified rental houses, flats, commercial shops, offices, and land leases across Guntur, Vijayawada, Hyderabad, and major Indian cities.',
-      h1: 'Rent Verified Residential & Commercial Properties on EaseLand',
-      lead: 'Connect directly with verified property owners for residential homes, apartments, retail spaces, and commercial rentals across India.',
+      title: 'Rent Homes, Apartments & Commercial Spaces | EaseLand India',
+      description: 'Find move-in ready rental houses, flats, retail shops, and land leases verified directly with property owners in Guntur, Hyderabad & India.',
+      h1: 'Rent Owner-Verified Homes & Commercial Properties',
+      lead: 'Explore transparent residential and commercial rentals with verified property coordinates and direct owner scheduling.',
       isError404: false
     };
   }
@@ -183,10 +183,10 @@ export function resolveRouteSeoDescriptor({
       indexable: true,
       robotsContent: 'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1',
       canonicalUrl: `${cleanOrigin}/sell`,
-      title: 'List & Verify Your Property on EaseLand | Direct Deal Facilitation',
-      description: 'Submit your open plot venture, residential plot, house, flat, commercial property, or agricultural land on EaseLand for document audit, satellite boundary mapping, and verified buyer leads.',
-      h1: 'Sell or List Your Property with Verification on EaseLand',
-      lead: 'Showcase your property with audited documentation, exact satellite boundary coordinates, and high-intent direct buyer enquiries.',
+      title: 'List & Verify Your Land or Home for Sale | EaseLand India',
+      description: 'Turn your plot, venture, or house into a trusted buyer-ready listing with satellite boundary delineation and audited records on EaseLand.',
+      h1: 'Sell Your Property Faster with Verified Documentation',
+      lead: 'Submit ownership papers for admin audit, map exact plot boundaries, and attract high-intent buyers directly on easeland.in.',
       isError404: false
     };
   }
@@ -197,10 +197,10 @@ export function resolveRouteSeoDescriptor({
       indexable: true,
       robotsContent: 'index, follow',
       canonicalUrl: `${cleanOrigin}/privacy-policy`,
-      title: 'Privacy Policy & Data Protection | EaseLand India',
-      description: 'Read EaseLand Platform India Private Limited\'s privacy policy, document protection standards, and user security commitments.',
+      title: 'Privacy Policy & Document Security | EaseLand India',
+      description: 'Review how EaseLand safeguards title deeds, contact details, two-factor authentication, and user data privacy across India.',
       h1: 'EaseLand Privacy Policy & Data Protection',
-      lead: 'How EaseLand protects user data, property documentation, and direct enquiry communications.',
+      lead: 'Transparency standards governing property records, owner privacy, and platform security controls at EaseLand.',
       isError404: false
     };
   }
@@ -212,10 +212,10 @@ export function resolveRouteSeoDescriptor({
       indexable: true,
       robotsContent: 'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1',
       canonicalUrl: `${cleanOrigin}${pathname}`,
-      title: 'Verified Property Details | EaseLand India',
-      description: 'Inspect verified property photos, satellite boundary polygons, specifications, and direct deal support on EaseLand.',
-      h1: 'Verified Property Details on EaseLand',
-      lead: 'Explore verified property specifications, satellite boundaries, and direct enquiries on EaseLand (easeland.in).',
+      title: 'Audited Property Dossier & Satellite Map | EaseLand',
+      description: 'Inspect surveyed boundary coordinates, verified specifications, photos, and direct enquiry support for this listing on easeland.in.',
+      h1: 'Verified Property Dossier on EaseLand',
+      lead: 'Review inspected boundary maps, pricing, area measurements, and direct deal facilitation details on EaseLand.',
       isError404: false
     };
   }
@@ -227,23 +227,57 @@ export function resolveRouteSeoDescriptor({
     robotsContent: 'noindex, follow',
     canonicalUrl: `${cleanOrigin}/`,
     title: 'Page Not Found (404) | EaseLand India',
-    description: 'The requested page could not be found on EaseLand. Browse verified properties across India.',
+    description: 'This page could not be located on EaseLand. Explore live verified plots, homes, and land across India instead.',
     h1: 'Page Not Found (404)',
-    lead: 'The page you requested does not exist or may have moved. Explore verified properties across India below.',
+    lead: 'The page you requested does not exist or may have moved. Browse verified real estate listings across India below.',
     isError404: true
   };
 }
 
+function buildLivePropertiesSsrHtml(liveProperties = []) {
+  if (!Array.isArray(liveProperties) || liveProperties.length === 0) return '';
+  const items = liveProperties.slice(0, 8).map((prop) => {
+    const id = String(prop.propertyId || prop.id || prop.referenceId || '').trim();
+    if (!id) return '';
+    const href = `/property/${encodeURIComponent(id)}`;
+    const title = escapeHtmlText(prop.title || 'Verified Real Estate Listing');
+    const loc = prop.location || {};
+    const locText = escapeHtmlText([loc.locality, loc.city || loc.district, loc.state].filter(Boolean).join(', ') || 'India');
+    const price = escapeHtmlText(prop.priceDisplay || (prop.price ? `Rs. ${Number(prop.price).toLocaleString('en-IN')}` : 'Price on Request'));
+    const area = escapeHtmlText(prop.areaDisplay || (prop.area ? `${prop.area} ${prop.areaUnit || 'sq ft'}` : ''));
+
+    return (
+      '<li style="background:#ffffff;border:1px solid #e2e8f0;border-radius:12px;padding:14px;">' +
+        `<a href="${escapeHtmlAttr(href)}" style="font-size:15px;font-weight:800;color:#0b2545;text-decoration:none;display:block;margin-bottom:4px;">${title}</a>` +
+        `<p style="font-size:12px;color:#475569;margin:0 0 6px 0;">${locText}</p>` +
+        `<p style="font-size:13px;font-weight:800;color:#047857;margin:0;">${price}${area ? ` &middot; ${area}` : ''}</p>` +
+      '</li>'
+    );
+  }).filter(Boolean);
+
+  if (items.length === 0) return '';
+
+  return (
+    '<section style="margin-bottom:24px;">' +
+      '<h2 style="font-size:20px;font-weight:800;margin:0 0 12px 0;">Live Platform-Verified Properties</h2>' +
+      '<ul style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;list-style:none;padding:0;margin:0;">' +
+        items.join('') +
+      '</ul>' +
+    '</section>'
+  );
+}
+
 /**
  * Generates clean, visible semantic HTML inside <div id="root">...</div> so browsers and
- * search crawlers receive real content immediately prior to React mount.
+ * search crawlers receive real content, property links, and regional anchors before React mounts.
  */
-export function buildSsrRootFallbackHtml(descriptor, propertySummary = null) {
+export function buildSsrRootFallbackHtml(descriptor, propertySummary = null, liveProperties = []) {
   const h1 = escapeHtmlText(propertySummary?.title || descriptor.h1 || 'EaseLand — Verified Property Discovery');
   const lead = escapeHtmlText(propertySummary?.lead || descriptor.lead || '');
   const badgeText = propertySummary
     ? escapeHtmlText(propertySummary.metaLine || 'Platform Verified Listing')
-    : 'India-Wide Direct Property Marketplace — Powered by Satellite Boundary Verification';
+    : 'India Real Estate Geospatial Intelligence — EaseLand (easeland.in)';
+  const listingsSection = propertySummary ? '' : buildLivePropertiesSsrHtml(liveProperties);
 
   return (
     '<div style="font-family:\'Plus Jakarta Sans\',system-ui,-apple-system,sans-serif;background:#f8fafc;color:#0f172a;min-height:100vh;">' +
@@ -272,8 +306,9 @@ export function buildSsrRootFallbackHtml(descriptor, propertySummary = null) {
         '</div>' +
       '</section>' +
       '<main style="max-width:1000px;margin:0 auto;padding:28px 20px;">' +
+        listingsSection +
         '<h2 style="font-size:20px;font-weight:800;margin:0 0 10px 0;">Verified Indian Real Estate Categories &amp; Regional Corridors</h2>' +
-        '<p style="font-size:14px;line-height:1.6;color:#475569;margin:0 0 16px 0;">EaseLand (easeland.in) connects property buyers and owners directly across Guntur, Amaravati (CRDA LPS layouts), Vijayawada, Visakhapatnam, Hyderabad, and Pan-India growth corridors with verified title records and interactive map boundaries.</p>' +
+        '<p style="font-size:14px;line-height:1.6;color:#475569;margin:0 0 16px 0;">EaseLand (easeland.in) connects property buyers and owners across Guntur, Amaravati (CRDA LPS layouts), Vijayawada, Visakhapatnam, Hyderabad, and Pan-India corridors with audited land documentation and interactive satellite polygons.</p>' +
         '<ul style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px;list-style:none;padding:0;margin:0 0 24px 0;font-size:13px;font-weight:700;">' +
           '<li><a href="/?category=open-plot-ventures" style="color:#0b2545;">Open Plot Ventures (DTCP &amp; RERA)</a></li>' +
           '<li><a href="/?category=amaravathi-lps" style="color:#0b2545;">CRDA Amaravathi LPS Plots</a></li>' +
@@ -348,7 +383,7 @@ export function hydrateRouteSeoHtml(baseHtml = '', routeOptions = {}) {
     .replace(/<meta\s+name="twitter:description"\s+content="[^"]*"\s*\/?>/i, () => `<meta name="twitter:description" content="${escDesc}" />`);
 
   html = upsertRobotsMeta(html, descriptor.robotsContent);
-  html = replaceSsrRootContent(html, buildSsrRootFallbackHtml(descriptor));
+  html = replaceSsrRootContent(html, buildSsrRootFallbackHtml(descriptor, null, routeOptions.liveProperties || []));
 
   return { html, status: descriptor.status, descriptor };
 }
@@ -379,4 +414,3 @@ export function hydratePropertyPageSsrHtml(baseHtml = '', sharePayload = null, p
   html = replaceSsrRootContent(html, rootHtml);
   return html;
 }
-

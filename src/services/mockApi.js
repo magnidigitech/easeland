@@ -429,8 +429,8 @@ export const DEFAULT_SITE_CONFIG = {
     enablePlotPolygons: true
   },
   seo: {
-    metaTitle: 'EaseLand — Verified Property Discovery & Direct Deal Facilitation',
-    metaDescription: 'Discover verified open plots, villas, apartments, and agricultural lands across Guntur, Andhra Pradesh, Telangana, and Pan-India. 100% physically audited titles, certified satellite boundary polygons, and direct deal facilitation.',
+    metaTitle: 'EaseLand (easeland.in) — Satellite-Verified Plots, Homes & Land in India',
+    metaDescription: 'Buy land and homes in India without guesswork. Inspect surveyed GPS plot borders, legal document audits & owner-direct deals on EaseLand.',
     keywords: 'real estate guntur, plots in guntur, amaravati plots, crda layout plots, hyderabad real estate, andhra pradesh land for sale, telangana properties, buy land india, verified property listings, agricultural land, residential plots, deal facilitation',
     ogImageUrl: '/easeland_logo.png',
     canonicalUrl: 'https://easeland.in'

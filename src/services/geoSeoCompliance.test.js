@@ -171,10 +171,21 @@ describe('EaseLand GEO, SEO & Psychological Copywriting Compliance Suite', () =>
     assert.ok(!baseHtml.includes('<div id="root"></div>'), 'index.html must pre-populate #root with visible SSR content for search crawlers');
     assert.ok(baseHtml.includes('Find, Explore &amp; Verify Properties Directly from Owners'), 'index.html #root SSR fallback must include primary H1 copy');
     assert.ok(baseHtml.includes('meta name="robots" content="index, follow'), 'index.html must include index, follow robots directive');
+    assert.strictEqual((baseHtml.match(/<h1[\s>]/gi) || []).length, 1, 'index.html must render strictly one primary <h1> tag');
 
-    const homeHydrated = hydrateRouteSeoHtml(baseHtml, { pathname: '/', search: '' });
+    const homeHydrated = hydrateRouteSeoHtml(baseHtml, {
+      pathname: '/',
+      search: '',
+      liveProperties: [{ propertyId: 'prop_demo_1', title: 'Verified Amaravati Plot', priceDisplay: 'Rs. 45 Lakhs', location: { city: 'Amaravati', state: 'Andhra Pradesh' } }]
+    });
     assert.strictEqual(homeHydrated.status, 200);
     assert.ok(homeHydrated.html.includes('<link rel="canonical" href="https://easeland.in/" />'));
+    assert.ok(homeHydrated.html.includes('/property/prop_demo_1'), 'SSR HTML must include live crawlable property anchor links');
+
+    const hubsSrc = fs.readFileSync(path.join(rootDir, 'src', 'components', 'RegionalHubsSection.jsx'), 'utf8');
+    const catsSrc = fs.readFileSync(path.join(rootDir, 'src', 'components', 'PropertyCategoryCards.jsx'), 'utf8');
+    assert.ok(hubsSrc.includes('href={`/?city='), 'RegionalHubsSection must use crawlable <a href> links');
+    assert.ok(catsSrc.includes('href={`/?category='), 'PropertyCategoryCards must use crawlable <a href> links');
 
     const gunturHydrated = hydrateRouteSeoHtml(baseHtml, { pathname: '/', search: '?city=Guntur' });
     assert.strictEqual(gunturHydrated.status, 200);

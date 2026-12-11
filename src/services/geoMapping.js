@@ -92,7 +92,7 @@ export function getGeoSeoMetadata(cityFilter, categoryFilter) {
     const cName = String(cityFilter).trim();
     return {
       title: 'Verified Properties in ' + cName + ' | EaseLand Direct Deal Facilitation',
-      description: 'Explore verified land plots, houses, and apartments in ' + cName + '. Certified satellite boundaries, physical title audits, and assisted deal closing support.'
+      description: 'Compare real prices, exact GPS plot footprints & legal verification status in ' + cName + '. Certified satellite boundaries and direct deal closing support.'
     };
   }
 
@@ -100,12 +100,12 @@ export function getGeoSeoMetadata(cityFilter, categoryFilter) {
     const catName = String(categoryFilter).trim();
     return {
       title: catName + ' Across Guntur, AP, Telangana & India | EaseLand',
-      description: 'Find 100% verified ' + catName + ' with physical site inspection, satellite boundary mapping, and direct buyer-owner deal facilitation.'
+      description: 'Browse inspected ' + catName + ' backed by satellite boundary polygons, verified ownership records, and owner-direct negotiation.'
     };
   }
 
   return {
-    title: 'EaseLand — Verified Property Discovery & Direct Deal Facilitation',
-    description: 'India premier verified property discovery and direct deal facilitation platform. Explore residential plots, villas, flats, and farmlands across Guntur, Andhra Pradesh, Telangana, and Pan-India.'
+    title: 'EaseLand (easeland.in) — Satellite-Verified Plots, Homes & Land in India',
+    description: 'Buy land and homes across Guntur, Andhra Pradesh, Telangana, and Pan-India without guesswork. Inspect surveyed GPS plot borders and audited titles on EaseLand.'
   };
 }
