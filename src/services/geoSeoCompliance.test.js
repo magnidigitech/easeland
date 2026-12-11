@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { GEOGRAPHIC_HUBS, REGIONAL_STATES, getGeoSeoMetadata } from './geoMapping.js';
-import { hydratePropertyPageSsrHtml, hydrateRouteSeoHtml } from '../utils/seoRouteHtml.js';
+import { hydratePropertyPageSsrHtml, hydrateRouteSeoHtml, isDemoPropertyExcludedFromSeo } from '../utils/seoRouteHtml.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -190,6 +190,24 @@ describe('EaseLand GEO, SEO & Psychological Copywriting Compliance Suite', () =>
     assert.ok(catsSrc.includes('href={`/?category='), 'PropertyCategoryCards must use crawlable <a href> links');
     assert.ok(navSrc.includes('href="/buy"') && navSrc.includes('href="/rent"') && navSrc.includes('href="/sell"'), 'Navbar must expose crawlable /buy, /rent, and /sell links');
     assert.ok(appSrc.includes('href="/sell"') && appSrc.includes('href="/properties"') && appSrc.includes('href="/privacy-policy"'), 'App.jsx footer must expose crawlable semantic links');
+
+    const demoIds = ['prop_1796801178420', 'prop_1796800656323', 'prop_1796800095969', 'prop_1796706606263'];
+    for (const demoId of demoIds) {
+      assert.strictEqual(isDemoPropertyExcludedFromSeo(demoId), true, `${demoId} must be excluded from sitemap and SEO`);
+      const demoPageHtml = hydratePropertyPageSsrHtml(
+        baseHtml,
+        { ogTitle: 'Demo Property', ogDescription: 'Demo desc' },
+        { propertyId: demoId, title: 'Demo Property' }
+      );
+      assert.ok(demoPageHtml.includes('noindex, nofollow'), `${demoId} detail page must output noindex, nofollow`);
+    }
+    const filteredHomeHtml = hydrateRouteSeoHtml(baseHtml, {
+      pathname: '/',
+      liveProperties: demoIds.map((id) => ({ propertyId: id, title: 'Demo ' + id }))
+    });
+    for (const demoId of demoIds) {
+      assert.ok(!filteredHomeHtml.html.includes(demoId), `${demoId} must not appear in homepage SSR listings`);
+    }
 
     const gunturHydrated = hydrateRouteSeoHtml(baseHtml, { pathname: '/', search: '?city=Guntur' });
     assert.strictEqual(gunturHydrated.status, 200);

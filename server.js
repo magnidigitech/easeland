@@ -56,7 +56,8 @@ import {
 } from './src/utils/propertyShare.js';
 import {
   hydratePropertyPageSsrHtml,
-  hydrateRouteSeoHtml
+  hydrateRouteSeoHtml,
+  isDemoPropertyExcludedFromSeo
 } from './src/utils/seoRouteHtml.js';
 import {
   applyDirectPhotoPresentationToProperty,
@@ -389,7 +390,7 @@ app.get('/sitemap.xml', async (req, res) => {
         const isDel = st === 'DELETED_BY_ADMIN' || raw.deletedByAdmin === true || raw.isDeleted === true;
         if (isDel || !['LIVE', 'APPROVED', 'APPROVED_LIVE', 'PUBLISHED'].includes(st)) continue;
         const propId = String(row.property_id || raw.propertyId || raw.id || '').trim();
-        if (!propId) continue;
+        if (!propId || isDemoPropertyExcludedFromSeo(row) || isDemoPropertyExcludedFromSeo(propId)) continue;
         const lastmodDate = row.updated_at ? new Date(row.updated_at).toISOString().slice(0, 10) : new Date().toISOString().slice(0, 10);
         liveEntries.push(
           `  <url>\n    <loc>https://easeland.in/property/${escapeXml(encodeURIComponent(propId))}</loc>\n    <lastmod>${escapeXml(lastmodDate)}</lastmod>\n    <changefreq>weekly</changefreq>\n    <priority>0.85</priority>\n  </url>`
@@ -466,7 +467,7 @@ async function getLivePublicPropertiesForSsr({ rawSearch = '', limit = 8 } = {})
     const isDeleted = st === 'DELETED_BY_ADMIN' || raw.deletedByAdmin === true || raw.isDeleted === true;
     if (isDeleted || !['LIVE', 'APPROVED', 'APPROVED_LIVE', 'PUBLISHED'].includes(st)) return;
     const pid = String(row.property_id || raw.propertyId || raw.id || row.referenceId || '').trim();
-    if (!pid || seenIds.has(pid.toLowerCase())) return;
+    if (!pid || seenIds.has(pid.toLowerCase()) || isDemoPropertyExcludedFromSeo(row) || isDemoPropertyExcludedFromSeo(pid)) return;
     seenIds.add(pid.toLowerCase());
     candidates.push({
       propertyId: pid,
@@ -7653,7 +7654,10 @@ app.get(['/property/:id', '/property-detail/:id'], async (req, res, next) => {
     }
 
     if (!matchedProperty) {
-      const { html } = hydrateRouteSeoHtml(baseHtml, { pathname: req.path, origin: appOrigin });
+      const { html } = hydrateRouteSeoHtml(baseHtml, {
+        pathname: isDemoPropertyExcludedFromSeo(targetId) ? '/admin' : req.path,
+        origin: appOrigin
+      });
       return res.type('html').send(html);
     }
 

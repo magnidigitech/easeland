@@ -6,6 +6,40 @@
 
 const DEFAULT_ORIGIN = 'https://easeland.in';
 
+export const DEMO_SEO_EXCLUDED_PROPERTY_IDS = new Set([
+  'prop_1796801178420',
+  'prop_1796800656323',
+  'prop_1796800095969',
+  'prop_1796706606263'
+]);
+
+/**
+ * Returns true if a listing is a known demo/test property that must never appear in
+ * sitemap.xml, SSR SEO listings, or Google search indexing.
+ */
+export function isDemoPropertyExcludedFromSeo(propOrId) {
+  if (!propOrId) return false;
+  if (typeof propOrId === 'string') {
+    const clean = propOrId.trim().toLowerCase();
+    return DEMO_SEO_EXCLUDED_PROPERTY_IDS.has(clean);
+  }
+  const raw = propOrId.raw_data || propOrId;
+  if (raw.isDemo === true || raw.isTest === true || raw.demo === true) return true;
+  const candidates = [
+    propOrId.property_id,
+    propOrId.propertyId,
+    propOrId.id,
+    propOrId.referenceId,
+    raw.propertyId,
+    raw.id,
+    raw.referenceId
+  ];
+  return candidates.some((id) => {
+    const clean = String(id || '').trim().toLowerCase();
+    return Boolean(clean && DEMO_SEO_EXCLUDED_PROPERTY_IDS.has(clean));
+  });
+}
+
 const CATEGORY_LABELS = {
   'open-plot-ventures': 'Open Plot Ventures',
   'open-plot-city': 'Open Plot (City)',
@@ -236,7 +270,10 @@ export function resolveRouteSeoDescriptor({
 
 function buildLivePropertiesSsrHtml(liveProperties = []) {
   if (!Array.isArray(liveProperties) || liveProperties.length === 0) return '';
-  const items = liveProperties.slice(0, 8).map((prop) => {
+  const items = liveProperties
+    .filter((prop) => !isDemoPropertyExcludedFromSeo(prop))
+    .slice(0, 8)
+    .map((prop) => {
     const id = String(prop.propertyId || prop.id || prop.referenceId || '').trim();
     if (!id) return '';
     const href = `/property/${encodeURIComponent(id)}`;
@@ -410,7 +447,12 @@ export function hydratePropertyPageSsrHtml(baseHtml = '', sharePayload = null, p
     metaLine: metaParts.length > 0 ? metaParts.join(' • ') : 'Platform Verified Property Listing'
   });
 
-  let html = upsertRobotsMeta(String(baseHtml), 'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1');
+  const isExcludedDemo = isDemoPropertyExcludedFromSeo(propertyObj);
+  const robotsValue = isExcludedDemo
+    ? 'noindex, nofollow'
+    : 'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1';
+
+  let html = upsertRobotsMeta(String(baseHtml), robotsValue);
   html = replaceSsrRootContent(html, rootHtml);
   return html;
 }
