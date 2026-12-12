@@ -140,7 +140,7 @@ export function resolveRouteSeoDescriptor({
       robotsContent: 'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1',
       canonicalUrl: `${cleanOrigin}/`,
       title: 'EaseLand | Verified Plots, Homes & Land',
-      description: 'Buy land and homes in India without guesswork. Inspect surveyed GPS plot borders, legal document audits & owner-direct deals on EaseLand.',
+      description: 'Discover verified plots, homes, villas, and farmlands across India on EaseLand. Explore exact satellite map boundaries and connect directly with owners.',
       h1: 'Find, Explore & Verify Properties Directly from Owners',
       lead: 'Inspect surveyed satellite plot polygons, audited title status, and real owner-listed plots, villas, flats, and farmlands across Guntur, Amaravati, Vijayawada, Hyderabad, and India.',
       isError404: false
@@ -166,7 +166,7 @@ export function resolveRouteSeoDescriptor({
     const areaText = city || state || searchQ || 'India';
     const headlinePrefix = scopeParts.length > 0 ? scopeParts.join(' ') : 'Verified Properties';
     const title = `${headlinePrefix} in ${areaText} | EaseLand`;
-    const description = `Compare pricing, exact satellite plot borders, and legal check status for ${headlinePrefix.toLowerCase()} in ${areaText}. Connect directly with verified sellers on EaseLand.`;
+    const description = `Browse ${headlinePrefix.toLowerCase()} in ${areaText} with interactive satellite maps, clear pricing, and verified property details directly on EaseLand.`;
     const canonicalPath = cleanPath === '/index.html' ? '/' : cleanPath;
     const canonicalQuery = buildFilterSearchQuery(params);
 
@@ -190,7 +190,7 @@ export function resolveRouteSeoDescriptor({
       robotsContent: 'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1',
       canonicalUrl: `${cleanOrigin}/buy`,
       title: 'Buy Verified Properties | EaseLand',
-      description: 'Step past unverified listings. Compare physically inspected plots, CRDA Amaravathi LPS layouts, villas & flats backed by satellite boundary maps.',
+      description: 'Explore verified open plots, CRDA Amaravathi LPS layouts, villas, flats, and farmlands for sale in India with live satellite boundary maps on EaseLand.',
       h1: 'Buy Land, Plots & Homes Backed by On-Ground Verification',
       lead: 'Evaluate every property with surveyed GPS boundaries, title verification, and direct deal facilitation across Andhra Pradesh, Telangana & India.',
       isError404: false
@@ -204,7 +204,7 @@ export function resolveRouteSeoDescriptor({
       robotsContent: 'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1',
       canonicalUrl: `${cleanOrigin}/rent`,
       title: 'Rent Verified Properties | EaseLand',
-      description: 'Find move-in ready rental houses, flats, retail shops, and land leases verified directly with property owners in Guntur, Hyderabad & India.',
+      description: 'Find verified rental homes, apartments, commercial spaces, and land leases across India. View exact map locations and connect directly with owners on EaseLand.',
       h1: 'Rent Owner-Verified Homes & Commercial Properties',
       lead: 'Explore transparent residential and commercial rentals with verified property coordinates and direct owner scheduling.',
       isError404: false
@@ -218,7 +218,7 @@ export function resolveRouteSeoDescriptor({
       robotsContent: 'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1',
       canonicalUrl: `${cleanOrigin}/sell`,
       title: 'Sell Your Property | EaseLand',
-      description: 'Turn your plot, venture, or house into a trusted buyer-ready listing with satellite boundary delineation and audited records on EaseLand.',
+      description: 'List your plot, home, villa, or farmland on EaseLand. Map your exact property boundary, complete quick verification, and reach serious buyers directly.',
       h1: 'Sell Your Property Faster with Verified Documentation',
       lead: 'Submit ownership papers for admin audit, map exact plot boundaries, and attract high-intent buyers directly on easeland.in.',
       isError404: false
@@ -232,7 +232,7 @@ export function resolveRouteSeoDescriptor({
       robotsContent: 'index, follow',
       canonicalUrl: `${cleanOrigin}/privacy-policy`,
       title: 'Privacy Policy & Document Security | EaseLand India',
-      description: 'Review how EaseLand safeguards title deeds, contact details, two-factor authentication, and user data privacy across India.',
+      description: 'Learn how EaseLand protects your personal information, property documents, and account security across our real estate platform.',
       h1: 'EaseLand Privacy Policy & Data Protection',
       lead: 'Transparency standards governing property records, owner privacy, and platform security controls at EaseLand.',
       isError404: false
@@ -247,7 +247,7 @@ export function resolveRouteSeoDescriptor({
       robotsContent: 'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1',
       canonicalUrl: `${cleanOrigin}${pathname}`,
       title: 'Audited Property Dossier & Satellite Map | EaseLand',
-      description: 'Inspect surveyed boundary coordinates, verified specifications, photos, and direct enquiry support for this listing on easeland.in.',
+      description: 'View photos, pricing, exact satellite map boundaries, and verified property specifications for this listing on EaseLand.',
       h1: 'Verified Property Dossier on EaseLand',
       lead: 'Review inspected boundary maps, pricing, area measurements, and direct deal facilitation details on EaseLand.',
       isError404: false
@@ -261,7 +261,7 @@ export function resolveRouteSeoDescriptor({
     robotsContent: 'noindex, follow',
     canonicalUrl: `${cleanOrigin}/`,
     title: 'Page Not Found (404) | EaseLand India',
-    description: 'This page could not be located on EaseLand. Explore live verified plots, homes, and land across India instead.',
+    description: 'The page you are looking for could not be found. Browse verified plots, homes, and properties across India on EaseLand.',
     h1: 'Page Not Found (404)',
     lead: 'The page you requested does not exist or may have moved. Browse verified real estate listings across India below.',
     isError404: true
