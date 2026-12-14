@@ -1223,7 +1223,7 @@ export default function PostPropertyWizard({ onComplete, onCancel, onGoToAccount
                   { label: 'Open Plot (City)', category: 'Open Plot (City)', value: PropertyType.OPEN_PLOT },
                   { label: 'Apartments/Flat', category: 'Apartments/Flat', value: PropertyType.APARTMENT },
                   { label: 'Independent House/Villa', category: 'Independent House/Villa', value: PropertyType.HOUSE },
-                  { label: 'Commerical Property', category: 'Commerical Property', value: PropertyType.COMMERCIAL },
+                  { label: 'Commercial Property', category: 'Commercial Property', value: PropertyType.COMMERCIAL },
                   { label: 'Agricultural Lands', category: 'Agricultural Lands', value: PropertyType.LAND },
                   { label: 'Amaravathi LPS layout plots', category: 'Amaravathi LPS layout plots', value: PropertyType.OPEN_PLOT },
                   { label: 'Others', category: 'Others', value: PropertyType.OTHER }

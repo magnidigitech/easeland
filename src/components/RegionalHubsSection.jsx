@@ -30,7 +30,7 @@ export default function RegionalHubsSection({ onSelectCity, onSelectCategory }) 
           {GEOGRAPHIC_HUBS.map((hub) => (
             <a
               key={hub.id}
-              href={`/?city=${encodeURIComponent(hub.shortName)}`}
+              href={`/properties/${encodeURIComponent(hub.id)}`}
               onClick={(e) => {
                 if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
                   e.preventDefault();

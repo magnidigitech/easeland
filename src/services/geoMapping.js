@@ -38,7 +38,7 @@ export const GEOGRAPHIC_HUBS = [
     lng: 80.6480,
     zoom: 13,
     popularLocalities: ['Benz Circle', 'MG Road', 'Poranki', 'Kanuru', 'Mangalagiri Corridor'],
-    categories: ['Apartments/Flat', 'Commerical Property', 'Open Plot Ventures']
+    categories: ['Apartments/Flat', 'Commercial Property', 'Open Plot Ventures']
   },
   {
     id: 'hyderabad',

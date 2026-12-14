@@ -5,7 +5,7 @@
  * - Open Plot (City)
  * - Apartments/Flat
  * - Independent House/Villa
- * - Commerical Property
+ * - Commercial Property
  * - Agricultural Lands
  * - Amaravathi LPS layout plots
  * - Others
@@ -15,7 +15,7 @@ export const STANDARD_CATEGORIES = [
   'Open Plot (City)',
   'Apartments/Flat',
   'Independent House/Villa',
-  'Commerical Property',
+  'Commercial Property',
   'Agricultural Lands',
   'Amaravathi LPS layout plots',
   'Others'
@@ -57,7 +57,7 @@ export function getCategoryFromPropertyType(propType) {
   if (clean === 'OPEN_PLOT' || clean === 'PLOT') return 'Open Plot Ventures';
   if (clean === 'APARTMENT' || clean === 'FLAT') return 'Apartments/Flat';
   if (clean === 'HOUSE' || clean === 'VILLA') return 'Independent House/Villa';
-  if (clean === 'COMMERCIAL') return 'Commerical Property';
+  if (clean === 'COMMERCIAL') return 'Commercial Property';
   if (clean === 'LAND' || clean === 'AGRICULTURAL_LAND') return 'Agricultural Lands';
   if (clean === 'OTHER') return 'Others';
   return 'All';
@@ -76,7 +76,7 @@ export function getCategoryBadgeLabel(property) {
 
   // Handle common spelling / formatting variations
   if (str === 'COMMERCIAL PROPERTY' || str === 'COMMERCIAL' || str === 'COMMERICAL PROPERTY' || str === 'COMMERICAL') {
-    return 'Commerical Property';
+    return 'Commercial Property';
   }
   if (str === 'APARTMENT' || str === 'APARTMENTS' || str === 'FLAT' || str === 'FLATS') {
     return 'Apartments/Flat';
@@ -114,7 +114,7 @@ export function getCategoryBadgeLabel(property) {
     combined.includes('RETAIL') ||
     combined.includes('SHOP')
   ) {
-    return 'Commerical Property';
+    return 'Commercial Property';
   }
 
   if (

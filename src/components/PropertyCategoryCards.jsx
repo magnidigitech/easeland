@@ -128,88 +128,44 @@ export default function PropertyCategoryCards({ onSelectCategory }) {
         </p>
       </div>
 
-      {/* MOBILE HORIZONTAL SWIPE STRIP (sm:hidden) */}
-      <div className="flex sm:hidden overflow-x-auto no-scrollbar gap-3.5 pb-3 -mx-4 px-4 snap-x snap-mandatory">
+      {/* SINGLE SEMANTIC CATEGORY LIST (Horizontal swipe on mobile <640px, responsive grid on sm+) */}
+      <div className="flex overflow-x-auto no-scrollbar gap-3.5 pb-3 -mx-4 px-4 snap-x snap-mandatory sm:grid sm:grid-cols-2 lg:grid-cols-4 sm:gap-5 sm:overflow-visible sm:pb-0 sm:mx-0 sm:px-0">
         {categories.map((cat) => {
           const IconComponent = cat.icon;
           return (
             <a
               key={cat.id}
-              href={`/?category=${encodeURIComponent(cat.id)}`}
+              href={`/properties/${encodeURIComponent(cat.id)}`}
               onClick={(e) => {
                 if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
                   e.preventDefault();
                   onSelectCategory(cat.category);
                 }
               }}
-              className="w-[260px] shrink-0 snap-start bg-white rounded-2xl p-5 border border-slate-200 shadow-md flex flex-col justify-between cursor-pointer active:scale-98 transition-transform no-underline"
+              className="group w-[260px] shrink-0 snap-start sm:w-auto sm:shrink bg-white rounded-2xl p-5 sm:p-6 border border-slate-200 shadow-md sm:shadow-lg hover:shadow-2xl hover:border-amber-400 transition-all cursor-pointer flex flex-col justify-between active:scale-98 sm:hover:-translate-y-1 no-underline"
             >
               <div>
-                <div className="flex items-center justify-between mb-3.5">
-                  <div className="w-11 h-11 rounded-xl bg-slate-950 text-amber-400 flex items-center justify-center shadow-md border border-slate-800">
-                    <IconComponent className="w-5 h-5 stroke-[2]" />
+                <div className="flex items-center justify-between mb-3.5 sm:mb-5">
+                  <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-slate-950 text-amber-400 group-hover:bg-metallic-gold group-hover:text-slate-950 flex items-center justify-center transition-all shadow-md border border-slate-800">
+                    <IconComponent className="w-5 h-5 sm:w-6 sm:h-6 stroke-[2]" />
                   </div>
-                  <span className="text-[10px] font-extrabold bg-slate-950 text-white px-2.5 py-0.5 rounded-full shadow-sm border border-slate-800 tracking-wide">
+                  <span className="text-[10px] sm:text-[11px] font-extrabold bg-slate-950 text-white group-hover:bg-amber-500 group-hover:text-slate-950 px-2.5 sm:px-3 py-0.5 sm:py-1 rounded-full shadow-sm border border-slate-800 transition-colors tracking-wide">
                     {cat.badge}
                   </span>
                 </div>
 
-                <h3 className="text-base font-extrabold text-slate-900 mb-1.5">
+                <h3 className="text-base sm:text-lg font-extrabold text-slate-900 group-hover:text-amber-600 mb-1.5 sm:mb-2 transition-colors">
                   {cat.name}
                 </h3>
-                
-                <p className="text-xs text-slate-600 font-medium line-clamp-3 leading-relaxed mb-3">
+
+                <p className="text-xs text-slate-600 sm:text-slate-700 font-medium sm:font-semibold line-clamp-3 sm:line-clamp-none leading-relaxed mb-3 sm:mb-4">
                   {cat.description}
                 </p>
               </div>
 
-              <div className="pt-3 border-t border-slate-100 flex items-center justify-between text-xs font-extrabold text-amber-600">
+              <div className="pt-3 sm:pt-4 border-t border-slate-100 sm:border-slate-200 flex items-center justify-between text-xs font-extrabold text-amber-600 sm:text-slate-900 sm:group-hover:text-amber-600 transition-colors">
                 <span>Explore Map</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </div>
-            </a>
-          );
-        })}
-      </div>
-
-      {/* DESKTOP / TABLET GRID (hidden sm:grid) */}
-      <div className="hidden sm:grid sm:grid-cols-2 lg:grid-cols-4 gap-5">
-        {categories.map((cat) => {
-          const IconComponent = cat.icon;
-          return (
-            <a
-              key={cat.id}
-              href={`/?category=${encodeURIComponent(cat.id)}`}
-              onClick={(e) => {
-                if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
-                  e.preventDefault();
-                  onSelectCategory(cat.category);
-                }
-              }}
-              className="group bg-white rounded-2xl p-6 border border-slate-200 shadow-lg hover:shadow-2xl hover:border-amber-400 transition-all cursor-pointer flex flex-col justify-between transform hover:-translate-y-1 no-underline"
-            >
-              <div>
-                <div className="flex items-center justify-between mb-5">
-                  <div className="w-12 h-12 rounded-xl bg-slate-950 text-amber-400 group-hover:bg-metallic-gold group-hover:text-slate-950 flex items-center justify-center transition-all shadow-md border border-slate-800">
-                    <IconComponent className="w-6 h-6 stroke-[2]" />
-                  </div>
-                  <span className="text-[11px] font-extrabold bg-slate-950 text-white group-hover:bg-amber-500 group-hover:text-slate-950 px-3 py-1 rounded-full shadow-sm border border-slate-800 transition-colors tracking-wide">
-                    {cat.badge}
-                  </span>
-                </div>
-
-                <h3 className="text-lg font-extrabold text-slate-900 group-hover:text-amber-600 mb-2 transition-colors">
-                  {cat.name}
-                </h3>
-                
-                <p className="text-xs text-slate-700 font-semibold mb-4 leading-relaxed">
-                  {cat.description}
-                </p>
-              </div>
-
-              <div className="pt-4 border-t border-slate-200 flex items-center justify-between text-xs font-extrabold text-slate-900 group-hover:text-amber-600 transition-colors">
-                <span>Explore Map</span>
-                <ArrowRight className="w-4 h-4 transform group-hover:translate-x-1 transition-transform" />
+                <ArrowRight className="w-3.5 h-3.5 sm:w-4 sm:h-4 transform sm:group-hover:translate-x-1 transition-transform" />
               </div>
             </a>
           );

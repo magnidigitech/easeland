@@ -381,7 +381,7 @@ export const DEFAULT_SITE_CONFIG = {
     { id: 'cat-2', title: 'Open Plot (City)', countText: 'In-City Residential Plots', icon: 'MapPin', imageUrl: 'https://images.unsplash.com/photo-1592595896551-12b371d546d5?auto=format&fit=crop&w=600&q=80' },
     { id: 'cat-3', title: 'Apartments/Flat', countText: 'High-Rise Modern Flats', icon: 'Building', imageUrl: 'https://images.unsplash.com/photo-1545324418-cc1a3fa10c00?auto=format&fit=crop&w=600&q=80' },
     { id: 'cat-4', title: 'Independent House/Villa', countText: 'Independent Villas & Gated Houses', icon: 'Building2', imageUrl: 'https://images.unsplash.com/photo-1600585154340-be6161a56a0c?auto=format&fit=crop&w=600&q=80' },
-    { id: 'cat-5', title: 'Commerical Property', countText: 'Commercial Plots & Offices', icon: 'Briefcase', imageUrl: 'https://images.unsplash.com/photo-1486406146926-c627a92ad1ab?auto=format&fit=crop&w=600&q=80' },
+    { id: 'cat-5', title: 'Commercial Property', countText: 'Commercial Plots & Offices', icon: 'Briefcase', imageUrl: 'https://images.unsplash.com/photo-1486406146926-c627a92ad1ab?auto=format&fit=crop&w=600&q=80' },
     { id: 'cat-6', title: 'Agricultural Lands', countText: 'Farmlands & Agri Acreages', icon: 'Trees', imageUrl: 'https://images.unsplash.com/photo-1500937386664-56d1dfef3854?auto=format&fit=crop&w=600&q=80' },
     { id: 'cat-7', title: 'Amaravathi LPS layout plots', countText: 'CRDA Amaravathi LPS Plots', icon: 'LandPlot', imageUrl: 'https://images.unsplash.com/photo-1628744448840-55bdb2497bd4?auto=format&fit=crop&w=600&q=80' },
     { id: 'cat-8', title: 'Others', countText: 'Warehouses & Mixed Use', icon: 'Compass', imageUrl: 'https://images.unsplash.com/photo-1522708323590-d24dbb6b0267?auto=format&fit=crop&w=600&q=80' }

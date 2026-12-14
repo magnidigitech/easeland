@@ -4,6 +4,7 @@
  * Supports direct links, pasted URLs in new tabs, and hash routes.
  */
 import { urlParamsToSearchState } from '../firebase/searchUrl.js';
+import { resolveCorridorPathFilters } from './seoRouteHtml.js';
 
 export function parseRouteFromUrl(customLocation = null) {
   if (typeof window === 'undefined' && !customLocation) {
@@ -45,9 +46,15 @@ export function parseRouteFromUrl(customLocation = null) {
     return { page: 'property-detail', propId: propertyMatch[1], filters: null, tab: 'overview' };
   }
 
-  if (cleanPath.startsWith('/properties') || cleanPath.startsWith('/map') || pageParam === 'properties' || pageParam === 'map') {
+  const corridorFilters = resolveCorridorPathFilters(cleanPath);
+  if (corridorFilters || cleanPath === '/properties' || cleanPath === '/map' || pageParam === 'properties' || pageParam === 'map') {
     const parsedFilters = urlParamsToSearchState(search);
-    return { page: 'map', propId: null, filters: parsedFilters, tab: 'overview' };
+    return {
+      page: 'map',
+      propId: null,
+      filters: corridorFilters ? { ...parsedFilters, ...corridorFilters } : parsedFilters,
+      tab: 'overview'
+    };
   }
 
   // Support SEO geographic/category landing URLs on root (e.g. /?city=Guntur, /?category=open-plot-ventures, /?search=...)

@@ -46,6 +46,11 @@ test('getInitialPageState parses properties search page URL with filters when pa
   const categoryHubLoc = { pathname: '/', search: '?category=open-plot-ventures', hash: '' };
   const categoryHubRes = getInitialPageState(categoryHubLoc);
   assert.strictEqual(categoryHubRes.page, 'map');
+
+  const cleanCorridorLoc = { pathname: '/properties/guntur', search: '', hash: '' };
+  const cleanCorridorRes = getInitialPageState(cleanCorridorLoc);
+  assert.strictEqual(cleanCorridorRes.page, 'map');
+  assert.strictEqual(cleanCorridorRes.filters?.city, 'Guntur');
 });
 
 test('getInitialPageState parses informational and transactional pages when pasted into new tab', () => {

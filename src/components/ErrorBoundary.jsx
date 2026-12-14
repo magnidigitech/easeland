@@ -13,6 +13,15 @@ export class ErrorBoundary extends React.Component {
 
   componentDidCatch(error, errorInfo) {
     console.error('EaseLand Platform Error Boundary caught exception:', error, errorInfo);
+    if (typeof document !== 'undefined') {
+      let robotsMeta = document.querySelector('meta[name="robots"]');
+      if (!robotsMeta) {
+        robotsMeta = document.createElement('meta');
+        robotsMeta.setAttribute('name', 'robots');
+        document.head.appendChild(robotsMeta);
+      }
+      robotsMeta.setAttribute('content', 'noindex, nofollow');
+    }
   }
 
   handleReset = () => {
@@ -34,9 +43,9 @@ export class ErrorBoundary extends React.Component {
               !
             </div>
             <div>
-              <h2 className="text-xl font-black text-white">EaseLand Platform Session Refresh</h2>
+              <h2 className="text-xl font-black text-white">Unable to Load View</h2>
               <p className="text-xs text-gray-400 mt-2 leading-relaxed font-medium">
-                Click below to reset your active session and return to the live homepage.
+                Please reload or return to the homepage to continue browsing verified properties.
               </p>
             </div>
 

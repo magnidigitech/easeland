@@ -118,7 +118,7 @@ export function searchStateToUrlParams(searchState = {}) {
  * Parse URL query search string into normalized search state object
  */
 export function urlParamsToSearchState(searchString = '') {
-  const params = new URLSearchParams(searchString || window.location.search);
+  const params = new URLSearchParams(searchString || (typeof window !== 'undefined' ? window.location.search : ''));
 
   const q = params.get('q') || '';
   const purposeParam = params.get('purpose');
@@ -160,7 +160,7 @@ export function urlParamsToSearchState(searchString = '') {
     const cleanCat = catParam.trim().toLowerCase();
     if (cleanCat.includes('amaravathi') || cleanCat.includes('lps')) resolvedCategory = 'Amaravathi LPS layout plots';
     else if (cleanCat.includes('agricultural') || cleanCat.includes('farm')) resolvedCategory = 'Agricultural Lands';
-    else if (cleanCat.includes('commercial') || cleanCat.includes('commeric')) resolvedCategory = 'Commerical Property';
+    else if (cleanCat.includes('commercial') || cleanCat.includes('commeric')) resolvedCategory = 'Commercial Property';
     else if (cleanCat.includes('apartment') || cleanCat.includes('flat')) resolvedCategory = 'Apartments/Flat';
     else if (cleanCat.includes('house') || cleanCat.includes('villa') || cleanCat.includes('independent')) resolvedCategory = 'Independent House/Villa';
     else if (cleanCat.includes('city') && cleanCat.includes('plot')) resolvedCategory = 'Open Plot (City)';

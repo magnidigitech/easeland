@@ -18,14 +18,14 @@ function normalizeCategoryValue(val, purpVal) {
   if (lower === 'open plot (city)' || lower === 'open plot city') return 'Open Plot (City)';
   if (lower === 'apartments/flat' || lower === 'apartment/flat' || lower === 'apartments' || lower === 'apartment') return 'Apartments/Flat';
   if (lower === 'independent house/villa' || lower === 'independent house / villa' || lower === 'houses & villas' || lower === 'houses' || lower === 'villa') return 'Independent House/Villa';
-  if (lower === 'commerical property' || lower === 'commercial property' || lower === 'commercial') return 'Commerical Property';
+  if (lower === 'commerical property' || lower === 'commercial property' || lower === 'commercial') return 'Commercial Property';
   if (lower === 'agricultural lands' || lower === 'agricultural land') return 'Agricultural Lands';
   if (lower.includes('amaravathi') || lower.includes('lps')) return 'Amaravathi LPS layout plots';
   if (lower === 'others' || lower === 'other') return 'Others';
 
   // Keyword inferences
   if (lower.includes('agricultural') || lower.includes('farmland') || lower.includes('farm')) return 'Agricultural Lands';
-  if (lower.includes('commercial') || lower.includes('office') || lower.includes('shop')) return 'Commerical Property';
+  if (lower.includes('commercial') || lower.includes('office') || lower.includes('shop')) return 'Commercial Property';
   if (lower.includes('apartment') || lower.includes('flat')) return 'Apartments/Flat';
   if (lower.includes('house') || lower.includes('villa') || lower.includes('independent')) return 'Independent House/Villa';
   if (lower.includes('city') && lower.includes('plot')) return 'Open Plot (City)';

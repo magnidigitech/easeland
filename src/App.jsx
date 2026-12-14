@@ -12,7 +12,7 @@ import PwaInstallBanner from './components/PwaInstallBanner';
 import OfflineIndicator from './components/OfflineIndicator';
 import PwaUpdatePrompt from './components/PwaUpdatePrompt';
 import { matchesSearchFilters, isPropertyPubliclyVisible, isPropertyDeleted } from './utils/filterMatchingUtils.js';
-import { resolveRouteSeoDescriptor } from './utils/seoRouteHtml.js';
+import { resolveRouteSeoDescriptor, resolveCleanPropertiesCanonicalPath } from './utils/seoRouteHtml.js';
 
 import BuyInfoPage from './pages/BuyInfoPage';
 import RentInfoPage from './pages/RentInfoPage';
@@ -875,7 +875,8 @@ export default function App() {
     setFilters(updatedFilters);
 
     try {
-      const searchString = searchStateToUrlParams(updatedFilters);
+      const cleanCorridorPath = resolveCleanPropertiesCanonicalPath({ category: catTitle });
+      const searchString = cleanCorridorPath !== '/properties' ? cleanCorridorPath : searchStateToUrlParams(updatedFilters);
       if (window.location.pathname + window.location.search !== searchString) {
         window.history.pushState(null, '', searchString);
       }
@@ -891,7 +892,8 @@ export default function App() {
     });
     setFilters(updatedFilters);
     try {
-      const searchString = searchStateToUrlParams(updatedFilters);
+      const cleanCorridorPath = cityName ? resolveCleanPropertiesCanonicalPath({ city: cityName }) : '/properties';
+      const searchString = cleanCorridorPath !== '/properties' ? cleanCorridorPath : searchStateToUrlParams(updatedFilters);
       if (window.location.pathname + window.location.search !== searchString) {
         window.history.pushState(null, '', searchString);
       }

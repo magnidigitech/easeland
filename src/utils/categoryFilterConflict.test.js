@@ -14,6 +14,7 @@ test('getPropertyTypeFromCategory accurately maps all standard categories to Pro
   assert.strictEqual(getPropertyTypeFromCategory('Apartments/Flat'), 'APARTMENT');
   assert.strictEqual(getPropertyTypeFromCategory('Independent House/Villa'), 'HOUSE');
   assert.strictEqual(getPropertyTypeFromCategory('Commerical Property'), 'COMMERCIAL');
+  assert.strictEqual(getPropertyTypeFromCategory('Commercial Property'), 'COMMERCIAL');
   assert.strictEqual(getPropertyTypeFromCategory('Agricultural Lands'), 'LAND');
   assert.strictEqual(getPropertyTypeFromCategory('Others'), 'OTHER');
   assert.strictEqual(getPropertyTypeFromCategory('All'), '');
@@ -24,7 +25,7 @@ test('getCategoryFromPropertyType maps PropertyType enums to standard category n
   assert.strictEqual(getCategoryFromPropertyType('OPEN_PLOT'), 'Open Plot Ventures');
   assert.strictEqual(getCategoryFromPropertyType('APARTMENT'), 'Apartments/Flat');
   assert.strictEqual(getCategoryFromPropertyType('HOUSE'), 'Independent House/Villa');
-  assert.strictEqual(getCategoryFromPropertyType('COMMERCIAL'), 'Commerical Property');
+  assert.strictEqual(getCategoryFromPropertyType('COMMERCIAL'), 'Commercial Property');
   assert.strictEqual(getCategoryFromPropertyType('LAND'), 'Agricultural Lands');
   assert.strictEqual(getCategoryFromPropertyType('OTHER'), 'Others');
   assert.strictEqual(getCategoryFromPropertyType('ALL'), 'All');

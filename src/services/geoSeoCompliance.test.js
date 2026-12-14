@@ -20,13 +20,13 @@ describe('EaseLand GEO, SEO & Psychological Copywriting Compliance Suite', () =>
     assert.ok(content.includes('<urlset'), 'Must declare urlset element');
     assert.ok(content.includes('https://easeland.in/'), 'Must include canonical root URL');
     assert.ok(content.includes('https://easeland.in/properties'), 'Must include properties page');
-    assert.ok(content.includes('https://easeland.in/?city=Guntur'), 'Must include Guntur geo hub');
-    assert.ok(content.includes('https://easeland.in/?city=Amaravati'), 'Must include Amaravati geo hub');
-    assert.ok(content.includes('https://easeland.in/?city=Hyderabad'), 'Must include Hyderabad geo hub');
-    assert.ok(content.includes('https://easeland.in/?state=Andhra+Pradesh'), 'Must include Andhra Pradesh state hub');
-    assert.ok(content.includes('https://easeland.in/?state=Telangana'), 'Must include Telangana state hub');
-    assert.ok(content.includes('https://easeland.in/?category=open-plot-ventures'), 'Must include open plot ventures');
-    assert.ok(content.includes('https://easeland.in/?category=amaravathi-lps'), 'Must include Amaravathi LPS plots');
+    assert.ok(content.includes('https://easeland.in/properties/guntur'), 'Must include Guntur geo hub');
+    assert.ok(content.includes('https://easeland.in/properties/amaravati'), 'Must include Amaravati geo hub');
+    assert.ok(content.includes('https://easeland.in/properties/hyderabad'), 'Must include Hyderabad geo hub');
+    assert.ok(content.includes('https://easeland.in/properties/andhra-pradesh'), 'Must include Andhra Pradesh state hub');
+    assert.ok(content.includes('https://easeland.in/properties/telangana'), 'Must include Telangana state hub');
+    assert.ok(content.includes('https://easeland.in/properties/open-plot-ventures'), 'Must include open plot ventures');
+    assert.ok(content.includes('https://easeland.in/properties/amaravathi-lps'), 'Must include Amaravathi LPS plots');
   });
 
   it('2. public/robots.txt exists, disallows internal admin/crm/api, and references sitemap.xml', () => {
@@ -183,8 +183,9 @@ describe('EaseLand GEO, SEO & Psychological Copywriting Compliance Suite', () =>
     const catsSrc = fs.readFileSync(path.join(rootDir, 'src', 'components', 'PropertyCategoryCards.jsx'), 'utf8');
     const navSrc = fs.readFileSync(path.join(rootDir, 'src', 'components', 'Navbar.jsx'), 'utf8');
     const appSrc = fs.readFileSync(path.join(rootDir, 'src', 'App.jsx'), 'utf8');
-    assert.ok(hubsSrc.includes('href={`/?city='), 'RegionalHubsSection must use crawlable <a href> links');
-    assert.ok(catsSrc.includes('href={`/?category='), 'PropertyCategoryCards must use crawlable <a href> links');
+    assert.ok(hubsSrc.includes('href={`/properties/'), 'RegionalHubsSection must use crawlable clean /properties/<city> <a href> links');
+    assert.ok(catsSrc.includes('href={`/properties/'), 'PropertyCategoryCards must use crawlable clean /properties/<category> <a href> links');
+    assert.ok(!catsSrc.includes('MOBILE HORIZONTAL SWIPE STRIP') && !catsSrc.includes('DESKTOP / TABLET GRID'), 'PropertyCategoryCards must render one responsive list without duplicating category cards in DOM');
     assert.ok(navSrc.includes('href="/buy"') && navSrc.includes('href="/rent"') && navSrc.includes('href="/sell"'), 'Navbar must expose crawlable /buy, /rent, and /sell links');
     assert.ok(appSrc.includes('href="/sell"') && appSrc.includes('href="/properties"') && appSrc.includes('href="/privacy-policy"'), 'App.jsx footer must expose crawlable semantic links');
 
@@ -208,8 +209,15 @@ describe('EaseLand GEO, SEO & Psychological Copywriting Compliance Suite', () =>
 
     const gunturHydrated = hydrateRouteSeoHtml(baseHtml, { pathname: '/', search: '?city=Guntur' });
     assert.strictEqual(gunturHydrated.status, 200);
-    assert.ok(gunturHydrated.html.includes('<link rel="canonical" href="https://easeland.in/?city=Guntur" />'));
+    assert.ok(gunturHydrated.html.includes('<link rel="canonical" href="https://easeland.in/properties/guntur" />'), 'Query param ?city=Guntur must canonicalize to clean /properties/guntur');
     assert.ok(gunturHydrated.html.includes('Guntur'));
+
+    const cleanGunturHydrated = hydrateRouteSeoHtml(baseHtml, { pathname: '/properties/guntur', search: '' });
+    assert.strictEqual(cleanGunturHydrated.status, 200);
+    assert.ok(cleanGunturHydrated.html.includes('<link rel="canonical" href="https://easeland.in/properties/guntur" />'));
+
+    const unknownCorridorHydrated = hydrateRouteSeoHtml(baseHtml, { pathname: '/properties/nonexistent-city-xyz', search: '' });
+    assert.strictEqual(unknownCorridorHydrated.status, 404);
 
     const buyHydrated = hydrateRouteSeoHtml(baseHtml, { pathname: '/buy', search: '' });
     assert.strictEqual(buyHydrated.status, 200);
@@ -229,6 +237,7 @@ describe('EaseLand GEO, SEO & Psychological Copywriting Compliance Suite', () =>
       { propertyId: 'prop-123', title: 'Prime Plot in Guntur', priceDisplay: 'Rs. 1.2 Cr', location: { city: 'Guntur', state: 'Andhra Pradesh' } }
     );
     assert.ok(propHtml.includes('index, follow'), 'Valid live property page must emit index, follow robots meta');
+    assert.ok(propHtml.includes('"@type":"RealEstateListing"') && propHtml.includes('"@type":"BreadcrumbList"'), 'Property detail SSR HTML must embed RealEstateListing and BreadcrumbList JSON-LD');
   });
 
   it('9. Redirects www.easeland.in to apex https://easeland.in (301) and uses clean commercial-property slug in sitemap.xml', () => {
@@ -241,9 +250,11 @@ describe('EaseLand GEO, SEO & Psychological Copywriting Compliance Suite', () =>
       'server.js must issue a 301 redirect from www.easeland.in to https://easeland.in'
     );
     assert.ok(
-      sitemapXml.includes('https://easeland.in/?category=commercial-property') &&
-      !sitemapXml.includes('commerical-property'),
-      'public/sitemap.xml must use clean commercial-property category slug'
+      sitemapXml.includes('https://easeland.in/properties/commercial-property') &&
+      !sitemapXml.includes('commerical-property') &&
+      !sitemapXml.includes('?city=') &&
+      !sitemapXml.includes('?category='),
+      'public/sitemap.xml must use clean semantic corridor and commercial-property URLs'
     );
   });
 

@@ -52,6 +52,132 @@ const CATEGORY_LABELS = {
   'others': 'Verified Real Estate Listings'
 };
 
+export const CLEAN_CITY_SLUGS = {
+  guntur: 'Guntur',
+  amaravati: 'Amaravati',
+  amaravathi: 'Amaravati',
+  vijayawada: 'Vijayawada',
+  hyderabad: 'Hyderabad',
+  visakhapatnam: 'Visakhapatnam'
+};
+
+export const CLEAN_STATE_SLUGS = {
+  'andhra-pradesh': 'Andhra Pradesh',
+  telangana: 'Telangana'
+};
+
+export const CLEAN_CATEGORY_SLUGS = {
+  'open-plot-ventures': 'Open Plot Ventures',
+  'open-plots': 'Open Plot Ventures',
+  'open-plot-city': 'Open Plot (City)',
+  'amaravathi-lps': 'Amaravathi LPS layout plots',
+  'crda-lps-plots': 'Amaravathi LPS layout plots',
+  'apartments-flat': 'Apartments/Flat',
+  'independent-house-villa': 'Independent House/Villa',
+  'commercial-property': 'Commercial Property',
+  'commerical-property': 'Commercial Property',
+  'agricultural-lands': 'Agricultural Lands',
+  'others': 'Others'
+};
+
+const CANONICAL_CITY_TO_SLUG = {
+  guntur: 'guntur',
+  amaravati: 'amaravati',
+  amaravathi: 'amaravati',
+  vijayawada: 'vijayawada',
+  hyderabad: 'hyderabad',
+  visakhapatnam: 'visakhapatnam'
+};
+
+const CANONICAL_STATE_TO_SLUG = {
+  'andhra pradesh': 'andhra-pradesh',
+  telangana: 'telangana'
+};
+
+const CANONICAL_CATEGORY_TO_SLUG = {
+  'open-plot-ventures': 'open-plot-ventures',
+  'open plot ventures': 'open-plot-ventures',
+  'open-plots': 'open-plot-ventures',
+  'open-plot-city': 'open-plot-city',
+  'open plot (city)': 'open-plot-city',
+  'amaravathi-lps': 'amaravathi-lps',
+  'crda-lps-plots': 'amaravathi-lps',
+  'amaravathi lps layout plots': 'amaravathi-lps',
+  'apartments-flat': 'apartments-flat',
+  'apartments/flat': 'apartments-flat',
+  'independent-house-villa': 'independent-house-villa',
+  'independent house/villa': 'independent-house-villa',
+  'commercial-property': 'commercial-property',
+  'commerical-property': 'commercial-property',
+  'commercial property': 'commercial-property',
+  'commerical property': 'commercial-property',
+  'agricultural-lands': 'agricultural-lands',
+  'agricultural lands': 'agricultural-lands',
+  'others': 'others'
+};
+
+/**
+ * Parses clean semantic corridor URLs such as:
+ * - /properties/guntur
+ * - /properties/andhra-pradesh
+ * - /properties/open-plot-ventures
+ * - /properties/guntur/open-plot-ventures
+ * Returns null if the path is not a recognized clean corridor route.
+ */
+export function resolveCorridorPathFilters(pathname = '/') {
+  const cleanPath = String(pathname || '/').toLowerCase().replace(/\/+$/, '') || '/';
+  if (!cleanPath.startsWith('/properties/')) return null;
+
+  const rest = cleanPath.slice('/properties/'.length);
+  const parts = rest.split('/').filter(Boolean);
+  if (parts.length === 0 || parts.length > 2) return null;
+
+  if (parts.length === 1) {
+    const slug = parts[0];
+    if (CLEAN_CITY_SLUGS[slug]) {
+      return { city: CLEAN_CITY_SLUGS[slug], citySlug: CANONICAL_CITY_TO_SLUG[slug] || slug };
+    }
+    if (CLEAN_STATE_SLUGS[slug]) {
+      return { state: CLEAN_STATE_SLUGS[slug], stateSlug: slug };
+    }
+    if (CLEAN_CATEGORY_SLUGS[slug]) {
+      const catVal = CLEAN_CATEGORY_SLUGS[slug];
+      return {
+        category: catVal,
+        categorySlug: CANONICAL_CATEGORY_TO_SLUG[slug] || slug
+      };
+    }
+    return null;
+  }
+
+  const [cityPart, catPart] = parts;
+  if (CLEAN_CITY_SLUGS[cityPart] && CLEAN_CATEGORY_SLUGS[catPart]) {
+    return {
+      city: CLEAN_CITY_SLUGS[cityPart],
+      citySlug: CANONICAL_CITY_TO_SLUG[cityPart] || cityPart,
+      category: CLEAN_CATEGORY_SLUGS[catPart],
+      categorySlug: CANONICAL_CATEGORY_TO_SLUG[catPart] || catPart
+    };
+  }
+  return null;
+}
+
+/**
+ * Resolves the clean semantic parent URL path (/properties, /properties/<city>, /properties/<category>, or /properties/<city>/<category>)
+ * so parameterized filter/sort URLs always canonicalize to clean hierarchical URLs.
+ */
+export function resolveCleanPropertiesCanonicalPath({ city = '', state = '', category = '' } = {}) {
+  const citySlug = CANONICAL_CITY_TO_SLUG[String(city || '').trim().toLowerCase()] || '';
+  const stateSlug = CANONICAL_STATE_TO_SLUG[String(state || '').trim().toLowerCase()] || '';
+  const catSlug = CANONICAL_CATEGORY_TO_SLUG[String(category || '').trim().toLowerCase()] || '';
+
+  if (citySlug && catSlug) return `/properties/${citySlug}/${catSlug}`;
+  if (citySlug) return `/properties/${citySlug}`;
+  if (stateSlug) return `/properties/${stateSlug}`;
+  if (catSlug) return `/properties/${catSlug}`;
+  return '/properties';
+}
+
 const TRACKING_QUERY_PARAMS = new Set([
   'fbclid', 'gclid', 'msclkid', 'utm_source', 'utm_medium',
   'utm_campaign', 'utm_term', 'utm_content', 'ref', 'source', '_cb'
@@ -104,6 +230,7 @@ export function resolveRouteSeoDescriptor({
   const rawSearch = String(search || '');
   const params = new URLSearchParams(rawSearch.startsWith('?') ? rawSearch.slice(1) : rawSearch);
 
+  const corridorMatch = resolveCorridorPathFilters(cleanPath);
   const hasFilterQuery = Array.from(params.keys()).some((k) => KNOWN_QUERY_FILTER_KEYS.has(k.toLowerCase()));
   const pageParam = String(params.get('page') || params.get('view') || params.get('mode') || '').toLowerCase();
 
@@ -147,15 +274,17 @@ export function resolveRouteSeoDescriptor({
     };
   }
 
-  // Marketplace Search / Geographic Hubs / Category Pages
+  // Marketplace Search / Clean Semantic Corridor & Category Pages
   if (
     cleanPath === '/properties' ||
+    Boolean(corridorMatch) ||
     cleanPath === '/map' ||
     ((cleanPath === '/' || cleanPath === '/index.html') && (hasFilterQuery || pageParam === 'properties' || pageParam === 'map'))
   ) {
-    const city = String(params.get('city') || '').trim();
-    const state = String(params.get('state') || '').trim();
-    const category = formatCategoryTitle(params.get('category') || '');
+    const city = String(corridorMatch?.city || params.get('city') || '').trim();
+    const state = String(corridorMatch?.state || params.get('state') || '').trim();
+    const rawCategory = corridorMatch?.categorySlug || corridorMatch?.category || params.get('category') || '';
+    const category = formatCategoryTitle(rawCategory);
     const searchQ = String(params.get('search') || params.get('q') || '').trim();
     const purpose = String(params.get('purpose') || '').trim().toUpperCase();
 
@@ -167,14 +296,13 @@ export function resolveRouteSeoDescriptor({
     const headlinePrefix = scopeParts.length > 0 ? scopeParts.join(' ') : 'Verified Properties';
     const title = `${headlinePrefix} in ${areaText} | EaseLand`;
     const description = `Browse ${headlinePrefix.toLowerCase()} in ${areaText} with interactive satellite maps, clear pricing, and verified property details directly on EaseLand.`;
-    const canonicalPath = cleanPath === '/index.html' ? '/' : cleanPath;
-    const canonicalQuery = buildFilterSearchQuery(params);
+    const canonicalPath = resolveCleanPropertiesCanonicalPath({ city, state, category: rawCategory });
 
     return {
       status: 200,
       indexable: true,
       robotsContent: 'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1',
-      canonicalUrl: `${cleanOrigin}${canonicalPath}${canonicalQuery}`,
+      canonicalUrl: `${cleanOrigin}${canonicalPath}`,
       title,
       description,
       h1: `${headlinePrefix} in ${areaText}`,
@@ -305,8 +433,77 @@ export function hydrateRouteSeoHtml(baseHtml = '', routeOptions = {}) {
   return { html, status: descriptor.status, descriptor };
 }
 
+function buildPropertyListingJsonLd(propertyObj = null, sharePayload = null) {
+  if (!propertyObj) return '';
+  const cleanOrigin = DEFAULT_ORIGIN;
+  const fallbackId = String(propertyObj.propertyId || propertyObj.id || propertyObj.referenceId || '').trim();
+  const listingUrl = sharePayload?.url || (fallbackId ? `${cleanOrigin}/property/${encodeURIComponent(fallbackId)}` : '');
+  if (!listingUrl) return '';
+  const propType = String(propertyObj.propertyType || '').toUpperCase();
+  const entityType = propType === 'HOUSE'
+    ? 'SingleFamilyResidence'
+    : (propType === 'APARTMENT' ? 'Apartment' : 'Place');
+
+  const city = String(propertyObj.location?.city || propertyObj.city || '').trim();
+  const state = String(propertyObj.location?.state || propertyObj.state || '').trim();
+  const numericPrice = Number(propertyObj.price) || Number(propertyObj.pricing?.totalPrice) || 0;
+
+  const breadcrumbs = [
+    { '@type': 'ListItem', position: 1, name: 'Home', item: `${cleanOrigin}/` },
+    { '@type': 'ListItem', position: 2, name: 'Properties', item: `${cleanOrigin}/properties` }
+  ];
+  const citySlug = CANONICAL_CITY_TO_SLUG[city.toLowerCase()];
+  if (city && citySlug) {
+    breadcrumbs.push({ '@type': 'ListItem', position: 3, name: city, item: `${cleanOrigin}/properties/${citySlug}` });
+  }
+  breadcrumbs.push({
+    '@type': 'ListItem',
+    position: breadcrumbs.length + 1,
+    name: sharePayload?.title || propertyObj.title || 'Verified Property',
+    item: listingUrl
+  });
+
+  const listingNode = {
+    '@type': 'RealEstateListing',
+    name: sharePayload?.title || propertyObj.title || 'Verified Property',
+    description: sharePayload?.ogDescription || '',
+    url: listingUrl,
+    image: sharePayload?.ogImage || `${cleanOrigin}/easeland_logo.png`,
+    mainEntity: {
+      '@type': entityType,
+      address: {
+        '@type': 'PostalAddress',
+        ...(city ? { addressLocality: city } : {}),
+        ...(state ? { addressRegion: state } : {}),
+        addressCountry: 'IN'
+      }
+    }
+  };
+  if (numericPrice > 0) {
+    listingNode.offers = {
+      '@type': 'Offer',
+      priceCurrency: 'INR',
+      price: numericPrice,
+      availability: 'https://schema.org/InStock',
+      url: listingUrl
+    };
+  }
+
+  const graph = {
+    '@context': 'https://schema.org',
+    '@graph': [
+      listingNode,
+      {
+        '@type': 'BreadcrumbList',
+        itemListElement: breadcrumbs
+      }
+    ]
+  };
+  return JSON.stringify(graph).replace(/</g, '\\u003c');
+}
+
 /**
- * Sets robots directives onto an OpenGraph-hydrated property HTML string without injecting flashing #root HTML.
+ * Sets robots directives and RealEstateListing / BreadcrumbList JSON-LD onto an OpenGraph-hydrated property HTML string.
  */
 export function hydratePropertyPageSsrHtml(baseHtml = '', sharePayload = null, propertyObj = null) {
   if (!baseHtml || !sharePayload) return baseHtml;
@@ -316,5 +513,17 @@ export function hydratePropertyPageSsrHtml(baseHtml = '', sharePayload = null, p
     ? 'noindex, nofollow'
     : 'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1';
 
-  return upsertRobotsMeta(String(baseHtml), robotsValue);
+  let outHtml = upsertRobotsMeta(String(baseHtml), robotsValue);
+  if (!isExcludedDemo && propertyObj) {
+    const jsonLd = buildPropertyListingJsonLd(propertyObj, sharePayload);
+    if (jsonLd) {
+      const scriptTag = `<script type="application/ld+json" id="easeland-property-jsonld">${jsonLd}</script>`;
+      if (outHtml.includes('id="easeland-property-jsonld"')) {
+        outHtml = outHtml.replace(/<script[^>]*id="easeland-property-jsonld"[^>]*>[\s\S]*?<\/script>/i, () => scriptTag);
+      } else {
+        outHtml = outHtml.replace(/<\/head>/i, `    ${scriptTag}\n  </head>`);
+      }
+    }
+  }
+  return outHtml;
 }

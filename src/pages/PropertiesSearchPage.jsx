@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 
 import { matchesSearchFilters, isPropertyPubliclyVisible, isPropertyDeleted, sortProperties } from '../utils/filterMatchingUtils.js';
+import { resolveCleanPropertiesCanonicalPath, resolveCorridorPathFilters } from '../utils/seoRouteHtml.js';
 import { isPwaInstalled, subscribeToPwaStateChange } from '../utils/pwaManager.js';
 export { matchesSearchFilters, isPropertyPubliclyVisible, isPropertyDeleted };
 
@@ -241,7 +242,33 @@ export default function PropertiesSearchPage({
 
   // Synchronize URL query parameters when searchState changes
   useEffect(() => {
-    const targetPathWithQuery = searchStateToUrlParams(searchState);
+    const queryStringUrl = searchStateToUrlParams(searchState);
+    const hasOnlyCorridorFilters =
+      (!searchState.query || !searchState.query.trim()) &&
+      (!searchState.purpose || searchState.purpose === 'ALL') &&
+      (!searchState.district) &&
+      (!searchState.mandal) &&
+      (!searchState.locality) &&
+      (searchState.minPrice === '' || searchState.minPrice == null) &&
+      (searchState.maxPrice === '' || searchState.maxPrice == null) &&
+      (searchState.minArea === '' || searchState.minArea == null) &&
+      (searchState.maxArea === '' || searchState.maxArea == null) &&
+      (!searchState.bedrooms || searchState.bedrooms === 'ANY') &&
+      (!searchState.bathrooms || searchState.bathrooms === 'ANY') &&
+      (!searchState.facing || searchState.facing === 'ALL') &&
+      (!searchState.furnishing || searchState.furnishing === 'ALL') &&
+      (!Array.isArray(searchState.amenities) || searchState.amenities.length === 0) &&
+      (searchState.radiusKm == null || searchState.radiusKm === '') &&
+      (!searchState.referencePlace) &&
+      (!searchState.sortBy || searchState.sortBy === 'newest');
+    const cleanCorridorPath = hasOnlyCorridorFilters
+      ? resolveCleanPropertiesCanonicalPath({
+          city: searchState.city,
+          state: searchState.state,
+          category: searchState.category
+        })
+      : '/properties';
+    const targetPathWithQuery = cleanCorridorPath !== '/properties' ? cleanCorridorPath : queryStringUrl;
     const currentPathWithQuery = window.location.pathname + window.location.search;
 
     if (targetPathWithQuery !== currentPathWithQuery) {
@@ -258,7 +285,8 @@ export default function PropertiesSearchPage({
   useEffect(() => {
     const handlePopState = () => {
       const parsedState = urlParamsToSearchState(window.location.search);
-      setSearchState(parsedState);
+      const corridorFilters = resolveCorridorPathFilters(window.location.pathname);
+      setSearchState(corridorFilters ? { ...parsedState, ...corridorFilters } : parsedState);
       const subView = window.history.state?.easelandSubView;
       if (subView === 'map') {
         setIsSidePanelOpen(false);
