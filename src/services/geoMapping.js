@@ -105,7 +105,7 @@ export function getGeoSeoMetadata(cityFilter, categoryFilter) {
   }
 
   return {
-    title: 'EaseLand (easeland.in) — Satellite-Verified Plots, Homes & Land in India',
-    description: 'Buy land and homes across Guntur, Andhra Pradesh, Telangana, and Pan-India without guesswork. Inspect surveyed GPS plot borders and audited titles on EaseLand.'
+    title: 'EaseLand | Verified Plots, Homes & Land',
+    description: 'Explore verified plots, homes, villas, and farmlands across Guntur, Andhra Pradesh, Telangana, and Pan-India with interactive map boundaries on EaseLand.'
   };
 }

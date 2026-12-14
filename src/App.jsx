@@ -751,10 +751,12 @@ export default function App() {
       applySiteTheme(siteConfig.theme);
     }
     if (typeof document !== 'undefined' && activePage === 'home' && !window.location.search) {
-      if (siteConfig?.seo?.metaTitle) {
+      const legacyTitle = 'EaseLand (easeland.in) — Satellite-Verified Plots, Homes & Land in India';
+      const legacyDesc = 'Buy land and homes in India without guesswork. Inspect surveyed GPS plot borders, legal document audits & owner-direct deals on EaseLand.';
+      if (siteConfig?.seo?.metaTitle && siteConfig.seo.metaTitle !== legacyTitle) {
         document.title = siteConfig.seo.metaTitle;
       }
-      if (siteConfig?.seo?.metaDescription) {
+      if (siteConfig?.seo?.metaDescription && siteConfig.seo.metaDescription !== legacyDesc) {
         const metaDesc = document.querySelector('meta[name="description"]');
         if (metaDesc) metaDesc.setAttribute('content', siteConfig.seo.metaDescription);
       }
