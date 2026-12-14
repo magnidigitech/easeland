@@ -273,4 +273,13 @@ describe('EaseLand Map Property Single-Selection & Highlighting Suite', () => {
       ['acre-plot', 'mid-sqyd', 'small-flat', 'venture-no-price']
     );
   });
+
+  it('12. Positions floating map layer switcher above mobile/PWA bottom navbar with safe-area clearance', () => {
+    const mapEngineContent = fs.readFileSync(path.join(rootDir, 'src', 'components', 'UniversalMapEngine.jsx'), 'utf8');
+    assert.ok(
+      mapEngineContent.includes('bottom-[calc(4.75rem+env(safe-area-inset-bottom))]') &&
+      mapEngineContent.includes('md:bottom-6 md:left-6'),
+      'Map layer switcher must clear the mobile/PWA bottom app bar while preserving md:bottom-6 on desktop'
+    );
+  });
 });

@@ -1520,7 +1520,7 @@ export default function UniversalMapEngine({
         <div
           onMouseEnter={() => setIsLayerHovered(true)}
           onMouseLeave={() => setIsLayerHovered(false)}
-          className="absolute bottom-6 left-6 z-20 flex items-center select-none group"
+          className="absolute bottom-[calc(4.75rem+env(safe-area-inset-bottom))] left-3 sm:left-4 md:bottom-6 md:left-6 z-20 flex items-center select-none group"
         >
           {/* MAIN THUMBNAIL TOGGLE BUTTON */}
           <div
@@ -1543,10 +1543,10 @@ export default function UniversalMapEngine({
 
           {/* QUICK DETAIL LAYER CHIPS - SPREADS HORIZONTALLY ONLY ON HOVER */}
           <div
-            className={`ml-2 bg-white/95 backdrop-blur-md p-1.5 rounded-2xl border border-gray-200 flex items-center gap-1 transition-all duration-300 transform origin-left overflow-hidden ${
+            className={`ml-2 bg-white/95 backdrop-blur-md p-1.5 rounded-2xl border border-gray-200 flex items-center gap-1 transition-all duration-300 transform origin-left ${
               isLayerHovered
-                ? 'max-w-md opacity-100 scale-x-100 shadow-2xl translate-x-0 pointer-events-auto'
-                : 'max-w-0 opacity-0 scale-x-0 -translate-x-4 pointer-events-none p-0 border-none'
+                ? 'max-w-[calc(100vw-6.5rem)] md:max-w-md opacity-100 scale-x-100 shadow-2xl translate-x-0 pointer-events-auto overflow-x-auto'
+                : 'max-w-0 opacity-0 scale-x-0 -translate-x-4 pointer-events-none p-0 border-none overflow-hidden'
             }`}
           >
             <button
