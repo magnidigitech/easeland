@@ -353,7 +353,7 @@ export const DEFAULT_SITE_CONFIG = {
     stickyNavbar: true
   },
   footer: {
-    tagline: 'EaseLand is India\'s premier property discovery and verification marketplace. 100% physically inspected listings, crystal-clear land titles, and zero boundary disputes.',
+    tagline: 'Discover verified plots, homes, villas, and farmlands across India with interactive satellite map boundaries and direct owner connections.',
     officeAddress: '',
     supportPhone: EASELAND_SUPPORT_PHONE_RAW,
     supportEmail: 'support@easeland.in',

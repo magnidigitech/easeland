@@ -246,4 +246,20 @@ describe('EaseLand GEO, SEO & Psychological Copywriting Compliance Suite', () =>
       'public/sitemap.xml must use clean commercial-property category slug'
     );
   });
+
+  it('10. Removes redundant (easeland.in) braces and legacy Satellite-Verified branding from user-facing SEO tags', () => {
+    const indexHtml = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf8');
+    const seoRouteHtml = fs.readFileSync(path.join(rootDir, 'src', 'utils', 'seoRouteHtml.js'), 'utf8');
+    const detailPage = fs.readFileSync(path.join(rootDir, 'src', 'pages', 'PropertyDetailPage.jsx'), 'utf8');
+
+    assert.ok(!indexHtml.includes('(easeland.in)'), 'index.html must not repeat (easeland.in) in braces');
+    assert.ok(!indexHtml.includes('Satellite-Verified'), 'index.html must not contain legacy Satellite-Verified title');
+    assert.ok(!seoRouteHtml.includes('(easeland.in)'), 'seoRouteHtml.js must not repeat (easeland.in) in braces');
+    assert.ok(!seoRouteHtml.includes('EaseLand India'), 'seoRouteHtml.js titles must consistently end with | EaseLand');
+    assert.ok(
+      detailPage.includes('document.title = `${res.property.title} | EaseLand`') &&
+      !detailPage.includes('EaseLand Direct Marketplace'),
+      'PropertyDetailPage must use clean | EaseLand title suffix'
+    );
+  });
 });

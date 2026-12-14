@@ -1922,8 +1922,8 @@ export default function App() {
               <p className="text-gray-400 leading-relaxed font-medium">
                 {(() => {
                   const tag = siteConfig?.footer?.tagline;
-                  if (!tag || tag.includes('Zero brokerage') || tag.includes('zero brokerage') || tag.includes('precise plot boundaries')) {
-                    return 'EaseLand is India\'s premier property discovery and verification marketplace. 100% physically inspected listings, crystal-clear land titles, and zero boundary disputes.';
+                  if (!tag || tag.includes('Zero brokerage') || tag.includes('zero brokerage') || tag.includes('precise plot boundaries') || tag.includes("premier property discovery")) {
+                    return 'Discover verified plots, homes, villas, and farmlands across India with interactive satellite map boundaries and direct owner connections.';
                   }
                   return tag;
                 })()}

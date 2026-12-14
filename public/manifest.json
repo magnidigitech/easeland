@@ -2,7 +2,7 @@
   "id": "/",
   "name": "EaseLand — Verified Property Discovery & Deal Facilitation Platform",
   "short_name": "EaseLand",
-  "description": "India's premier verified property discovery and direct deal facilitation platform. Explore residential plots, villas, flats, and farmlands with certified satellite boundaries and complete legal peace of mind.",
+  "description": "Discover verified plots, homes, villas, and farmlands across India on EaseLand. Explore interactive satellite map boundaries and connect directly with owners.",
   "start_url": "/?source=pwa",
   "scope": "/",
   "display": "standalone",

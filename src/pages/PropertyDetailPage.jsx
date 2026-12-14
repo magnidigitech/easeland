@@ -324,8 +324,18 @@ export default function PropertyDetailPage({ propertyId: propIdFromProps, onNavi
         if (res.success && res.property) {
           setProperty(res.property);
           trackPropertyView(res.property);
-          // Set dynamic SEO page title
-          document.title = `${res.property.title} | EaseLand Direct Marketplace`;
+          // Set dynamic SEO page title, description, and canonical
+          document.title = `${res.property.title} | EaseLand`;
+          const propCity = res.property.location?.city || res.property.city || 'India';
+          const propMetaDesc = document.querySelector('meta[name="description"]');
+          if (propMetaDesc) {
+            propMetaDesc.setAttribute('content', `${res.property.title} in ${propCity}. View photos, pricing, satellite map boundaries, and verified property details on EaseLand.`);
+          }
+          const propCanonical = document.querySelector('link[rel="canonical"]');
+          const resolvedId = res.property.propertyId || res.property.id || propertyId;
+          if (propCanonical && resolvedId) {
+            propCanonical.setAttribute('href', `https://easeland.in/property/${encodeURIComponent(resolvedId)}`);
+          }
 
           // Default enquiry message
           setEnquiryForm(prev => ({
