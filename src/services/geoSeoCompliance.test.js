@@ -230,4 +230,20 @@ describe('EaseLand GEO, SEO & Psychological Copywriting Compliance Suite', () =>
     );
     assert.ok(propHtml.includes('index, follow'), 'Valid live property page must emit index, follow robots meta');
   });
+
+  it('9. Redirects www.easeland.in to apex https://easeland.in (301) and uses clean commercial-property slug in sitemap.xml', () => {
+    const serverCode = fs.readFileSync(path.join(rootDir, 'server.js'), 'utf8');
+    const sitemapXml = fs.readFileSync(path.join(rootDir, 'public', 'sitemap.xml'), 'utf8');
+
+    assert.ok(
+      serverCode.includes("hostWithoutPort === 'www.easeland.in'") &&
+      serverCode.includes('res.redirect(301, `https://easeland.in'),
+      'server.js must issue a 301 redirect from www.easeland.in to https://easeland.in'
+    );
+    assert.ok(
+      sitemapXml.includes('https://easeland.in/?category=commercial-property') &&
+      !sitemapXml.includes('commerical-property'),
+      'public/sitemap.xml must use clean commercial-property category slug'
+    );
+  });
 });

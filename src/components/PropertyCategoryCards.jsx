@@ -40,9 +40,9 @@ const DEFAULT_CATEGORIES = [
     badge: 'Direct Owner'
   },
   {
-    id: 'commerical-property',
+    id: 'commercial-property',
     name: 'Commercial Property',
-    category: 'Commerical Property',
+    category: 'Commercial Property',
     count: 'Shops & Office Spaces',
     icon: Store,
     description: 'Commercial plots, main-road retail shop spaces, complexes, and office floors.',

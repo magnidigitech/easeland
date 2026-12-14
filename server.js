@@ -157,6 +157,17 @@ process.on('unhandledRejection', (reason, promise) => {
 // Enable CORS
 app.use(cors());
 
+// Canonical host redirect: www.easeland.in -> https://easeland.in (301)
+app.use((req, res, next) => {
+  const rawHost = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim().toLowerCase();
+  const hostWithoutPort = rawHost.replace(/:\d+$/, '');
+  if (hostWithoutPort === 'www.easeland.in' && !req.path.startsWith('/health') && !req.path.startsWith('/api/')) {
+    const safeUrl = req.originalUrl && req.originalUrl.startsWith('/') ? req.originalUrl : '/';
+    return res.redirect(301, `https://easeland.in${safeUrl}`);
+  }
+  return next();
+});
+
 // Authoritative PostgreSQL Database State (Fail-Fast Architecture)
 const pgDbState = {
   connected: false,
